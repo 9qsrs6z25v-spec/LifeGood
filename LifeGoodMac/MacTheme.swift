@@ -110,6 +110,7 @@ extension MacPage {
         case .fixed: return .blue
         case .chart: return .night
         case .owed: return .coral
+        case .town: return .orange
         case .source: return .slate
         }
     }

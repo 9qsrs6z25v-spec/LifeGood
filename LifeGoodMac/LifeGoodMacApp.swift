@@ -36,7 +36,7 @@ struct LifeGoodMacApp: App {
 // MARK: - 頁
 
 enum MacPage: String, Hashable, CaseIterable {
-    case overview, income, variable, fixed, chart, owed, source
+    case overview, income, variable, fixed, chart, owed, town, source
 
     var title: String {
         switch self {
@@ -46,6 +46,7 @@ enum MacPage: String, Hashable, CaseIterable {
         case .fixed: return "固定支出"
         case .chart: return "圖表"
         case .owed: return "誰還欠我"
+        case .town: return "磚頭小鎮"
         case .source: return "資料來源"
         }
     }
@@ -58,12 +59,14 @@ enum MacPage: String, Hashable, CaseIterable {
         case .fixed: return "calendar"
         case .chart: return "chart.pie"
         case .owed: return "person.2"
+        case .town: return "cube"
         case .source: return "icloud"
         }
     }
 
     /// 開放的頁（其他頁側欄反灰、標「下一版」、不能選）。[v25.641 mac2] 加收入；[v25.642 mac3] 加變動支出；[v25.644 mac4] 加固定支出；[v25.645 mac5] 加圖表
-    var isOpen: Bool { self == .overview || self == .income || self == .variable || self == .fixed || self == .source || self == .chart || self == .owed }
+    /// [v25.649 mac8] 加磚頭小鎮（側欄只在遊戲元素開著時出現）
+    var isOpen: Bool { self == .overview || self == .income || self == .variable || self == .fixed || self == .source || self == .chart || self == .owed || self == .town }
 
     /// [v25.642 mac3] 這一頁有搜尋框（⌘F 反灰用）：收入、變動支出
     var hasSearch: Bool { self == .income || self == .variable }
@@ -99,6 +102,9 @@ enum MacPage: String, Hashable, CaseIterable {
         // [v25.646 mac6] 誰還欠我頁：支出 true、收入 false（詳情欄看那頓）— sim6: page6#1
         case .owed:
             if case .expense = ref { return true }
+            return false
+        // [v25.649 mac8] 磚頭小鎮沒有表格：存完不選取、不跳頁
+        case .town:
             return false
         case .source:
             return false
@@ -281,6 +287,10 @@ struct MacAppCommands: Commands {
             Button("圖表") { ui.page = .chart }
                 .keyboardShortcut("5")
                 .disabled(!MacPage.chart.isOpen)
+            // [v25.649 mac8] 磚頭小鎮（遊戲元素關掉時反灰）
+            Button("磚頭小鎮") { ui.page = .town }
+                .keyboardShortcut("6")
+                .disabled(!game.enabled)
             Button("資料來源") { ui.page = .source }
             Divider()
             Button("搜尋") { ui.searchRequest += 1 }

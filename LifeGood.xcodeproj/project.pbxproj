@@ -494,6 +494,8 @@
 		A01B000005000047 /* MacTableChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000005000047 /* MacTableChrome.swift */; };
 		A01B000005000048 /* MacGameTown.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000005000048 /* MacGameTown.swift */; };
 		A01B000005000049 /* MacGameYear.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000005000049 /* MacGameYear.swift */; };
+		A01B000006000001 /* MacTownPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000006000001 /* MacTownPage.swift */; };
+		A01B000006000002 /* BrickTown.html in Resources */ = {isa = PBXBuildFile; fileRef = A01A000006000002 /* BrickTown.html */; };
 		A01B000005000004 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A01A000005000004 /* Assets.xcassets */; };
 		A01B000005000050 /* Expense.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000002 /* Expense.swift */; };
 		A01B000005000051 /* Income.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001B /* Income.swift */; };
@@ -1044,6 +1046,8 @@
 		A01A000005000047 /* MacTableChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTableChrome.swift; sourceTree = "<group>"; };
 		A01A000005000048 /* MacGameTown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGameTown.swift; sourceTree = "<group>"; };
 		A01A000005000049 /* MacGameYear.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGameYear.swift; sourceTree = "<group>"; };
+		A01A000006000001 /* MacTownPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTownPage.swift; sourceTree = "<group>"; };
+		A01A000006000002 /* BrickTown.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = BrickTown.html; sourceTree = "<group>"; };
 		A01A000005000003 /* LifeGoodMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LifeGoodMac.entitlements; sourceTree = "<group>"; };
 		A01A000005000004 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -1648,6 +1652,8 @@
 				A01A000005000047 /* MacTableChrome.swift */,
 				A01A000005000048 /* MacGameTown.swift */,
 				A01A000005000049 /* MacGameYear.swift */,
+				A01A000006000001 /* MacTownPage.swift */,
+				A01A000006000002 /* BrickTown.html */,
 				A01A000005000004 /* Assets.xcassets */,
 				A01A000005000003 /* LifeGoodMac.entitlements */,
 			);
@@ -1835,6 +1841,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A01B000005000004 /* Assets.xcassets in Resources */,
+				A01B000006000002 /* BrickTown.html in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2354,6 +2361,7 @@
 				A01B000005000047 /* MacTableChrome.swift in Sources */,
 				A01B000005000048 /* MacGameTown.swift in Sources */,
 				A01B000005000049 /* MacGameYear.swift in Sources */,
+				A01B000006000001 /* MacTownPage.swift in Sources */,
 				A01B000005000050 /* Expense.swift in Sources */,
 				A01B000005000051 /* Income.swift in Sources */,
 				A01B000005000052 /* WidgetMoneyFormat.swift in Sources */,

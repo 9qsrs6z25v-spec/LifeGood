@@ -461,7 +461,10 @@ final class MacEditCenter: ObservableObject {
 
     func newIncome() { openNew(income: true) }
 
-    private func openNew(income: Bool) {
+    /// [v25.649 mac8] 磚頭小鎮走到便利商店／超市：記一筆支出，分類先帶好（別的跟 ⌘N 一樣）
+    func newExpense(category: VariableCategory) { openNew(income: false, category: category) }
+
+    private func openNew(income: Bool, category: VariableCategory? = nil) {
         guard writeEnabled else { show(writeLockText, isError: true); return }
         guard sheet == nil, !isOpening else { return }
         isOpening = true
@@ -470,11 +473,11 @@ final class MacEditCenter: ObservableObject {
             guard let self else { return }
             await self.money.refresh()
             self.isOpening = false
-            self.finishOpenNew(income: income)
+            self.finishOpenNew(income: income, category: category)
         }
     }
 
-    private func finishOpenNew(income: Bool) {
+    private func finishOpenNew(income: Bool, category: VariableCategory? = nil) {
         if money.isOffline { show("離線中，連上網路再記", isError: true); return }
         var bases: [String: Data] = [:]
         for key in LedgerMerge.keys {
@@ -487,7 +490,7 @@ final class MacEditCenter: ObservableObject {
         }
         // 新記收入：週期預設單次、薪水的「固定薪水」預設開（跟 iPhone AddIncomeView 一樣）
         var draft = MacEntryRules.Draft(title: "", amountText: "", day: Date(),
-                                        expenseCategory: Self.lastExpenseCategory(),
+                                        expenseCategory: category ?? Self.lastExpenseCategory(),
                                         incomeCategory: Self.lastIncomeCategory(), note: "",
                                         period: .once, isFixedSalary: true)
         // [v25.644 mac4] 固定支出頁 ⌘N：預設〔固定〕；分類房租、每月、今天（Draft 預設值，照 iPhone）
