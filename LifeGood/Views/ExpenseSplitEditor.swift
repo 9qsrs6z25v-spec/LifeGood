@@ -17,6 +17,9 @@ struct ExpenseSplitEditor: View {
 
     @State private var draft: ExpenseSplitDraft
     @State private var showAll = false
+    /// [v25.649]〔別人請客〕：選誰請客（confirmationDialog）、有人還過錢不能改的提示
+    @State private var hostPicking = false
+    @State private var hostBlocked = false
     @Environment(\.dismiss) private var dismiss
 
     init(meName: String, initial: ExpenseSplitDraft, paidInfo: [UUID: String],
@@ -71,6 +74,17 @@ struct ExpenseSplitEditor: View {
         draft = ExpenseSplitMath.resetManual(draft)
     }
 
+    /// [v25.649]〔別人請客〕：只有一個人就直接是那位；多個人先問誰請客；有人還過錢擋下來
+    private func hostTapped() {
+        if draft.rows.contains(where: { r in r.locked }) { hostBlocked = true; return }
+        if draft.rows.count == 1, let only = draft.rows.first { setHost(only.id); return }
+        hostPicking = true
+    }
+
+    private func setHost(_ id: UUID) {
+        if let d = ExpenseSplitMath.hosting(draft, id: id) { draft = d } else { hostBlocked = true }
+    }
+
     /// 〔完成〕：草稿先抓成常數，dismiss 之後下一個 runloop 才交回去
     private func finish() {
         let d = draft
@@ -87,12 +101,19 @@ struct ExpenseSplitEditor: View {
         return List {
             Section {
                 SplitEditorHeaderRow(text: ExpenseSplitText.editorHeader(draft),
-                                     onTreat: { treatAll() }, onEven: { evenAll() })
+                                     onTreat: { treatAll() }, onEven: { evenAll() }, onHost: { hostTapped() })
                 SplitMeRow(label: ExpenseSplitText.meLabel(meName), value: ExpenseSplitText.meValue(draft))
-                ForEach(rows) { r in
-                    SplitShareRow(row: r, paid: paidInfo[r.id],
-                                  onRole: { role in setRole(r.id, role) },
-                                  onAmount: { v in setAmount(r.id, v) })
+                if draft.isHosted {
+                    // [v25.649] 別人請客：每列只標「請客／一起吃」，點一下換成這位請客
+                    ForEach(rows) { r in
+                        SplitHostRow(name: r.name, isHost: r.role == SplitShare.roleHost, onTap: { setHost(r.id) })
+                    }
+                } else {
+                    ForEach(rows) { r in
+                        SplitShareRow(row: r, paid: paidInfo[r.id],
+                                      onRole: { role in setRole(r.id, role) },
+                                      onAmount: { v in setAmount(r.id, v) })
+                    }
                 }
                 if hidden > 0 {
                     SplitFoldRow(text: ExpenseSplitText.foldedText(hidden), onTap: { showAll = true })
@@ -107,6 +128,15 @@ struct ExpenseSplitEditor: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .confirmationDialog(ExpenseSplitText.hostPickTitle, isPresented: $hostPicking, titleVisibility: .visible) {
+            ForEach(draft.rows) { r in
+                Button(r.name) { setHost(r.id) }
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .alert(ExpenseSplitText.hostBlocked, isPresented: $hostBlocked) {
+            Button("好", role: .cancel) {}
+        }
     }
 
     @ToolbarContentBuilder
@@ -129,6 +159,8 @@ fileprivate struct SplitEditorHeaderRow: View {
     let text: String
     let onTreat: () -> Void
     let onEven: () -> Void
+    /// [v25.649]〔別人請客〕
+    let onHost: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -138,11 +170,36 @@ fileprivate struct SplitEditorHeaderRow: View {
                     .buttonStyle(.borderless)
                 Button(ExpenseSplitText.evenAll) { onEven() }
                     .buttonStyle(.borderless)
+                Button(ExpenseSplitText.hostAll) { onHost() }
+                    .buttonStyle(.borderless)
                 Spacer(minLength: 0)
             }
             .font(.subheadline)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// [v25.649] 別人請客時的一列：名字＋「請客」（打勾）或「一起吃」；點一下換成這位請客
+fileprivate struct SplitHostRow: View {
+    let name: String
+    let isHost: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                Text(name).lineLimit(1).foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                if isHost {
+                    Label(ExpenseSplitText.hostTag, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                } else {
+                    Text(ExpenseSplitText.togetherTag).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .buttonStyle(.borderless)
     }
 }
 

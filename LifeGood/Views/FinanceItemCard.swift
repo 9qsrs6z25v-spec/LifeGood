@@ -674,7 +674,7 @@ fileprivate struct SplitDetailSection: View {
             header
             ForEach(split.liveShares) { s in
                 SplitDetailRow(name: s.name, text: statusText(s),
-                               canRepay: s.owes && !s.isSettled && s.outstanding >= 0.5,
+                               canRepay: !split.isHosted && s.owes && !s.isSettled && s.outstanding >= 0.5,
                                canUndo: s.hasRepayment, settled: s.isSettled,
                                onRepay: { onRepay(s.id) }, onUndo: { onUndo(s.id) })
             }
@@ -684,7 +684,8 @@ fileprivate struct SplitDetailSection: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).padding(.vertical, 10)
             if changed { changedBlock }
-            owedButton
+            // [v25.649] 別人請客的那頓沒有人要還：不放〔看誰還欠我〕
+            if !split.isHosted { owedButton }
         }
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -729,7 +730,9 @@ fileprivate struct SplitDetailSection: View {
 
     /// 那一列右邊的字（已還的帶最後一筆還款的帳戶名；現金＝nil）
     private func statusText(_ s: SplitShare) -> String {
-        ExpenseSplitText.detailShare(s, accountName: accountName(s), calendar: .current)
+        // [v25.649] 別人請客：請客的那位「請客」、其他人「一起吃」（還過錢的照原本寫已還）
+        if split.isHosted && !s.hasRepayment { return s.hosts ? ExpenseSplitText.hostTag : ExpenseSplitText.togetherTag }
+        return ExpenseSplitText.detailShare(s, accountName: accountName(s), calendar: .current)
     }
 
     private func accountName(_ s: SplitShare) -> String? {

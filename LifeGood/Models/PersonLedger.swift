@@ -24,6 +24,8 @@ enum PersonLedgerRole: String, Equatable {
     case treat
     case owe
     case together
+    /// [v25.649] 這位請我（別人請客的那頓，請客的是這位）
+    case host
 }
 
 /// 還欠我的一列（一頓裡同名兩列就兩個 part；〔已還〕一次還一列，跟 SplitRepaySheet 一樣）
@@ -113,6 +115,8 @@ struct PersonLedgerSummary: Equatable {
     var repaidTotal: Double = 0
     /// 還沒還的頓數
     var unpaidCount: Int = 0
+    /// [v25.649] 這位請過我幾次（別人請客的那頓）
+    var hostCount: Int = 0
     /// 還沒還的都是飲食（「還有 1 頓沒還」；有別的分類寫「筆」）
     var unpaidAllFood: Bool = true
 
@@ -273,8 +277,15 @@ enum PersonLedger {
         var last: Date? = nil
         var ids: [UUID] = []
         var parts: [PersonLedgerOwedPart] = []
+        // [v25.649] 別人請客的那頓：請客的是這位＝.host，其他人＝一起；沒有我請、沒有要還
+        let hosted: Bool = split?.isHosted ?? false
+        var isHost = false
         for sh in split?.liveShares ?? [] where keys.contains(PersonLedger.key(sh.name)) {
             ids.append(sh.id)
+            if hosted {
+                if sh.hosts { isHost = true }
+                continue
+            }
             guard sh.owes else {
                 hasTreat = true
                 treat += sh.amount
@@ -293,7 +304,7 @@ enum PersonLedger {
                                                   title: title, amount: left))
             }
         }
-        let role: PersonLedgerRole = hasOwe ? .owe : (hasTreat ? .treat : .together)
+        let role: PersonLedgerRole = hosted ? (isHost ? .host : .together) : (hasOwe ? .owe : (hasTreat ? .treat : .together))
         return PersonLedgerEntry(expenseId: e.id, date: e.date, title: title, isFood: isFood, role: role,
                                  oweAmount: owe, treatAmount: treat, hasTreat: hasTreat,
                                  outstanding: outstanding, repaid: repaid, lastRepaidDate: last,
@@ -331,6 +342,9 @@ enum PersonLedger {
             if x.hasTreat {
                 s.treatCount += 1
                 s.treatTotal += x.treatAmount
+            }
+            if x.role == .host {
+                s.hostCount += 1
             }
             s.owedTotal += x.outstanding
             s.repaidTotal += x.repaid
@@ -483,6 +497,7 @@ enum PersonLedgerText {
     static func totals(_ s: PersonLedgerSummary) -> [String] {
         var out: [String] = []
         if s.treatCount > 0 { out.append("我請 \(s.treatCount) 次 " + ExpenseSplitText.ntd(s.treatTotal)) }
+        if s.hostCount > 0 { out.append("請過我 \(s.hostCount) 次") }
         if s.owedTotal >= 0.5 { out.append("還欠我 " + ExpenseSplitText.ntd(s.owedTotal)) }
         if s.repaidTotal >= 0.5 { out.append("已還 " + ExpenseSplitText.ntd(s.repaidTotal)) }
         return out
@@ -498,6 +513,8 @@ enum PersonLedgerText {
         switch x.role {
         case .together:
             return together
+        case .host:
+            return "請我"
         case .treat:
             return "我請 " + ExpenseSplitText.ntd(x.treatAmount)
         case .owe:

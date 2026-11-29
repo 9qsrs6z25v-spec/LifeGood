@@ -45,6 +45,8 @@ struct MacOwedShare: Equatable {
     var repaidTotal: Double { liveRepayments.reduce(0) { $0 + $1.amount } }
     var isLive: Bool { removedAt == nil || hasRepayment }
     var owes: Bool { role == "owe" }
+    /// [v25.649] 這位請客（照抄 SplitShare.hosts）
+    var hosts: Bool { role == "host" }
     var outstanding: Double { owes ? max(0, amount - repaidTotal) : 0 }
     var isSettled: Bool { owes && hasRepayment && outstanding < 0.5 }
     /// 最近一筆還沒撤銷的還款（日期新的；一樣新取後面那筆）
@@ -71,8 +73,11 @@ struct MacOwedSplit: Equatable {
         guard deletedAt == nil else { return [] }
         return shares.filter { s in s.isLive }
     }
-    var owedTotal: Double { liveShares.filter { s in s.owes }.reduce(0) { $0 + $1.amount } }
-    var treatTotal: Double { liveShares.filter { s in !s.owes }.reduce(0) { $0 + $1.amount } }
+    var owedTotal: Double { isHosted ? 0 : liveShares.filter { s in s.owes }.reduce(0) { $0 + $1.amount } }
+    var treatTotal: Double { isHosted ? 0 : liveShares.filter { s in !s.owes }.reduce(0) { $0 + $1.amount } }
+    /// [v25.649] 別人請客（照抄 ExpenseSplit.hostShare／isHosted）：這頓記帳算 0 元、沒有人要還
+    var hostShare: MacOwedShare? { liveShares.first { s in s.hosts } }
+    var isHosted: Bool { hostShare != nil }
 }
 
 // MARK: - 誰還欠我：一人一頓、一個人、最上面那一列
@@ -169,7 +174,7 @@ struct MacOwedBook: Equatable {
         guard !byID.isEmpty else { return [] }
         var out: [MacOwedMeal] = []
         for e in expenses {
-            guard let s = split(for: e) else { continue }
+            guard let s = split(for: e), !s.isHosted else { continue }
             for sh in s.liveShares where sh.owes && !sh.isSettled && sh.outstanding >= 0.5 {
                 out.append(Self.meal(e, sh, amount: sh.outstanding,
                                      days: MacOwedText.daysBetween(e.date, now, calendar: calendar), last: nil))
@@ -246,7 +251,7 @@ struct MacOwedBook: Equatable {
         var names: Set<String> = []
         var total: Double = 0
         for e in expenses {
-            guard let s = split(for: e) else { continue }
+            guard let s = split(for: e), !s.isHosted else { continue }
             for sh in s.liveShares where sh.owes && !sh.isSettled && sh.outstanding >= 0.5 {
                 names.insert(sh.name)
                 total += sh.outstanding
@@ -326,6 +331,8 @@ enum MacOwedText {
 
     /// 照抄 ES:1311-1322（258fea0）「這頓算你的 NT$750（自己 NT$375＋請客 NT$375）」
     static func detailOwn(_ split: MacOwedSplit, amount: Double) -> String {
+        // [v25.649] 別人請客
+        if let h = split.hostShare { return "這頓 \(h.name) 請客：記帳算你 \(ntd(0))" }
         let live = split.liveShares
         let assigned: Double = live.reduce(0) { $0 + $1.amount }
         let owed = split.owedTotal

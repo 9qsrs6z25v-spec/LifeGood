@@ -875,8 +875,13 @@ extension MoneyItem {
         }
         // [v25.634] 分帳膠囊：有人還沒還＝橘「2 人要還」、全部還清＝綠「已還清」、全部我請＝不加（不寫金額；index 查表）
         if let sc = ExpenseSplitStore.shared.index.chip(e) {
-            chips.append(MoneyItemChip(icon: sc == .settled ? "checkmark.circle.fill" : "hourglass",
-                                       text: sc.text, tone: sc == .settled ? .good : .warn))
+            // [v25.649] 別人請客：禮物圖示、一般色
+            if sc == .hosted {
+                chips.append(MoneyItemChip(icon: "gift", text: sc.text))
+            } else {
+                chips.append(MoneyItemChip(icon: sc == .settled ? "checkmark.circle.fill" : "hourglass",
+                                           text: sc.text, tone: sc == .settled ? .good : .warn))
+            }
         }
         if e.variableCategory == .social, let r = e.socialRecipient?.moneyTrimmed, !r.isEmpty {
             chips.append(MoneyItemChip(icon: "gift.fill", text: r))
