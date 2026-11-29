@@ -241,16 +241,17 @@ private struct MacOwedFactsContent: View {
         let shares: [MacOwedShare] = split.liveShares
         Section {
             ForEach(shares, id: \.id) { s in
-                MacOwedFactsShareRow(share: s)
+                MacOwedFactsShareRow(share: s, hosted: split.isHosted)
             }
             Text(MacOwedText.detailOwn(split, amount: expense.amount))
                 .font(.callout)
-            if abs(expense.amount - split.baseAmount) >= 1 {
+            // [v25.649] 別人請客的那頓不用重新分
+            if !split.isHosted && abs(expense.amount - split.baseAmount) >= 1 {
                 Text(MacOwedText.amountChanged(base: split.baseAmount, now: expense.amount))
                     .font(.callout)
                     .foregroundStyle(Color.orange)
             }
-            if ui.page != .owed && shares.contains(where: { s in s.owes && !s.isSettled && s.outstanding >= 0.5 }) {
+            if ui.page != .owed && !split.isHosted && shares.contains(where: { s in s.owes && !s.isSettled && s.outstanding >= 0.5 }) {
                 Button("看誰還欠我") { openOwed() }
             }
         } header: {
@@ -269,11 +270,14 @@ private struct MacOwedFactsContent: View {
 /// 「(王) 王小明　要還我 NT$375」／「已還 NT$375・11/21・現金 ✓」（綠）／「我請 NT$375」
 private struct MacOwedFactsShareRow: View {
     let share: MacOwedShare
+    /// [v25.649] 這頓別人請客：請客的那位「請客」、一起去的「一起吃」（還過錢的照原本）
+    let hosted: Bool
 
     var body: some View {
         let account: Bool = share.lastRepayment?.account ?? false
         LabeledContent {
-            Text(MacOwedText.detailShare(share, accountName: account ? "帳戶" : nil, calendar: .current))
+            Text(hosted && !share.hasRepayment ? (share.hosts ? "請客" : "一起吃")
+                 : MacOwedText.detailShare(share, accountName: account ? "帳戶" : nil, calendar: .current))
                 .monospacedDigit()
                 .foregroundStyle(share.isSettled ? Color.green : Color.primary)
         } label: {

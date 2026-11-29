@@ -171,7 +171,7 @@ enum MacVariableText {
     // 照抄 ExpenseSplits.swift:1385-1387（48c51a2）ExpenseSplitText.statsNote — sim3: text#7
     /// 統計說明小字（這個月有扣才出現）
     static func statsNote(_ deducted: Double) -> String? {
-        deducted >= 0.5 ? "有分帳的飯只算你自己那份：這個月扣掉要還你的 \(ntd(deducted))。" : nil
+        deducted >= 0.5 ? "有分帳的飯只算你自己付的那份：這個月扣掉 \(ntd(deducted))（要還你的、別人請客的）。" : nil
     }
 }
 

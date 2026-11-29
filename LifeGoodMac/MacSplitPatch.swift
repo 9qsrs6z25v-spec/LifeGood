@@ -313,6 +313,12 @@ enum MacSplitPatch {
         case .found(let t):
             switch action {
             case .repay(_, _, let rep, let expected):
+                // [v25.649] 別人請客的那頓（有一位 host）沒有人要還：跟「不是要還我」同一個原因擋下
+                let hosted: Bool = t.shareList.contains { x in
+                    guard let sh = x as? [String: Any] else { return false }
+                    return shareLive(sh) && role(sh) == "host"
+                }
+                if hosted { return .locked("not_owe") }
                 return repayGate(t.share, repayment: rep, expected: expected, now: now, calendar: calendar)
             case .unrepay(_, _, let rid, _, let fromPage):
                 return unrepayGate(t.share, repaymentID: rid, fromPage: fromPage)

@@ -51,12 +51,21 @@ struct MacSplitIndex {
     /// 要還我的加總（已還、沒還都算：那是別人的錢）（照抄 ExpenseSplits.swift:234 owedTotal）
     func owedTotal(for e: Expense) -> Double {
         guard let shares = liveShares(for: e) else { return 0 }
+        // [v25.649] 別人請客的那頓沒有人要還（照抄 ExpenseSplit.owedTotal 的 isHosted）
+        if shares.contains(where: { s in s.hosts }) { return 0 }
         return shares.filter { s in s.owes }.reduce(0) { $0 + $1.amount }
+    }
+
+    /// [v25.649] 別人請客（有一位 host）：這頓記帳算 0 元（照抄 ExpenseSplit.isHosted）
+    func isHosted(_ e: Expense) -> Bool {
+        liveShares(for: e)?.contains(where: { s in s.hosts }) ?? false
     }
 
     /// 這筆算你自己的錢（照抄 ExpenseSplits.swift:584-588（25.639）ExpenseSplitIndex.ownAmount）
     func ownAmount(_ e: Expense) -> Double {
-        guard liveShares(for: e) != nil else { return e.amount }
+        guard let shares = liveShares(for: e) else { return e.amount }
+        // [v25.649] 別人請客：0 元
+        if shares.contains(where: { s in s.hosts }) { return 0 }
         let owed = owedTotal(for: e)
         return owed > 0 ? max(0, e.amount - owed) : e.amount
     }
@@ -126,6 +135,8 @@ struct MacSplitLiteSplit: Decodable {
 struct MacSplitLiteShare: Decodable {
     static let roleOwe = "owe"
     static let roleTreat = "treat"
+    /// [v25.649] 別人請客的那位
+    static let roleHost = "host"
 
     var id: UUID
     /// "treat"＝我請、"owe"＝要還我；看不懂的值一律照我請
@@ -154,6 +165,8 @@ struct MacSplitLiteShare: Decodable {
     var isLive: Bool { removedAt == nil || hasRepayment }
     /// 要還我（照抄 ExpenseSplits.swift:211）
     var owes: Bool { role == MacSplitLiteShare.roleOwe }
+    /// [v25.649] 這位請客（照抄 SplitShare.hosts）
+    var hosts: Bool { role == MacSplitLiteShare.roleHost }
 }
 
 /// 一筆還款：只看有沒有撤銷

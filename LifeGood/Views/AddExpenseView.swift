@@ -1023,7 +1023,10 @@ struct AddExpenseView: View {
                 pickerContent: { k in AnyView(peoplePickerContent(k)) },
                 editorContent: {
                     AnyView(ExpenseSplitEditor(meName: splitMeName, initial: currentSplit, paidInfo: splitPaidInfo,
-                                               onDone: { d in splitDraft = d }))
+                                               onDone: { d in
+                                                   splitDraft = d
+                                                   if d.isHosted { clearPaymentForHosted() }
+                                               }))
                 })))
             .onAppear {
                 loadEditing()
@@ -2109,6 +2112,17 @@ struct AddExpenseView: View {
     private func paymentMenuItems(_ facts: WealthFacts) -> some View {
         let banks = bankChoices(facts)
         let cards = creditCardMilestones
+        if expenseType == .variable && splitHostedNow {
+            // [v25.649] 別人請客：不用選付款（選了也會在存檔時改回不指定）
+            Text("別人請客：這頓不用選付款")
+        } else {
+            paymentMenuChoices(banks: banks, cards: cards, facts: facts)
+        }
+    }
+
+    /// 扣款目標選單的選項（不指定／銀行／信用卡）
+    @ViewBuilder
+    private func paymentMenuChoices(banks: [WealthFacts.Account], cards: [LifeMilestone], facts: WealthFacts) -> some View {
         Button("不指定") {
             selectedBankMilestoneId = nil
             selectedBankCurrency = "NT$"
@@ -2401,6 +2415,18 @@ struct AddExpenseView: View {
     /// 「誰付多少」那一列：進階模式、能分帳、選了至少一個「我」以外的人
     private var showsSplitRow: Bool {
         advancedMode && splitCanSplit && !splitOthers.isEmpty
+    }
+
+    /// [v25.649] 這頓存檔時是「別人請客」（跟存檔用同一個條件；記帳算 0 元、付款一律不指定）
+    private var splitHostedNow: Bool {
+        splitCanSplit && (loadedSplit != nil || splitDraft != nil || showsSplitRow) && currentSplit.isHosted
+    }
+
+    /// [v25.649] 別人請客：付款改成不指定（不算進刷卡、扣款）
+    private func clearPaymentForHosted() {
+        selectedBankMilestoneId = nil
+        selectedBankCurrency = "NT$"
+        selectedCreditCardMilestoneId = nil
     }
 
     /// 已還錢的人：選單裡不能取消
@@ -4025,6 +4051,8 @@ struct AddExpenseView: View {
 
     private func saveExpense() {
         guard !isSaving else { return }
+        // [v25.649] 別人請客的那頓：付款一律不指定（第二道防線；編輯器〔完成〕時已經清過）
+        if expenseType == .variable && splitHostedNow { clearPaymentForHosted() }
         var trimmedTitle = title.trimmingCharacters(in: .whitespaces)
 
         // [v25.538] 連到車子、名稱空白：用「車名-分類名」（決定 19；車險不套，見 vehicleDefaultTitle）

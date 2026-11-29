@@ -49,6 +49,9 @@ struct ExpenseSplit: Codable, Equatable, Identifiable {
 struct SplitShare: Codable, Equatable, Identifiable {
     static let roleTreat = "treat"
     static let roleOwe = "owe"
+    /// [v25.649] "host"＝這位請客（別人請我、我沒付錢）：一頓最多一位；有 host 的那頓記帳算我 0 元、沒有人要還我。
+    /// 舊版看不懂這個字一律當我請（不列欠款，往安全的方向錯）
+    static let roleHost = "host"
 
     /// 這一列自己的 id（同名的兩個人也分得開）
     var id: UUID
@@ -209,6 +212,8 @@ extension SplitShare {
     var isLive: Bool { removedAt == nil || hasRepayment }
     /// 要還我（看不懂的 role 一律當我請）
     var owes: Bool { role == SplitShare.roleOwe }
+    /// [v25.649] 這位請客（別人請我）
+    var hosts: Bool { role == SplitShare.roleHost }
     /// 還欠多少（我請的＝0）
     var outstanding: Double { owes ? max(0, amount - repaidTotal) : 0 }
     /// 要還我、還過、而且還清了（差不到 0.5 元算清）
@@ -231,15 +236,18 @@ extension ExpenseSplit {
         return (shares ?? []).filter { s in s.isLive }
     }
     /// 要還我的加總（已還、沒還都算：那是別人的錢）
-    var owedTotal: Double { liveShares.filter { s in s.owes }.reduce(0) { $0 + $1.amount } }
+    var owedTotal: Double { isHosted ? 0 : liveShares.filter { s in s.owes }.reduce(0) { $0 + $1.amount } }
     /// 我請的加總
-    var treatTotal: Double { liveShares.filter { s in !s.owes }.reduce(0) { $0 + $1.amount } }
+    var treatTotal: Double { isHosted ? 0 : liveShares.filter { s in !s.owes }.reduce(0) { $0 + $1.amount } }
     /// 還欠多少
-    var outstandingTotal: Double { liveShares.reduce(0) { $0 + $1.outstanding } }
+    var outstandingTotal: Double { isHosted ? 0 : liveShares.reduce(0) { $0 + $1.outstanding } }
     /// 還沒還的人數
-    var unpaidCount: Int { liveShares.filter { s in s.owes && !s.isSettled && s.outstanding >= 0.5 }.count }
+    var unpaidCount: Int { isHosted ? 0 : liveShares.filter { s in s.owes && !s.isSettled && s.outstanding >= 0.5 }.count }
     /// 要還我的人數
-    var oweCount: Int { liveShares.filter { s in s.owes }.count }
+    var oweCount: Int { isHosted ? 0 : liveShares.filter { s in s.owes }.count }
+    /// [v25.649] 請客的那位（別人請我）；有＝這頓記帳算我 0 元、沒有人要還我（兩台合併後同時有人「要還我」也一律不算）
+    var hostShare: SplitShare? { liveShares.first { s in s.hosts } }
+    var isHosted: Bool { hostShare != nil }
 }
 
 // MARK: - 合併、清墓碑、寫（純函式；ExpenseSplitStore 只叫這些）（C3）
@@ -583,6 +591,8 @@ struct ExpenseSplitIndex {
     /// 沒有分帳、或不是變動支出＝原樣 e.amount（全面換掉也不會改到沒用分帳的人的數字）
     func ownAmount(_ e: Expense) -> Double {
         guard let s = split(for: e) else { return e.amount }
+        // [v25.649] 別人請客：這頓沒付錢，記帳算 0 元
+        if s.isHosted { return 0 }
         let owed = s.owedTotal
         return owed > 0 ? max(0, e.amount - owed) : e.amount
     }
@@ -594,13 +604,17 @@ struct ExpenseSplitIndex {
 
     /// C9：金額被改過（分的時候跟現在差 ≥ 1 元）
     func amountChanged(_ e: Expense) -> Bool {
-        guard let s = split(for: e) else { return false }
+        // [v25.649] 別人請客的那頓不用重新分
+        guard let s = split(for: e), !s.isHosted else { return false }
         return abs(e.amount - s.baseAmount) >= 1
     }
 
     /// C9：列上的膠囊（有人還沒還＝「2 人要還」橘；有人要還、全部還清＝「已還清」綠；全部我請＝nil）
     func chip(_ e: Expense) -> ExpenseSplitChip? {
-        guard let s = split(for: e), s.oweCount > 0 else { return nil }
+        guard let s = split(for: e) else { return nil }
+        // [v25.649] 別人請客：「別人請客」膠囊（不寫名字、不寫金額）
+        if s.isHosted { return .hosted }
+        guard s.oweCount > 0 else { return nil }
         let n = s.unpaidCount
         return n > 0 ? .unpaid(n) : .settled
     }
@@ -621,7 +635,7 @@ struct ExpenseSplitIndex {
         guard !byId.isEmpty else { return [] }
         var out: [SplitOwedMeal] = []
         for e in expenses {
-            guard let s = split(for: e) else { continue }
+            guard let s = split(for: e), !s.isHosted else { continue }
             for sh in s.liveShares where sh.owes && !sh.isSettled && sh.outstanding >= 0.5 {
                 out.append(SplitOwedMeal(expenseId: e.id, shareId: sh.id, name: sh.name, date: e.date,
                                          title: ExpenseSplitText.mealTitle(e), amount: sh.outstanding,
@@ -687,11 +701,14 @@ struct ExpenseSplitIndex {
 enum ExpenseSplitChip: Equatable {
     case unpaid(Int)
     case settled
+    /// [v25.649] 別人請客
+    case hosted
 
     var text: String {
         switch self {
         case .unpaid(let n): return "\(n) 人要還"
         case .settled: return "已還清"
+        case .hosted: return "別人請客"
         }
     }
 }
@@ -759,17 +776,20 @@ struct ExpenseSplitDraft: Equatable {
     /// 分給別人的加總
     var assigned: Double { rows.reduce(0) { $0 + $1.amount } }
     /// 我那份（剩下的；分超過時是負的）
-    var meAmount: Double { total - assigned }
-    var owedTotal: Double { rows.filter { r in r.role == SplitShare.roleOwe }.reduce(0) { $0 + $1.amount } }
-    var owedCount: Int { rows.filter { r in r.role == SplitShare.roleOwe }.count }
-    var treatTotal: Double { rows.filter { r in r.role != SplitShare.roleOwe }.reduce(0) { $0 + $1.amount } }
+    var meAmount: Double { isHosted ? 0 : total - assigned }
+    var owedTotal: Double { isHosted ? 0 : rows.filter { r in r.role == SplitShare.roleOwe }.reduce(0) { $0 + $1.amount } }
+    var owedCount: Int { isHosted ? 0 : rows.filter { r in r.role == SplitShare.roleOwe }.count }
+    var treatTotal: Double { isHosted ? 0 : rows.filter { r in r.role != SplitShare.roleOwe }.reduce(0) { $0 + $1.amount } }
+    /// [v25.649] 別人請客：請客的那一列（一頓最多一位）
+    var hostRow: ExpenseSplitDraftRow? { rows.first { r in r.role == SplitShare.roleHost } }
+    var isHosted: Bool { hostRow != nil }
     /// 分出去比這筆多多少
-    var overBy: Double { max(0, assigned - total) }
+    var overBy: Double { isHosted ? 0 : max(0, assigned - total) }
     /// 超過總額（〔完成〕灰掉）
     var isOver: Bool { overBy >= 0.5 }
     /// 記帳只算你多少
-    var ownAmount: Double { max(0, total - owedTotal) }
-    var hasManual: Bool { rows.contains { r in r.isManual && !r.locked } }
+    var ownAmount: Double { isHosted ? 0 : max(0, total - owedTotal) }
+    var hasManual: Bool { !isHosted && rows.contains { r in r.isManual && !r.locked } }
 }
 
 enum ExpenseSplitMath {
@@ -806,6 +826,8 @@ enum ExpenseSplitMath {
     /// 名單上有、列裡有的留著；新選的照預設角色加一列；取消的拿掉（還過錢的留著，選單本來就鎖住）；然後重新平分
     static func synced(_ d: ExpenseSplitDraft, names: [String], family: Set<String>) -> ExpenseSplitDraft {
         var out = d
+        // [v25.649] 別人請客時新選的人＝一起吃（我請、不要還）；請客的人被取消＝回到預設角色
+        let hostId: UUID? = d.hostRow?.id
         var rows: [ExpenseSplitDraftRow] = []
         var used = Set<UUID>()
         var seen = Set<String>()
@@ -815,13 +837,19 @@ enum ExpenseSplitMath {
                 rows.append(r)
                 used.insert(r.id)
             } else {
-                rows.append(ExpenseSplitDraftRow(id: UUID(), name: name, role: defaultRole(name, family: family),
+                let role: String = hostId != nil ? SplitShare.roleTreat : defaultRole(name, family: family)
+                rows.append(ExpenseSplitDraftRow(id: UUID(), name: name, role: role,
                                                  amount: 0, isManual: false, locked: false))
             }
         }
         for r in d.rows where r.locked && !used.contains(r.id) {
             rows.append(r)
             used.insert(r.id)
+        }
+        if let hostId, !used.contains(hostId) {
+            for i in rows.indices where !rows[i].locked {
+                rows[i].role = defaultRole(rows[i].name, family: family)
+            }
         }
         out.rows = rows
         return rebalanced(out)
@@ -860,6 +888,18 @@ enum ExpenseSplitMath {
             out.rows[i].role = SplitShare.roleTreat
         }
         return out
+    }
+
+    /// [v25.649]〔別人請客〕：這位請客、其他人一起吃（我請、不要還）；金額照平分留著（舊版看到的是我請）。
+    /// 有人已經還過錢＝不能改（nil；先到分帳那裡按〔改成還沒還〕）
+    static func hosting(_ d: ExpenseSplitDraft, id: UUID) -> ExpenseSplitDraft? {
+        guard d.rows.contains(where: { r in r.id == id }), !d.rows.contains(where: { r in r.locked }) else { return nil }
+        var out = d
+        for i in out.rows.indices {
+            out.rows[i].role = out.rows[i].id == id ? SplitShare.roleHost : SplitShare.roleTreat
+            out.rows[i].isManual = false
+        }
+        return rebalanced(out)
     }
 
     /// 〔大家平分〕：全部改成要還我、清掉手改、重新平分（還過錢的不動）
@@ -1175,6 +1215,12 @@ enum ExpenseSplitText {
     static let rowTitle = "誰付多少"
     static let zeroAmount = "先填金額"
     static let treatAll = "我請客"
+    /// [v25.649] 別人請我（我沒付錢）
+    static let hostAll = "別人請客"
+    static let hostPickTitle = "誰請客？"
+    static let hostTag = "請客"
+    static let togetherTag = "一起吃"
+    static let hostBlocked = "有人已經還過錢了；要改成別人請客，先到分帳那裡按〔改成還沒還〕"
     static let evenAll = "大家平分"
     static let resetEven = "重新平分"
     static let manualTag = "手改"
@@ -1253,7 +1299,8 @@ enum ExpenseSplitText {
 
     /// 表單那一列右邊：「2 人要還我・NT$750」／「我請客」
     static func summaryValue(_ d: ExpenseSplitDraft) -> String {
-        d.owedCount > 0 ? "\(d.owedCount) 人要還我・\(ntd(d.owedTotal))" : treatAll
+        if let h = d.hostRow { return "\(h.name) 請客" }
+        return d.owedCount > 0 ? "\(d.owedCount) 人要還我・\(ntd(d.owedTotal))" : treatAll
     }
 
     /// 編輯器最上面：「這頓 NT$1,500・4 人」（人數含我）
@@ -1268,16 +1315,19 @@ enum ExpenseSplitText {
 
     /// 「NT$375（剩下的）」
     static func meValue(_ d: ExpenseSplitDraft) -> String {
-        "\(ntd(d.meAmount))（剩下的）"
+        if d.isHosted { return "\(ntd(0))（別人請客）" }
+        return "\(ntd(d.meAmount))（剩下的）"
     }
 
     /// 段尾第一行：「要還你 2 人・NT$750」／全部我請「全部我請客」
     static func footerOwe(_ d: ExpenseSplitDraft) -> String {
-        d.owedCount > 0 ? "要還你 \(d.owedCount) 人・\(ntd(d.owedTotal))" : "全部我請客"
+        if let h = d.hostRow { return "\(h.name) 請客，沒有人要還你" }
+        return d.owedCount > 0 ? "要還你 \(d.owedCount) 人・\(ntd(d.owedTotal))" : "全部我請客"
     }
 
     /// 段尾第二行：「記帳只算你 NT$750（自己 NT$375＋請客 NT$375）；刷卡、扣款照 NT$1,500」
     static func footerOwn(_ d: ExpenseSplitDraft) -> String {
+        if d.isHosted { return "這頓你沒付錢：記帳算你 \(ntd(0))；付款方式會改成不指定，不算進刷卡、扣款" }
         var s = "記帳只算你 \(ntd(d.ownAmount))"
         if d.treatTotal >= 0.5 && d.owedCount > 0 {
             s += "（自己 \(ntd(d.meAmount))＋請客 \(ntd(d.treatTotal))）"
@@ -1309,6 +1359,7 @@ enum ExpenseSplitText {
 
     /// 詳情卡最後一行：「這頓算你的 NT$750（自己 NT$375＋請客 NT$375）」
     static func detailOwn(_ split: ExpenseSplit, amount: Double) -> String {
+        if let h = split.hostShare { return "這頓 \(h.name) 請客：記帳算你 \(ntd(0))" }
         let live = split.liveShares
         let assigned: Double = live.reduce(0) { $0 + $1.amount }
         let owed = split.owedTotal
@@ -1381,9 +1432,9 @@ enum ExpenseSplitText {
         "換成「\(target)」就不能分帳，\(names.joined(separator: "、")) 還沒還的 \(ntd(amount)) 會一起拿掉。"
     }
 
-    /// 統計說明小字（這個月有扣才出現）：「有分帳的飯只算你自己那份：這個月扣掉要還你的 NT$750。」
+    /// 統計說明小字（這個月有扣才出現）：「有分帳的飯只算你自己付的那份：這個月扣掉 NT$750（要還你的、別人請客的）。」
     static func statsNote(_ deducted: Double) -> String? {
-        deducted >= 0.5 ? "有分帳的飯只算你自己那份：這個月扣掉要還你的 \(ntd(deducted))。" : nil
+        deducted >= 0.5 ? "有分帳的飯只算你自己付的那份：這個月扣掉 \(ntd(deducted))（要還你的、別人請客的）。" : nil
     }
 }
 
