@@ -1490,6 +1490,8 @@ struct EquipmentDetailCard: View {
     @State private var jumpTarget: EquipmentJump?
     /// [v25.386] 點關聯任務時要開哪一位部屬的明細
     @State private var personTarget: EquipmentJump?
+    /// [v25.650] 時間軸只看這台（不列上下游機台掛的任務／報告／會議）；這台記住、不同步
+    @AppStorage("equipment.timelineOnlyThis") private var timelineOnlyThis = false
 
     /// 明確寫出初始化：本型別有 private @State，且被 OrganizationView 跨檔案建立
     init(equipmentId: UUID) {
@@ -1869,7 +1871,11 @@ struct EquipmentDetailCard: View {
 
     @ViewBuilder
     private func timelineCard(_ eq: ManagedEquipment) -> some View {
-        let all = entries(eq)
+        let full = entries(eq)
+        // [v25.650] 上下游機台帶過來的（sourceName 有值）可以一鍵收起來，只看這台自己的
+        let mine = full.filter { e in e.sourceName == nil }
+        let neighborCount = full.count - mine.count
+        let all = (timelineOnlyThis && neighborCount > 0) ? mine : full
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Capsule()
@@ -1913,7 +1919,21 @@ struct EquipmentDetailCard: View {
             }
             .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 10)
 
-            if all.isEmpty {
+            // [v25.650] 有上下游的紀錄才出現：〔全部｜只看這台〕
+            if neighborCount > 0 {
+                EquipmentTimelineScopePicker(onlyThis: $timelineOnlyThis, allCount: full.count, mineCount: mine.count)
+                    .padding(.horizontal, 14).padding(.bottom, 10)
+            }
+
+            if all.isEmpty && neighborCount > 0 {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(.tertiary)
+                    Text("這台自己還沒有紀錄；上下游機台有 \(neighborCount) 筆，切回「全部」就看得到")
+                        .font(.caption).foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 14).padding(.bottom, 14)
+            } else if all.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "clock")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(.tertiary)
@@ -2046,6 +2066,22 @@ struct EquipmentDetailCard: View {
         }
         .padding(.horizontal, 14)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// [v25.650] 機台時間軸〔全部 12｜只看這台 5〕：只看這台＝不列上下游機台掛的任務／報告／會議
+struct EquipmentTimelineScopePicker: View {
+    @Binding var onlyThis: Bool
+    let allCount: Int
+    let mineCount: Int
+
+    var body: some View {
+        Picker("時間軸範圍", selection: $onlyThis) {
+            Text("全部 \(allCount)").tag(false)
+            Text("只看這台 \(mineCount)").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 }
 
