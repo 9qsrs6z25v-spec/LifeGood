@@ -815,6 +815,8 @@ struct DepartmentDetailView: View {
     /// 設備清單暫時篩選：點負責人膠囊只看那個人、點系統膠囊只看該系統（可同時）
     @State private var eqFilterOwnerId: UUID?
     @State private var eqFilterSystem: String?
+    /// [v25.651] 設備清單怎麼排（DeptEquipmentSort 的 rawValue）；這台記住、不同步
+    @AppStorage("equipment.deptSort") private var eqSortRaw = DeptEquipmentSort.name.rawValue
     // [v2] 進場動畫旗標
     @State private var peopleAppeared = false
     /// [v25.394] 重複人員檢查
@@ -1248,12 +1250,16 @@ struct DepartmentDetailView: View {
         let inDept = lifeStore.equipmentPool
             .filter { $0.departmentId == deptId }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // [v25.651] 照選的方式排（名稱以外的排法，下游那一層也照同一個順序）
+        let sortKey = DeptEquipmentSort(rawValue: eqSortRaw) ?? .name
+        let ownerNames: [UUID: String] = Dictionary(lifeStore.subordinates.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let sortedDept = sortKey.sorted(inDept, ownerNames: ownerNames, now: Date())
         let passes: (ManagedEquipment) -> Bool = { eq in
             if let oid = eqFilterOwnerId, eq.ownerId != oid { return false }
             if let sys = eqFilterSystem, eq.system != sys { return false }
             return true
         }
-        let all = inDept.filter { !retiredIds.contains($0.id) }
+        let all = sortedDept.filter { !retiredIds.contains($0.id) }
         let equipments = all.filter(passes)
         let retiredShown = inDept.filter { retiredIds.contains($0.id) && passes($0) }
         let emptyText = all.isEmpty
@@ -1278,6 +1284,8 @@ struct DepartmentDetailView: View {
                     .background(Color.teal.opacity(0.10))
                     .clipShape(Capsule())
                     .overlay(Capsule().stroke(Color.teal.opacity(0.22), lineWidth: 0.6))
+                // [v25.651] 排序
+                DeptEquipmentSortMenu(selection: $eqSortRaw)
                 Button {
                     addingEquipment = true
                 } label: {
@@ -1287,6 +1295,11 @@ struct DepartmentDetailView: View {
             .padding(.horizontal).padding(.top, 14).padding(.bottom, 10)
 
             equipmentFilterBanner
+            if sortKey != .name && !equipments.isEmpty {
+                Text("排序：" + sortKey.title)
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .padding(.horizontal).padding(.bottom, 6)
+            }
 
             if equipments.isEmpty {
                 HStack(spacing: 8) {
@@ -1449,9 +1462,15 @@ struct DepartmentDetailView: View {
         // placed 同時擋住環，也擋住「同一台是兩台的下游」時被列兩次。
         var stack: [(eq: ManagedEquipment, depth: Int)] =
             equipmentRoots(equipments, within: ids).reversed().map { ($0, 0) }
+        // [v25.651] 名稱以外的排法：下游那一層也照清單的順序（名稱＝照原本接上的順序）
+        let rank: [UUID: Int] = Dictionary(equipments.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let sortChildren = (DeptEquipmentSort(rawValue: eqSortRaw) ?? .name) != .name
         while let node = stack.popLast() {
             guard placed.insert(node.eq.id).inserted else { continue }
-            let children = node.eq.downstreamIds.compactMap { byId[$0] }
+            var children = node.eq.downstreamIds.compactMap { byId[$0] }
+            if sortChildren {
+                children.sort { a, b in (rank[a.id] ?? Int.max) < (rank[b.id] ?? Int.max) }
+            }
             out.append(EquipmentTreeRow(equipment: node.eq, depth: node.depth,
                                         childCount: children.count))
             guard expandedEquipment.contains(node.eq.id) else { continue }
@@ -3987,5 +4006,108 @@ struct OrgPersonDuplicateReview: View {
         let n = lifeStore.mergeOrgPersonDuplicates(selected)
         mergedCount = (mergedCount ?? 0) + n
         excluded = []
+    }
+}
+
+
+// MARK: - [v25.651] 部門所屬設備的排序
+
+/// 部門所屬設備清單的排法（rawValue 存在 UserDefaults "equipment.deptSort"，這台記住、不同步）。
+/// 一樣的時候照名稱；沒有那個資料的（沒警報、沒系統別、沒負責人）排最後；從沒做過 PM 的在「最久沒 PM」排最前面。
+enum DeptEquipmentSort: String, CaseIterable, Identifiable {
+    case name
+    case recentAlarm
+    case alarmCount30
+    case stalePM
+    case system
+    case owner
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .name: return "名稱"
+        case .recentAlarm: return "最近有警報"
+        case .alarmCount30: return "近 30 天警報最多"
+        case .stalePM: return "最久沒做 PM"
+        case .system: return "系統別"
+        case .owner: return "負責人"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .name: return "textformat"
+        case .recentAlarm: return "bell.badge"
+        case .alarmCount30: return "chart.bar"
+        case .stalePM: return "wrench.and.screwdriver"
+        case .system: return "square.stack.3d.up"
+        case .owner: return "person"
+        }
+    }
+
+    /// list 先照名稱排好再傳進來（一樣的時候維持名稱順序：sort 不穩定，所以比較時再比一次名稱）
+    func sorted(_ list: [ManagedEquipment], ownerNames: [UUID: String], now: Date) -> [ManagedEquipment] {
+        if self == .name { return list }
+        let byName: (ManagedEquipment, ManagedEquipment) -> Bool = { a, b in
+            a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+        switch self {
+        case .name:
+            return list
+        case .recentAlarm:
+            return list.sorted { a, b in
+                let x = a.alarms.map(\.date).max(), y = b.alarms.map(\.date).max()
+                if x != y { return (x ?? .distantPast) > (y ?? .distantPast) }
+                return byName(a, b)
+            }
+        case .alarmCount30:
+            let since: Date = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
+            return list.sorted { a, b in
+                let x = a.alarms.filter { $0.date >= since }.count, y = b.alarms.filter { $0.date >= since }.count
+                if x != y { return x > y }
+                return byName(a, b)
+            }
+        case .stalePM:
+            return list.sorted { a, b in
+                let x = a.pmRecords.map(\.date).max(), y = b.pmRecords.map(\.date).max()
+                if x != y { return (x ?? .distantPast) < (y ?? .distantPast) }
+                return byName(a, b)
+            }
+        case .system:
+            return list.sorted { a, b in
+                let x = a.system.trimmingCharacters(in: .whitespaces), y = b.system.trimmingCharacters(in: .whitespaces)
+                if x.isEmpty != y.isEmpty { return !x.isEmpty }
+                if x != y { return x.localizedStandardCompare(y) == .orderedAscending }
+                return byName(a, b)
+            }
+        case .owner:
+            return list.sorted { a, b in
+                let x = a.ownerId.flatMap { ownerNames[$0] } ?? "", y = b.ownerId.flatMap { ownerNames[$0] } ?? ""
+                if x.isEmpty != y.isEmpty { return !x.isEmpty }
+                if x != y { return x.localizedStandardCompare(y) == .orderedAscending }
+                return byName(a, b)
+            }
+        }
+    }
+}
+
+/// 設備清單標題列的排序選單（選到的打勾；不是照名稱時圖示是實心的）
+struct DeptEquipmentSortMenu: View {
+    @Binding var selection: String
+
+    var body: some View {
+        let current = DeptEquipmentSort(rawValue: selection) ?? .name
+        Menu {
+            Picker("排序", selection: $selection) {
+                ForEach(DeptEquipmentSort.allCases) { k in
+                    Label(k.title, systemImage: k.icon).tag(k.rawValue)
+                }
+            }
+        } label: {
+            Image(systemName: current == .name ? "arrow.up.arrow.down.circle" : "arrow.up.arrow.down.circle.fill")
+                .font(.title3).foregroundStyle(.teal)
+        }
+        .accessibilityLabel("排序：" + current.title)
     }
 }
