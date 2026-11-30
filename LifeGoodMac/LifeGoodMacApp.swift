@@ -65,7 +65,7 @@ enum MacPage: String, Hashable, CaseIterable {
     }
 
     /// 開放的頁（其他頁側欄反灰、標「下一版」、不能選）。[v25.641 mac2] 加收入；[v25.642 mac3] 加變動支出；[v25.644 mac4] 加固定支出；[v25.645 mac5] 加圖表
-    /// [v25.649 mac8] 加磚頭小鎮（側欄只在遊戲元素開著時出現）
+    /// [v25.652 mac8] 加磚頭小鎮（側欄只在遊戲元素開著時出現）
     var isOpen: Bool { self == .overview || self == .income || self == .variable || self == .fixed || self == .source || self == .chart || self == .owed || self == .town }
 
     /// [v25.642 mac3] 這一頁有搜尋框（⌘F 反灰用）：收入、變動支出
@@ -103,7 +103,7 @@ enum MacPage: String, Hashable, CaseIterable {
         case .owed:
             if case .expense = ref { return true }
             return false
-        // [v25.649 mac8] 磚頭小鎮沒有表格：存完不選取、不跳頁
+        // [v25.652 mac8] 磚頭小鎮沒有表格：存完不選取、不跳頁
         case .town:
             return false
         case .source:
@@ -287,7 +287,7 @@ struct MacAppCommands: Commands {
             Button("圖表") { ui.page = .chart }
                 .keyboardShortcut("5")
                 .disabled(!MacPage.chart.isOpen)
-            // [v25.649 mac8] 磚頭小鎮（遊戲元素關掉時反灰）
+            // [v25.652 mac8] 磚頭小鎮（遊戲元素關掉時反灰）
             Button("磚頭小鎮") { ui.page = .town }
                 .keyboardShortcut("6")
                 .disabled(!game.enabled)

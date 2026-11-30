@@ -461,7 +461,7 @@ final class MacEditCenter: ObservableObject {
 
     func newIncome() { openNew(income: true) }
 
-    /// [v25.649 mac8] 磚頭小鎮走到便利商店／超市：記一筆支出，分類先帶好（別的跟 ⌘N 一樣）
+    /// [v25.652 mac8] 磚頭小鎮走到便利商店／超市：記一筆支出，分類先帶好（別的跟 ⌘N 一樣）
     func newExpense(category: VariableCategory) { openNew(income: false, category: category) }
 
     private func openNew(income: Bool, category: VariableCategory? = nil) {

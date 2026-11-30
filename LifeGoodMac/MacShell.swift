@@ -40,7 +40,7 @@ struct MacShell: View {
 }
 
 extension MacShell {
-    /// [v25.649 mac8] 磚頭小鎮那頁不開詳情欄（小鎮要整個寬度；回到別頁照原本的開關）
+    /// [v25.652 mac8] 磚頭小鎮那頁不開詳情欄（小鎮要整個寬度；回到別頁照原本的開關）
     fileprivate var inspectorShown: Binding<Bool> {
         Binding(
             get: { ui.showInspector && ui.page != .town },
@@ -53,7 +53,7 @@ extension MacShell {
 
 fileprivate struct MacSidebar: View {
     @EnvironmentObject private var ui: MacUIState
-    /// [v25.649 mac8] 磚頭小鎮那一列只在遊戲元素開著時出現
+    /// [v25.652 mac8] 磚頭小鎮那一列只在遊戲元素開著時出現
     @EnvironmentObject private var game: MacGameModel
     /// [v25.646 mac6] 誰還欠我那一列出不出現、幾個人（只讀 owedBook、expenses）
     @EnvironmentObject private var money: MacMoneyStore
@@ -131,7 +131,7 @@ fileprivate struct MacSidebarRow: View {
 fileprivate struct MacDetailArea: View {
     @EnvironmentObject private var ui: MacUIState
     @EnvironmentObject private var money: MacMoneyStore
-    /// [v25.649 mac8] 遊戲元素關掉時，停在磚頭小鎮的人改看總覽
+    /// [v25.652 mac8] 遊戲元素關掉時，停在磚頭小鎮的人改看總覽
     @EnvironmentObject private var game: MacGameModel
 
     var body: some View {
@@ -175,7 +175,7 @@ fileprivate struct MacDetailArea: View {
                     MacEmptyState(state: money.account)
                 }
             case .town:
-                // [v25.649 mac8] 磚頭小鎮；沒有帳本照 Mac 1 的空白狀態；遊戲元素關掉時看總覽
+                // [v25.652 mac8] 磚頭小鎮；沒有帳本照 Mac 1 的空白狀態；遊戲元素關掉時看總覽
                 if !money.account.hasLedger {
                     MacEmptyState(state: money.account)
                 } else if game.enabled {
