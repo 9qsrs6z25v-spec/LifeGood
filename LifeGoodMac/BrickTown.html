@@ -5256,6 +5256,7 @@ function openDoor(id) {
   else if (id === 'office') macPost({ type: 'openIncome' });
   else if (id === 'home') openHome();
   else if (id === 'post') openPost();
+  else openShopCard(id);   // [第 9 版] 自己蓋的店：店家卡（改名、擴大營業）
 }
 function openHome() {
   openSheet({ kind: 'info', title: '家', body: [para('這裡之後會用來看固定支出：房租、水電、保險、訂閱⋯⋯現在可以在左邊的「固定支出」看。')],
