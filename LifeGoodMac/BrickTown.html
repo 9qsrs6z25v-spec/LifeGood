@@ -233,6 +233,13 @@ button, input, select, textarea { font-family: var(--font); }
 .brow .sub { grid-column: 2 / 4; color: var(--ink2); font-size: 13px; }
 .brow .act { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .brow .need { font-size: 12px; color: var(--ink2); text-align: right; }
+/* [第 9 版] 朋友磚頭那一列：四顆按鈕排在名字下面，兩顆一排（手機、電腦都整齊） */
+.brow.friend-row .act { grid-column: 1 / 4; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.brow.friend-row .act > button { width: 100%; }
+.brow.friend-row .need { grid-column: 1 / 3; }
+/* [第 9 版] 記帳表單「朋友請客」勾選 */
+.treat-row { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 2px 0; font-size: 14px; color: var(--ink); cursor: pointer; }
+.treat-row input { width: 22px; height: 22px; margin: 0; accent-color: #24406E; flex: none; }
 details.more { border: 2px dashed #D8C8AF; border-radius: 0; padding: 4px 10px 10px; }
 details.more > summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--ink2); list-style: none; }
 details.more > summary::-webkit-details-marker { display: none; }
@@ -347,7 +354,13 @@ const CATS = [
   { id: 'social', name: '社交', brick: '社交磚頭', color: '#B39DDB', type: '茶館', cands: ['老友茶館', '聚聚茶屋', '街坊茶室'] },
   { id: 'other', name: '\u5176\u4ed6', brick: '\u5176\u4ed6磚頭', color: '#BFA98A', type: '工作室', cands: ['小小工作室', '手作小屋', '角落工坊'] },
 ];
-const CAT = Object.fromEntries(CATS.map(c => [c.id, c]));
+// [第 9 版] 朋友磚頭：只從「朋友請客」（別人請客、我沒付錢）的那頓來，照那頓的金額換；不是記帳分類，記帳的分類格不出現。
+// 那頓不再換原本分類的磚頭（完全分開算）。藍底金邊，跟 14 種分得開，不用紅、粉。
+const FRIEND = { id: 'friends', name: '朋友請客', brick: '朋友磚頭', color: '#24406E', stripe: '#F2C14E', type: 'KTV、保齡球館、撞球館、棒球場', cands: [] };
+const BRICKS = [...CATS, FRIEND];
+const CAT = Object.fromEntries(BRICKS.map(c => [c.id, c]));
+// 記帳分類（14 種）：記帳、帳本驗證只認這些
+const ECAT = Object.fromEntries(CATS.map(c => [c.id, c]));
 const SHOP_CATS = CATS.filter(c => c.id !== 'transportation');
 const INCOME_CATS = [
   { id: 'salary', name: '薪水', color: '#C9A227' },
@@ -363,6 +376,24 @@ const SIZES = {
   2: { s: 3.25, name: '兩層樓', cost: 3 },
   3: { s: 3.25, name: '三層樓大店', cost: 5 },
 };
+// [第 9 版] 朋友磚頭蓋的店：三種一格（3 塊）＋大型棒球場（2×2 四格、12 塊；擴大營業 6、8 塊）
+const FRIEND_KINDS = {
+  ktv: { name: 'KTV', cost: 3, span: 1, cands: ['好友歡唱 KTV', '週末歡唱', '麥克風小站'] },
+  bowling: { name: '保齡球館', cost: 3, span: 1, cands: ['全倒保齡球館', '好球保齡', '週末保齡球'] },
+  billiards: { name: '撞球館', cost: 3, span: 1, cands: ['巷口撞球', '一桿進洞', '好友撞球館'] },
+  stadium: { name: '棒球場', cost: 12, span: 2, cands: ['好友棒球場', '週末球場', '全壘打球場'] },
+};
+const FRIEND_KIND_IDS = ['ktv', 'bowling', 'billiards', 'stadium'];
+const STADIUM_S = 7.25;
+const STADIUM_SIZES = { 1: { name: '球場', cost: 12 }, 2: { name: '加蓋看台的球場', cost: 6 }, 3: { name: '夜間球場', cost: 8 } };
+// 店佔哪幾格（棒球場：左上那格＝sh.i，再加右、下、右下）、中心與大小、類型名、規模名、擴大營業要幾塊
+function shopCells(sh) { return sh.span === 2 ? [sh.i, sh.i + 1, sh.i + G, sh.i + G + 1] : [sh.i]; }
+function shopBox(sh) { const [x, z] = cellCenter(sh.c, sh.r); return sh.span === 2 ? { x: x + CELL / 2, z: z + CELL / 2, s: STADIUM_S } : { x, z, s: SIZES[sh.size].s }; }
+function shopTypeName(sh) { return sh.cat === 'friends' ? (FRIEND_KINDS[sh.kind] || FRIEND_KINDS.ktv).name : CAT[sh.cat].type; }
+function shopSizeName(sh, size) { const z = size || sh.size; return sh.span === 2 ? STADIUM_SIZES[z].name : SIZES[z].name; }
+function expandCost(sh) { return sh.span === 2 ? STADIUM_SIZES[sh.size + 1].cost : SIZES[sh.size + 1].cost; }
+// 這筆帳的磚頭算哪一種（朋友請客的那頓＝朋友磚頭）
+const brickKey = e => (e.treated ? 'friends' : e.cat);
 const FACE_VEC = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
 const FACE_RY = { S: 0, E: Math.PI / 2, W: -Math.PI / 2, N: Math.PI };
 const PLAZA = [65, 66, 77, 78];
@@ -468,8 +499,9 @@ function neighborsOf(i) { // 順序：南、東、西、北
   }
   return out;
 }
-const zero14 = () => Object.fromEntries(CATS.map(c => [c.id, 0]));
-const sum14 = o => CATS.reduce((a, c) => a + (o[c.id] || 0), 0);
+// 磚頭庫存、零頭、用掉的：14 種分類＋朋友磚頭（名字沿用 14）
+const zero14 = () => Object.fromEntries(BRICKS.map(c => [c.id, 0]));
+const sum14 = o => BRICKS.reduce((a, c) => a + (o[c.id] || 0), 0);
 const deepCopy = o => JSON.parse(JSON.stringify(o));
 
 // =====================================================================
@@ -504,7 +536,7 @@ const rules = (() => {
   }
   const idx = i => Number.isInteger(i) && i >= 0 && i < G * G;
   function hasThing(s, i) {
-    return s.roads.includes(i) || LANDMARK_CELLS.has(i) || PLAZA_SET.has(i) || s.shops.some(sh => sh.i === i);
+    return s.roads.includes(i) || LANDMARK_CELLS.has(i) || PLAZA_SET.has(i) || s.shops.some(sh => shopCells(sh).includes(i));
   }
   function canBuildHere(s, i) { return idx(i) && s.land[i] === 'O' && !hasThing(s, i); }
   function roadAdjacent(s, i) { return idx(i) && neighborsOf(i).some(n => s.roads.includes(n.i) || PLAZA_SET.has(n.i)); }
@@ -514,11 +546,42 @@ const rules = (() => {
   function faceFor(s, i) {
     const nb = neighborsOf(i);
     for (const n of nb) if (s.roads.includes(n.i) || PLAZA_SET.has(n.i)) return n.f;
-    for (const n of nb) if (s.land[n.i] !== 'B' && !LANDMARK_CELLS.has(n.i) && !s.shops.some(sh => sh.i === n.i)) return n.f;
+    for (const n of nb) if (s.land[n.i] !== 'B' && !LANDMARK_CELLS.has(n.i) && !s.shops.some(sh => shopCells(sh).includes(n.i))) return n.f;
     return 'S';
   }
-  function defaultShopName(s, cat) {
-    const C = CAT[cat];
+  // [第 9 版] 棒球場：a＝左上那格；四格都要是自己的空地
+  function stadiumOk(s, a) {
+    if (!idx(a)) return false;
+    const c = a % G, r = (a / G) | 0;
+    if (c + 1 >= G || r + 1 >= G) return false;
+    return [a, a + 1, a + G, a + G + 1].every(j => canBuildHere(s, j));
+  }
+  // 站在 i 這格時，蓋得下棒球場的四格正方形（i 在左上、右上、左下、右下的順序）
+  function stadiumAnchors(s, i) {
+    if (!idx(i)) return [];
+    const c = i % G, r = (i / G) | 0, out = [];
+    for (const [dc, dr] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) {
+      const ac = c + dc, ar = r + dr;
+      if (ac < 0 || ar < 0) continue;
+      const a = ar * G + ac;
+      if (stadiumOk(s, a)) out.push(a);
+    }
+    return out;
+  }
+  // 棒球場的大門：外面那兩格先找馬路或廣場（南、東、西、北），再找兩格都走得到的，都不行才面南
+  function faceForBlock(s, a) {
+    const c = a % G, r = (a / G) | 0;
+    const sides = [['S', [[c, r + 2], [c + 1, r + 2]]], ['E', [[c + 2, r], [c + 2, r + 1]]], ['W', [[c - 1, r], [c - 1, r + 1]]], ['N', [[c, r - 1], [c + 1, r - 1]]]];
+    const cellsOf = cs => cs.filter(([cc, rr]) => inGrid(cc, rr)).map(([cc, rr]) => rr * G + cc);
+    for (const [f, cs] of sides) if (cellsOf(cs).some(j => s.roads.includes(j) || PLAZA_SET.has(j))) return f;
+    for (const [f, cs] of sides) {
+      const js = cellsOf(cs);
+      if (js.length === 2 && js.every(j => s.land[j] !== 'B' && !LANDMARK_CELLS.has(j) && !s.shops.some(sh => shopCells(sh).includes(j)))) return f;
+    }
+    return 'S';
+  }
+  function defaultShopName(s, cat, kind) {
+    const C = cat === 'friends' ? FRIEND_KINDS[kind] : CAT[cat];
     if (!C || !C.cands.length) return '新的小店';
     const used = new Set(s.shops.map(x => x.name));
     for (const n of C.cands) if (!used.has(n)) return n;
@@ -527,18 +590,21 @@ const rules = (() => {
   }
   function addExpense(s, o = {}) {
     const a = parseAmount(o.amount, 1000000); if (!a.ok) return a;
-    const cat = o.cat; if (!CAT[cat]) return { ok: false, why: '請選一個分類' };
+    const cat = o.cat; if (!ECAT[cat]) return { ok: false, why: '請選一個分類' };
     const d = pickDate(o.date); if (!d.ok) return d;
     const item = cleanItem(o.item) || CAT[cat].name;
     const R = s.settings.rate;
-    const total = s.carry[cat] + a.n;
+    // [第 9 版] 朋友請客的那頓：換朋友磚頭（自己的零頭），不換原本分類的磚頭
+    const k = o.treated ? 'friends' : cat;
+    const total = s.carry[k] + a.n;
     const b = Math.floor(total / R);
     const createdAt = stamp(s);
-    s.carry[cat] = total - b * R;
-    s.inv[cat] += b;
+    s.carry[k] = total - b * R;
+    s.inv[k] += b;
     const entry = { id: 'e' + (s.nextId++), kind: 'expense', amount: a.n, cat, item, date: d.d, rate: R, bricks: b, createdAt, seed: !!o.seed };
+    if (o.treated) entry.treated = true;
     s.ledger.push(entry);
-    return { ok: true, entry, bricks: b, carry: s.carry[cat] };
+    return { ok: true, entry, bricks: b, carry: s.carry[k], key: k };
   }
   function addIncome(s, o = {}) {
     const a = parseAmount(o.amount, 10000000); if (!a.ok) return a;
@@ -561,26 +627,37 @@ const rules = (() => {
     s.workDays.splice(k, 1);
     return { ok: true };
   }
-  function buildShop(s, i, cat, name) {
-    if (!canBuildHere(s, i)) return { ok: false, why: '這格不能蓋店，換一塊自己的空地試試' };
+  function buildShop(s, i, cat, name, kind) {
+    if (cat !== 'friends' && !canBuildHere(s, i)) return { ok: false, why: '這格不能蓋店，換一塊自己的空地試試' };
     const C = CAT[cat];
     if (!C) return { ok: false, why: '請選一種磚頭' };
     if (cat === 'transportation') return { ok: false, why: '交通磚頭用來鋪馬路、圈地' };
-    if (s.inv[cat] < 3) return { ok: false, why: '再 ' + (3 - s.inv[cat]) + ' 塊就夠' };
+    // [第 9 版] 朋友磚頭：選 KTV／保齡球館／撞球館（一格 3 塊）或棒球場（i＝四格的左上那格、12 塊）
+    let K = null, span = 1, cost = 3;
+    if (cat === 'friends') {
+      K = FRIEND_KINDS[kind];
+      if (!K) return { ok: false, why: '請選要蓋哪一種' };
+      span = K.span; cost = K.cost;
+      if (span === 2 ? !stadiumOk(s, i) : !canBuildHere(s, i)) {
+        return { ok: false, why: span === 2 ? '棒球場要四格自己的空地排成正方形' : '這格不能蓋店，換一塊自己的空地試試' };
+      }
+    }
+    if (s.inv[cat] < cost) return { ok: false, why: '再 ' + (cost - s.inv[cat]) + ' 塊就夠' };
     let nm = cleanName(name);
-    if (!nm) nm = defaultShopName(s, cat);
+    if (!nm) nm = defaultShopName(s, cat, kind);
     if (clen(nm) > 12) return { ok: false, why: '店名最多 12 個字' };
-    const shop = { id: 'shop-' + s.nextShopId, i, c: i % G, r: (i / G) | 0, cat, name: nm, size: 1, face: faceFor(s, i), builtOn: today(), used: 3 };
+    const shop = { id: 'shop-' + s.nextShopId, i, c: i % G, r: (i / G) | 0, cat, name: nm, size: 1, face: span === 2 ? faceForBlock(s, i) : faceFor(s, i), builtOn: today(), used: cost };
+    if (K) { shop.kind = kind; shop.span = span; }
     s.nextShopId++;
-    s.inv[cat] -= 3; s.spent[cat] += 3;
+    s.inv[cat] -= cost; s.spent[cat] += cost;
     s.shops.push(shop);
     return { ok: true, shop };
   }
   function expandShop(s, shopId) {
     const shop = s.shops.find(x => x.id === shopId);
     if (!shop) return { ok: false, why: '找不到這家店' };
-    if (shop.size >= 3) return { ok: false, why: '已經是三層樓大店了' };
-    const cost = SIZES[shop.size + 1].cost;
+    if (shop.size >= 3) return { ok: false, why: shop.span === 2 ? '已經是夜間球場了' : '已經是三層樓大店了' };
+    const cost = expandCost(shop);
     if (s.inv[shop.cat] < cost) return { ok: false, why: '再 ' + (cost - s.inv[shop.cat]) + ' 塊' + CAT[shop.cat].brick + '就能擴大營業' };
     s.inv[shop.cat] -= cost; s.spent[shop.cat] += cost;
     shop.size += 1; shop.used += cost;
@@ -615,7 +692,7 @@ const rules = (() => {
   // 零頭 = 重算後的零頭；庫存只收到 0 為止（take），已經用掉、收不回來的不追（waived）。
   // 少數情況（刪掉的那筆用貴的比率吃掉了零頭，後面那筆是便宜的比率）重算後反而比較多，就把差的補回庫存（give）。
   function catEntries(s, k) {
-    return s.ledger.map((e, n) => [e, n]).filter(([e]) => e.kind === 'expense' && e.cat === k)
+    return s.ledger.map((e, n) => [e, n]).filter(([e]) => e.kind === 'expense' && brickKey(e) === k)
       .sort((a, b) => (a[0].createdAt - b[0].createdAt) || (a[1] - b[1])).map(x => x[0]);
   }
   function replayCat(list) {
@@ -629,7 +706,7 @@ const rules = (() => {
   }
   function calcDelete(s, e) {
     if (e.kind === 'income') return { want: 0, take: 0, waived: 0, give: 0, carryAfter: null, rest: null, rebricks: null };
-    const k = e.cat, list = catEntries(s, k);
+    const k = brickKey(e), list = catEntries(s, k);
     const before = list.reduce((a, x) => a + x.bricks, 0);
     const rest = list.filter(x => x !== e);
     const r = replayCat(rest);
@@ -650,8 +727,9 @@ const rules = (() => {
     const e = s.ledger[k];
     const r = calcDelete(s, e);
     if (e.kind === 'expense') {
-      s.inv[e.cat] += r.give - r.take;
-      s.carry[e.cat] = r.carryAfter;
+      const k2 = brickKey(e);
+      s.inv[k2] += r.give - r.take;
+      s.carry[k2] = r.carryAfter;
       r.rest.forEach((x, n) => { x.bricks = r.rebricks[n]; });
     }
     s.ledger.splice(k, 1);
@@ -666,6 +744,7 @@ const rules = (() => {
   return {
     addExpense, addIncome, checkIn, undoCheckIn, canBuildHere, roadAdjacent, claimable, buildShop, expandShop, renameShop,
     layRoad, claimLand, previewDelete, deleteEntry, setRate, faceFor, defaultShopName, parseAmount, cleanName, hasThing,
+    stadiumOk, stadiumAnchors, faceForBlock,
   };
 })();
 const MUTATING = new Set(['addExpense', 'addIncome', 'checkIn', 'undoCheckIn', 'buildShop', 'expandShop', 'renameShop', 'layRoad', 'claimLand', 'deleteEntry', 'setRate']);
@@ -710,7 +789,12 @@ const store = (() => {
   function obj14(o) {
     if (!o || typeof o !== 'object') return null;
     const out = {};
-    for (const c of CATS) { if (!isNat(o[c.id])) return null; out[c.id] = o[c.id]; }
+    for (const c of BRICKS) {
+      // 朋友磚頭是第 9 版才有：舊存檔沒有這一欄＝0（整包照樣讀得進來）
+      if (c.id === 'friends' && o[c.id] === undefined) { out[c.id] = 0; continue; }
+      if (!isNat(o[c.id])) return null;
+      out[c.id] = o[c.id];
+    }
     return out;
   }
   function validate(o) {
@@ -732,15 +816,23 @@ const store = (() => {
     const shops = [];
     for (const sh of o.shops) {
       if (!sh || typeof sh !== 'object' || typeof sh.id !== 'string' || shopIds.has(sh.id)) return null;
-      if (!Number.isInteger(sh.i) || sh.i < 0 || sh.i >= G * G || land[sh.i] !== 'O' || shopCells.has(sh.i)) return null;
-      if (LANDMARK_CELLS.has(sh.i) || PLAZA_SET.has(sh.i)) return null;
+      if (!Number.isInteger(sh.i) || sh.i < 0 || sh.i >= G * G) return null;
       if (!CAT[sh.cat] || sh.cat === 'transportation') return null;
+      // [第 9 版] 朋友磚頭的店要有 kind；棒球場佔 2×2（sh.i＝左上那格）
+      const isF = sh.cat === 'friends';
+      if (isF && !FRIEND_KINDS[sh.kind]) return null;
+      const span = isF ? FRIEND_KINDS[sh.kind].span : 1;
+      if (span === 2 && ((sh.i % G) + 1 >= G || ((sh.i / G) | 0) + 1 >= G)) return null;
+      const cells = span === 2 ? [sh.i, sh.i + 1, sh.i + G, sh.i + G + 1] : [sh.i];
+      for (const j of cells) if (land[j] !== 'O' || shopCells.has(j) || LANDMARK_CELLS.has(j) || PLAZA_SET.has(j)) return null;
       if (![1, 2, 3].includes(sh.size) || !FACE_VEC[sh.face]) return null;
       if (typeof sh.name !== 'string' || clen(sh.name) < 1 || clen(sh.name) > 12) return null;
       if (!isNat(sh.used)) return null;
-      shopIds.add(sh.id); shopCells.add(sh.i);
-      shops.push({ id: sh.id, i: sh.i, c: sh.i % G, r: (sh.i / G) | 0, cat: sh.cat, name: sh.name, size: sh.size, face: sh.face,
-        builtOn: validYmd(sh.builtOn) ? sh.builtOn : today(), used: sh.used });
+      shopIds.add(sh.id); for (const j of cells) shopCells.add(j);
+      const n = { id: sh.id, i: sh.i, c: sh.i % G, r: (sh.i / G) | 0, cat: sh.cat, name: sh.name, size: sh.size, face: sh.face,
+        builtOn: validYmd(sh.builtOn) ? sh.builtOn : today(), used: sh.used };
+      if (isF) { n.kind = sh.kind; n.span = span; }
+      shops.push(n);
     }
     if (!Array.isArray(o.roads)) return null;
     const rs = new Set();
@@ -755,7 +847,7 @@ const store = (() => {
       if (!e || typeof e !== 'object' || typeof e.id !== 'string' || ids.has(e.id)) return null;
       if (!validYmd(e.date) || !Number.isInteger(e.amount) || e.amount < 1) return null;
       if (e.kind === 'expense') {
-        if (!CAT[e.cat] || e.amount > 1000000 || !RATES.includes(e.rate) || !isNat(e.bricks)) return null;
+        if (!ECAT[e.cat] || e.amount > 1000000 || !RATES.includes(e.rate) || !isNat(e.bricks)) return null;
       } else if (e.kind === 'income') {
         if (!ICAT[e.cat] || e.amount > 10000000) return null;
       } else return null;
@@ -765,6 +857,7 @@ const store = (() => {
       if (e.kind === 'expense') { n.rate = e.rate; n.bricks = e.bricks; }
       n.createdAt = fin(e.createdAt) ? e.createdAt : 0;
       n.seed = !!e.seed;
+      if (e.kind === 'expense' && e.treated === true) n.treated = true;   // 跟記帳時同一個順序（放最後）
       ledger.push(n);
     }
     if (!Array.isArray(o.workDays) || o.workDays.some(d => !validYmd(d))) return null;
@@ -1204,6 +1297,8 @@ function paintAtlas() {
   });
   // 14 種磚頭（預先上色）
   for (const c of CATS) tile('brick_' + c.id, p => paintBrickItem(p, hn(c.color)), true);
+  // [第 9 版] 朋友磚頭：藍底、中間一條金色帶、上緣金邊（一眼分得出不是一般磚頭）
+  tile('brick_friends', p => { paintBrickItem(p, hn(FRIEND.color)); const g0 = hn(FRIEND.stripe); for (let x = 1; x < 15; x++) { p.put(x, 7, g0); p.put(x, 8, nmul(g0, 0.85)); p.put(x, 0, nmix(g0, 0xFFFFFF, 0.3)); } }, true);
   // 主角用（原創：工地帽、反光背心、奶油上衣、卡其褲、深梅灰短髮、磚頭背包）
   const SK = 0xF3CFA9, HR = 0x3A3340;
   tile('skin', ({ fill }) => fill(0, 0, 16, 16, SK), true);
@@ -1635,7 +1730,7 @@ function groundKind(i) {
   if (ch === 'W' || claimPending.has(i)) return 'W';
   if (state.roads.includes(i) && !roadsAnimating.has(i)) return 'road';
   if (PLAZA_SET.has(i)) return 'plaza';
-  if (LANDMARK_CELLS.has(i) || state.shops.some(s => s.i === i)) return 'paver';
+  if (LANDMARK_CELLS.has(i) || state.shops.some(s => shopCells(s).includes(i))) return 'paver';
   return 'lot';
 }
 const isRoadCell = j => state.roads.includes(j) && !roadsAnimating.has(j);
@@ -1797,7 +1892,7 @@ function rebuildDecals() {
   const list = TERR.treeDecals.slice();
   list.push([0, 0, 3, 3]);
   for (const L of LANDMARKS) list.push([L.x, L.z, 4.7, 4.7]);
-  for (const sh of state.shops) { const [x, z] = cellCenter(sh.c, sh.r); list.push([x, z, 4.7, 4.7]); }
+  for (const sh of state.shops) { const bx = shopBox(sh); list.push([bx.x, bx.z, bx.s + 1.45, bx.s + 1.45]); }
   const g = new Geo(), C4 = [WHITE, WHITE, WHITE, WHITE];
   for (const [x, z, w, d] of list) g.quad([[x - w / 2, 0.012, z + d / 2], [x + w / 2, 0.012, z + d / 2], [x + w / 2, 0.012, z - d / 2], [x - w / 2, 0.012, z - d / 2]], [0, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]], C4, false);
   const op = renderer.shadowMap.enabled ? 0.28 : 0.42;
@@ -1979,7 +2074,7 @@ function awning(B, xc, b) {
 }
 
 // ---------------- 店（13 種 × 3 種規模） ----------------
-const COOL_WALL = new Set(['vehicle', 'tax', 'entertainment', 'education', 'social']);
+const COOL_WALL = new Set(['vehicle', 'tax', 'entertainment', 'education', 'social', 'friends']);
 const sideName = name => [...name].slice(0, 3).join('');
 // 屋頂大招牌跟一樓招牌同一張貼圖（長寬比只差 1%，看不出來），一家店少一張貼圖
 const ROOF_SIGN = { role: 'roof', texW: 3.0, texH: 0.875 };
@@ -2123,6 +2218,8 @@ function designShop(sh) {
     } else if (cat === 'education') {
       [0x4C5FC1, 0xFFD166, 0x2FA36B, 0xF28C28].forEach((col, n) => bbox(B, { x: -0.7 + [0, 0.0625, -0.0625, 0.125][n], y: roofY + n * 0.1875, z: zc, w: 0.875, h: 0.1875, d: 0.625, tiles: [TL.white, TL.white, TL.paint, -1, TL.white, TL.white], cs: [WHITE, WHITE, lin(col), WHITE, WHITE, WHITE] }, 4));
       ft.add('books');
+    } else if (cat === 'friends') {
+      friendRoof(B, sh.kind, roofY, zc, OY, size, b);
     } else if (cat === 'social') {
       const lanY = size >= 2 ? OY + 1.4375 : OY + 1.675;
       for (const x of [-1.35, 1.35]) {
@@ -2154,6 +2251,107 @@ function designShop(sh) {
       ft.add('pots');
     }
   };
+}
+// [第 9 版] 朋友磚頭的一格店：屋頂中排的特徵（KTV 大麥克風＋霓虹燈條、保齡球館大球瓶＋球、撞球館一排球＋球桿）
+function friendRoof(B, kind, roofY, zc, OY, size, b) {
+  const ft = B.features;
+  if (kind === 'ktv') {
+    bbox(B, { x: 0, y: roofY, z: zc, w: 0.375, h: 0.25, d: 0.375, tile: TL.metal, c: lin(0x3B3B48) }, 4);
+    bbox(B, { x: 0, y: roofY + 0.25, z: zc, w: 0.1875, h: 0.75, d: 0.1875, tile: TL.paint, c: lin(0x2B2B35) }, 4);
+    bbox(B, { x: 0, y: roofY + 1.0, z: zc, w: 0.5625, h: 0.0625, d: 0.5625, tile: TL.paint, c: lin(0xF2C14E) }, 4);
+    bbox(B, { x: 0, y: roofY + 1.0625, z: zc, w: 0.5, h: 0.5, d: 0.5, tile: TL.metal, c: lin(0xC9CED8) }, 4);
+    // 招牌上下兩條霓虹燈（青、紫；規模 2 以上二樓再一條黃）
+    for (const [y, hex] of [[OY + 2.0, 0x2DE0E8], [OY + 3.0, 0x9B6BFF]].concat(size >= 2 ? [[OY + 4.6, 0xFFD166]] : [])) {
+      bbox(B, { x: 0, y, z: 1.66, w: 3.25, h: 0.0625, d: 0.0625, tile: TL.paint, c: lin(hex) }, 2);
+    }
+    ft.add('mic'); ft.add('neon');
+  } else if (kind === 'bowling') {
+    const Wt = lin(0xFFFFFF), N = lin(0x24406E), Gd = lin(0xF2C14E), px = -0.35;
+    [[0.375, 0.25, Wt], [0.5, 0.375, Wt], [0.375, 0.1875, Wt], [0.3125, 0.0625, N], [0.3125, 0.0625, Gd], [0.25, 0.125, Wt], [0.375, 0.3125, Wt]].reduce((y, [w, h, c]) => {
+      bbox(B, { x: px, y, z: zc, w, h, d: w, tile: TL.paint, c }, 4);
+      return y + h;
+    }, roofY);
+    // 保齡球：亮紫色、上下收窄看起來比較圓；三個指洞在頂面（不放正面，免得像一張臉）
+    const ball = lin(0x7E57C2), bx = 0.45;
+    [[0.375, 0.0625], [0.5, 0.375], [0.375, 0.0625]].reduce((y, [w, h]) => {
+      bbox(B, { x: bx, y, z: zc, w, h, d: w, tile: TL.paint, c: ball }, 4);
+      return y + h;
+    }, roofY);
+    bbox(B, { x: bx, y: roofY + 0.1875, z: zc, w: 0.5125, h: 0.0625, d: 0.5125, tile: TL.paint, c: lin(0xB39DDB) }, 4);
+    for (const [dx, dz] of [[-0.06, -0.1], [0.06, -0.1], [0.04, 0.09]]) bbox(B, { x: bx + dx, y: roofY + 0.5, z: zc + dz, w: 0.0625, h: 0.015, d: 0.0625, tile: TL.paint, c: lin(0x2B2B35) }, 4);
+    ft.add('pin'); ft.add('ball');
+  } else {
+    // 撞球館：綠色球台（咖啡色邊）＋排成三角形的球（沒有紅色）＋一支球桿
+    bbox(B, { x: 0, y: roofY, z: zc, w: 1.75, h: 0.1875, d: 1.125, tile: TL.paint, c: lin(0x8A5A34) }, 4);
+    bbox(B, { x: 0, y: roofY + 0.1875, z: zc, w: 1.5, h: 0.0625, d: 0.875, tile: TL.paint, c: lin(0x2E8B57) }, 4);
+    const cols = [0xFFD166, 0x3B82C4, 0x7E57C2, 0xF28C28, 0x2B2B35, 0x2FA36B];
+    [[0, 0], [-0.0938, 0.16], [0.0938, 0.16], [-0.1875, 0.32], [0, 0.32], [0.1875, 0.32]].forEach(([dx, dz], n) => bbox(B, { x: -0.3 + dx, y: roofY + 0.25, z: zc - 0.2 + dz, w: 0.1875, h: 0.1875, d: 0.1875, tile: TL.paint, c: lin(cols[n]) }, 4));
+    bbox(B, { x: 0.45, y: roofY + 0.25, z: zc + 0.1, w: 0.1875, h: 0.1875, d: 0.1875, tile: TL.white }, 4);
+    bbox(B, { x: 0.35, y: roofY + 0.3, z: zc + 0.3, w: 1.5, h: 0.0625, d: 0.0625, ry: 0.35, tile: TL.paint, c: lin(0xD9B07A) }, 4);
+    ft.add('poolTable'); ft.add('cue');
+  }
+}
+// [第 9 版] 棒球場（2×2 四格、本地 −3.625～3.625）：+z 是大門那一面。
+// 步驟分類：0～5 是規模 1 就有的（球場、外野牆、前面兩區看台、大門）；6 是規模 2 加的（兩側大看台、記分板）；
+// 7 是規模 3 加的（四角照明燈塔、看台遮雨棚、旗子）。擴大營業的動畫只疊新加的那一段。
+function designStadium(B, sh) {
+  const ft = B.features, size = sh.size, N = hn(FRIEND.color), Gd = hn(FRIEND.stripe);
+  const navy = lin(N), gold = lin(Gd), wall = lin(0x2E7D4F);
+  // 地基與草地、內野紅土（菱形）、內野草、投手丘、四個壘包
+  bbox(B, { x: 0, y: 0, z: 0, w: STADIUM_S, h: 0.125, d: STADIUM_S, tile: TL.stone, skip: [3] }, 0);
+  bbox(B, { x: 0, y: 0.125, z: 0, w: 6.75, h: 0.0625, d: 6.75, tile: TL.turfTop }, 0);
+  const z0 = 0.6, hd = 1.6;
+  bbox(B, { x: 0, y: 0.1875, z: z0, w: 2.25, h: 0.0625, d: 2.25, ry: Math.PI / 4, tile: TL.soil, c: lin(0xE8B27E) }, 1);
+  bbox(B, { x: 0, y: 0.25, z: z0, w: 1.375, h: 0.03, d: 1.375, ry: Math.PI / 4, tile: TL.turfTop }, 1);
+  bbox(B, { x: 0, y: 0.25, z: z0, w: 0.4375, h: 0.125, d: 0.4375, tile: TL.soil, c: lin(0xE8B27E) }, 1);
+  for (const [x, z] of [[0, z0 + hd], [hd, z0], [0, z0 - hd], [-hd, z0]]) bbox(B, { x, y: 0.25, z, w: 0.1875, h: 0.0625, d: 0.1875, tile: TL.white }, 1);
+  ft.add('field'); ft.add('bases');
+  // 外野牆（深綠、上緣一條金線）
+  for (const o of [{ x: 0, z: -3.5, w: STADIUM_S, d: 0.25 }, { x: -3.5, z: -1.5, w: 0.25, d: 4.25 }, { x: 3.5, z: -1.5, w: 0.25, d: 4.25 }]) {
+    bbox(B, Object.assign({ y: 0.125, h: 0.75, tile: TL.paint, c: wall }, o), 2);
+    bbox(B, Object.assign({ y: 0.875, h: 0.0625, tile: TL.paint, c: gold }, o), 2);
+  }
+  ft.add('outfieldWall');
+  // 前面兩區看台（藍色三階、每階一排金色座位），中間留大門
+  for (const sx of [-1, 1]) {
+    const xc = sx * 2.375;
+    [[2.55, 0.375], [2.925, 0.75], [3.3, 1.125]].forEach(([z, h]) => {
+      bbox(B, { x: xc, y: 0.125, z, w: 2.25, h, d: 0.375, tile: TL.paint, c: navy }, 3);
+      bbox(B, { x: xc, y: 0.125 + h, z: z - 0.0625, w: 2.25, h: 0.0625, d: 0.25, tile: TL.plank, c: gold }, 3);
+    });
+  }
+  ft.add('bleachers');
+  // 大門：兩根磚柱＋橫樑＋店名招牌（朝外）
+  for (const x of [-1.0625, 1.0625]) bbox(B, { x, y: 0.125, z: 3.375, w: 0.375, h: 2.375, d: 0.375, tile: TL.wallBrick, c: lin(nmix(0xFFF4E0, N, 0.3)) }, 4);
+  bbox(B, { x: 0, y: 2.5, z: 3.375, w: 2.5, h: 0.25, d: 0.375, tile: TL.paint, c: navy }, 4);
+  frontSign(B, sh.name, N, 1.75, 1.875, 0.6875, 3.5);
+  ft.add('gate');
+  if (size >= 2) {
+    // 兩側大看台（往外三階）＋外野後面的記分板
+    for (const sx of [-1, 1]) {
+      [[2.875, 0.375], [3.1875, 0.75], [3.5, 1.125]].forEach(([x, h]) => {
+        bbox(B, { x: sx * x, y: 0.125, z: -0.6, w: 0.3125, h, d: 3.5, tile: TL.paint, c: navy }, 6);
+        bbox(B, { x: sx * (x - 0.0625), y: 0.125 + h, z: -0.6, w: 0.1875, h: 0.0625, d: 3.5, tile: TL.plank, c: gold }, 6);
+      });
+    }
+    for (const x of [-1.25, 1.25]) bbox(B, { x, y: 0.125, z: -3.3, w: 0.1875, h: 1.5, d: 0.1875, tile: TL.metal, c: lin(0x9AA7B4) }, 6);
+    bbox(B, { x: 0, y: 1.625, z: -3.3, w: 3.0, h: 1.25, d: 0.25, tile: TL.paint, c: lin(0x1F2A3A) }, 6);
+    for (let r = 0; r < 3; r++) for (let k = 0; k < 7; k++) bbox(B, { x: -1.125 + k * 0.375, y: 1.875 + r * 0.3125, z: -3.17, w: 0.125, h: 0.125, d: 0.02, tile: TL.paint, c: lin(k % 3 === 0 ? 0xFFF3C4 : 0xFFD166) }, 6);
+    ft.add('sideStands'); ft.add('scoreboard');
+  }
+  if (size >= 3) {
+    // 四角照明燈塔（燈頭朝球場中間）＋前面看台遮雨棚＋大門兩面旗子
+    for (const [x, z] of [[-3.25, -3.25], [3.25, -3.25], [-3.25, 3.0], [3.25, 3.0]]) {
+      bbox(B, { x, y: 0.125, z, w: 0.1875, h: 7.5, d: 0.1875, tile: TL.metal, c: lin(0x9AA7B4) }, 7);
+      bbox(B, { x, y: 7.5, z, w: 0.875, h: 0.5, d: 0.25, ry: Math.atan2(-x, -z), tile: TL.paint, c: lin(0xFFF3C4) }, 7);
+    }
+    for (const sx of [-1, 1]) {
+      for (const x of [sx * 1.375, sx * 3.375]) bbox(B, { x, y: 1.25, z: 3.45, w: 0.125, h: 0.75, d: 0.125, tile: TL.metal, c: lin(0x9AA7B4) }, 7);
+      bbox(B, { x: sx * 2.375, y: 2.0, z: 3.05, w: 2.375, h: 0.0625, d: 1.125, tile: TL.paint, c: navy }, 7);
+    }
+    flagOn(B, -1.0625, 2.5, 3.375, 1.5, Gd); flagOn(B, 1.0625, 2.5, 3.375, 1.5, N);
+    ft.add('lightTowers'); ft.add('canopy'); ft.add('flags');
+  }
 }
 // 遊樂設施：圓台＋會轉的小座椅（不做馬或任何動物）＋正面拱門；規模 2 小摩天輪、規模 3 大摩天輪＋售票亭
 function designRide(B, sh, b, wallHex) {
@@ -2349,7 +2547,8 @@ function localRect(cx, cz, face, x, z, w, d) {
   return { minx: Math.min(...xs), maxx: Math.max(...xs), minz: Math.min(...zs), maxz: Math.max(...zs) };
 }
 function makeBuildingRecord(id, kind, c, r, face, B, extra) {
-  const [cx, cz] = cellCenter(c, r);
+  // [第 9 版] 棒球場的中心在四格中間（extra.center）
+  const [cx, cz] = (extra && extra.center) || cellCenter(c, r);
   const main = finishSteps(B, B.steps, B.vox), gl = finishSteps(B, B.gsteps, B.gvox);
   const g = new THREE.Group();
   g.position.set(cx, 0, cz);
@@ -2454,12 +2653,13 @@ function updateLamps() {
 }
 
 // ---------------- 店家 ----------------
-function shopDoor(sh) { const [x, z] = cellCenter(sh.c, sh.r); return doorPoint(x, z, sh.face, SIZES[sh.size].s); }
+function shopDoor(sh) { const bx = shopBox(sh); return doorPoint(bx.x, bx.z, sh.face, bx.s); }
 function addShopVisual(sh) {
   const B = newBuilder(sh.cat === 'tax' ? 0.375 : 0.125, -0.5);
-  designShop(sh)(B);
-  const rec = makeBuildingRecord(sh.id, 'shop', sh.c, sh.r, sh.face, B, { sh, size: sh.size, cat: sh.cat, name: sh.name });
-  const s = SIZES[sh.size].s;
+  if (sh.span === 2) designStadium(B, sh); else designShop(sh)(B);
+  const bx = shopBox(sh);
+  const rec = makeBuildingRecord(sh.id, 'shop', sh.c, sh.r, sh.face, B, { sh, size: sh.size, cat: sh.cat, name: sh.name, center: [bx.x, bx.z] });
+  const s = bx.s;
   rec.colliderRect = { minx: rec.cx - s / 2, maxx: rec.cx + s / 2, minz: rec.cz - s / 2, maxz: rec.cz + s / 2 };
   rec.door = shopDoor(sh);
   rec.floors = sh.size;
@@ -2490,7 +2690,7 @@ function rebuildAllShops() {
 }
 // 蓋店、擴大營業之後：那格的地面（小地磚）、籬笆與角石、落地陰影
 function afterShopChange(sh) {
-  rebuildChunksFor([sh.i]);
+  rebuildChunksFor(shopCells(sh));
   rebuildFence();
   rebuildDecals();
 }
@@ -2504,7 +2704,7 @@ function rebuildColliders() {
   stepZones = [];
   for (const L of LANDMARKS) colliders.push({ id: L.id, bid: L.id, minx: L.x - L.sx / 2, maxx: L.x + L.sx / 2, minz: L.z - L.sz / 2, maxz: L.z + L.sz / 2 });
   for (const sh of state.shops) {
-    const s = SIZES[sh.size].s, [x, z] = cellCenter(sh.c, sh.r);
+    const { x, z, s } = shopBox(sh);
     colliders.push({ id: sh.id, bid: sh.id, minx: x - s / 2, maxx: x + s / 2, minz: z - s / 2, maxz: z + s / 2 });
   }
   for (const rec of allRecords()) {
@@ -2661,7 +2861,7 @@ function towerBrickBox(n, cat) {
 }
 function updateTower() {
   const seq = [];
-  for (const c of CATS) for (let j = 0; j < state.spent[c.id] && seq.length < 80; j++) seq.push(c.id);
+  for (const c of BRICKS) for (let j = 0; j < state.spent[c.id] && seq.length < 80; j++) seq.push(c.id);
   const prevN = W.tower ? towerSeq.length : seq.length;
   for (const a of towerAnims.splice(0)) finishAnim(a);
   towerSeq = seq; towerCount = seq.length;
@@ -2922,7 +3122,7 @@ function fxBuild(sh, rec, oldSize) {
   for (const a of rec.anim.splice(0)) finishAnim(a);
   if (reduceMotion()) { setProgressSteps(rec, rec.mainInfo.n, true); return; }
   const N = rec.mainInfo.n, steps = rec.mainInfo.steps;
-  const [tx, tz] = cellCenter(sh.c, sh.r);
+  const { x: tx, z: tz } = shopBox(sh);
   const near = Math.hypot(player.x - tx, player.z - tz) <= 12;
   if (oldSize == null) {
     setProgressSteps(rec, 0, false);
@@ -2939,9 +3139,11 @@ function fxBuild(sh, rec, oldSize) {
   } else {
     const oldTop = topJOf(oldSize);
     let n0 = 0;
-    while (n0 < N && (steps[n0].cat < 1 || (steps[n0].cat === 1 && (steps[n0].j == null || steps[n0].j < oldTop)))) n0++;
+    // 棒球場：規模 2 加的是分類 6、規模 3 加的是 7（前面都是原本就有的）
+    if (sh.span === 2) { const lim = oldSize === 1 ? 6 : 7; while (n0 < N && steps[n0].cat < lim) n0++; }
+    else while (n0 < N && (steps[n0].cat < 1 || (steps[n0].cat === 1 && (steps[n0].j == null || steps[n0].j < oldTop)))) n0++;
     setProgressSteps(rec, n0, false);
-    if (near) rec.anim.push(flyBatch(sh.cat, Math.min(5, SIZES[sh.size].cost), v => packPoint(v), v => v.set(tx, (oldSize * 2 + 1.5), tz), 0.26, 0.01, 1.2));
+    if (near) rec.anim.push(flyBatch(sh.cat, Math.min(5, sh.span === 2 ? STADIUM_SIZES[sh.size].cost : SIZES[sh.size].cost), v => packPoint(v), v => v.set(tx, (oldSize * 2 + 1.5), tz), 0.26, 0.01, 1.2));
     rec.anim.push(anim(1.1, p => {
       const t = p * 1.1;
       setProgressSteps(rec, p >= 1 ? N : t < 0.3 ? n0 : n0 + Math.floor((t - 0.3) / 0.8 * (N - n0)));
@@ -3378,7 +3580,7 @@ const distMul = () => (camera && camera.aspect < 1 ? 1 + (1 - camera.aspect) * 0
 const camFx = { on: false, t: 0, w: 0, hold: 2.3, x: 0, y: 0, z: 0, yaw: 0 };
 function startShowcase(sh, height) {
   if (reduceMotion() || !camera) return;
-  const [x, z] = cellCenter(sh.c, sh.r), v = FACE_VEC[sh.face], base = Math.atan2(v[0], v[1]);
+  const { x, z } = shopBox(sh), v = FACE_VEC[sh.face], base = Math.atan2(v[0], v[1]);
   Object.assign(camFx, { on: true, t: 0, x, z, y: Math.max(1.1, height * 0.45), yaw: base });
   // 先試正面，再試左右偏 0.6、1.0：挑一個看過去不會被別的建築、磚頭塔擋住的角度
   const corner = s => [x + v[0] * 1.7 + v[1] * 1.4 * s, 1.5, z + v[1] * 1.7 - v[0] * 1.4 * s];
@@ -3713,7 +3915,9 @@ function h(tag, props, ...kids) {
 }
 const btn = (label, props, cls) => h('button', Object.assign({ type: 'button', class: 'btn' + (cls ? ' ' + cls : '') }, props || {}), label);
 const chip = color => h('span', { class: 'chip', style: 'background:' + color });
-const brickIco = color => h('span', { class: 'brick-ico', style: 'background:' + color });
+// 朋友磚頭是藍底中間一條金帶（stripe）
+const brickIco = (color, stripe) => h('span', { class: 'brick-ico', style: 'background:' + (stripe ? 'linear-gradient(180deg,' + color + ' 0 42%,' + stripe + ' 42% 58%,' + color + ' 58% 100%)' : color) });
+const brickIcoOf = c => brickIco(c.color, c.stripe);
 const para = (text, props) => h('p', Object.assign({ text }, props || {}));
 
 function bindDom() {
@@ -3763,7 +3967,7 @@ function refreshHud() {
   const total = sum14(state.inv);
   el.brickTotal.dataset.count = String(total);
   el.brickTotalN.textContent = String(total);
-  const top = CATS.filter(c => state.inv[c.id] > 0).sort((a, b) => state.inv[b.id] - state.inv[a.id]).slice(0, 3);
+  const top = BRICKS.filter(c => state.inv[c.id] > 0).sort((a, b) => state.inv[b.id] - state.inv[a.id]).slice(0, 3);
   el.brickMini.textContent = '';
   for (let k = 0; k < 3; k++) {
     const c = top[k];
@@ -3933,7 +4137,9 @@ function bindAmount(inp, after) {
 }
 
 // ---------------- 記帳（便利商店、超市） ----------------
-function previewText(v, cat) {
+function previewText(v, cat, treated) {
+  // [第 9 版] 勾了「朋友請客」：換朋友磚頭（自己的零頭）
+  if (treated) cat = 'friends';
   const C = CAT[cat];
   if (v.includes('.')) return '金額請填 1 以上的整數（不用小數點）';
   if (!/^\d+$/.test(v) || Number(v) < 1) return '填好金額，就會看到這筆能換幾塊' + C.brick;
@@ -3951,8 +4157,12 @@ function openExpense(where) {
   const date = h('input', { id: 'f-date', class: 'in', type: 'date', value: today(), tid: 'expense-date' });
   const preview = h('p', { class: 'preview', tid: 'expense-preview', 'aria-live': 'polite' });
   const err = h('p', { class: 'err', tid: 'expense-error', role: 'alert' });
-  const upd = () => { preview.textContent = previewText(amt.value, cat); err.textContent = ''; };
+  // [第 9 版] 朋友請客（別人請、我沒付錢）：這筆換朋友磚頭，不換這個分類的磚頭
+  const treat = h('input', { id: 'f-treated', type: 'checkbox', tid: 'expense-treated' });
+  const treatRow = h('label', { class: 'treat-row', for: 'f-treated' }, treat, h('span', { text: '朋友請客（我沒付錢，換朋友磚頭）' }));
+  const upd = () => { preview.textContent = previewText(amt.value, cat, treat.checked); err.textContent = ''; };
   bindAmount(amt, upd);
+  treat.addEventListener('change', upd);
   const picker = catPicker(CATS, cat, id => { cat = id; upd(); });
   upd();
   openSheet({
@@ -3960,13 +4170,14 @@ function openExpense(where) {
     body: [
       fieldBox('金額', h('div', { class: 'amt-wrap' }, h('span', { class: 'nt', text: 'NT$', 'aria-hidden': 'true' }), amt), 'f-amount'),
       fieldBox('分類', picker),
+      treatRow,
       preview,
       h('div', { class: 'row2' }, fieldBox('品項', item, 'f-item'), fieldBox('日期', date, 'f-date')),
       err,
     ],
     actions: [btn('先不記', { tid: 'sheet-close', onclick: () => closeSheet() }), btn('存下來', { type: 'submit', tid: 'expense-save' }, 'pri')],
     onSubmit: () => {
-      const res = doAction('addExpense', { amount: amt.value, cat, item: item.value, date: date.value || today() });
+      const res = doAction('addExpense', { amount: amt.value, cat, item: item.value, date: date.value || today(), treated: treat.checked });
       if (!res.ok) { err.textContent = res.why; amt.focus(); return; }
       closeSheet();
     },
@@ -4057,6 +4268,17 @@ function openBuild(i) {
     if (!okRows.length) d.open = true;
     body.push(d);
   }
+  // [第 9 版] 朋友磚頭：KTV、保齡球館、撞球館（一格 3 塊）＋棒球場（四格 12 塊）
+  const fr = n('friends'), anchors = rules.stadiumAnchors(state, i);
+  const fBtns = FRIEND_KIND_IDS.map(k => {
+    const K = FRIEND_KINDS[k], big = K.span === 2, can = fr >= K.cost && (!big || anchors.length > 0);
+    // 按鈕字短一點（手機兩欄放得下）；棒球場要四格寫在下面那行和 aria-label
+    const label = '蓋' + K.name + '（' + K.cost + ' 塊）';
+    return btn(label, { tid: 'build-friend-' + k, 'aria-label': big ? '蓋棒球場，12 塊朋友磚頭，要四格自己的空地' : label, disabled: !can, onclick: () => openName({ mode: 'build', i: big ? anchors[0] : i, cat: 'friends', kind: k }) }, can ? 'pri sm' : 'sm');
+  });
+  const fNote = fr < 3 ? '朋友請客的那頓會換朋友磚頭' : anchors.length ? (fr < 12 ? '棒球場再 ' + (12 - fr) + ' 塊就夠' : '棒球場會蓋在這格和旁邊共四格') : '棒球場要四格自己的空地排成正方形';
+  body.push(h('div', { class: 'brow friend-row', tid: 'build-friends' }, brickIcoOf(FRIEND), h('div', { class: 'nm', text: '朋友磚頭 ×' + fr }),
+    h('div', { class: 'act' }, ...fBtns, h('span', { class: 'need', text: fNote }))));
   const roadNote = !adj ? '旁邊要有馬路才接得起來' : tr < 1 ? '交通磚頭 0 塊，記一筆交通費就有了' : '走在馬路上會快一點';
   body.push(h('div', { class: 'brow' }, brickIco(CAT.transportation.color), h('div', { class: 'nm', text: '交通磚頭 ×' + tr }),
     h('div', { class: 'act' }, btn('鋪馬路（1 塊交通磚頭）', { tid: 'build-road', disabled: !roadOk, onclick: () => openRoad(i) }, roadOk ? 'pri sm' : 'sm'), h('span', { class: 'need', text: roadNote }))));
@@ -4067,18 +4289,19 @@ function openName(o) {
   const sh = build ? null : state.shops.find(s => s.id === o.shopId);
   if (!build && !sh) return;
   const C = CAT[build ? o.cat : sh.cat];
-  const input = h('input', { id: 'f-name', class: 'in', type: 'text', maxlength: '12', tid: 'name-input', autocomplete: 'off', value: build ? rules.defaultShopName(state, o.cat) : sh.name });
+  const typeName = build ? (o.cat === 'friends' ? FRIEND_KINDS[o.kind].name : C.type) : shopTypeName(sh);
+  const input = h('input', { id: 'f-name', class: 'in', type: 'text', maxlength: '12', tid: 'name-input', autocomplete: 'off', value: build ? rules.defaultShopName(state, o.cat, o.kind) : sh.name });
   const err = h('p', { class: 'err', tid: 'name-error', role: 'alert' });
   input.addEventListener('input', () => { err.textContent = ''; });
   const back = () => (build ? openBuild(o.i) : openShopCard(sh.id));
   openSheet({
     kind: 'name', dismissible: false, select: true,
-    title: build ? '幫新的' + C.type + '取個名字' : '幫「' + sh.name + '」換個名字',
+    title: build ? '幫新的' + typeName + '取個名字' : '幫「' + sh.name + '」換個名字',
     body: [fieldBox('店名', input, 'f-name'), para('最多 12 個字，之後也能改', { class: 'note' }), err],
     actions: [btn(build ? '回上一步' : '先不改', { tid: 'name-back', onclick: back }), btn(build ? '蓋起來' : '改好了', { type: 'submit', tid: 'name-ok' }, 'pri')],
     onSubmit: () => {
       if (build) {
-        const res = doAction('buildShop', o.i, o.cat, input.value);
+        const res = doAction('buildShop', o.i, o.cat, input.value, o.kind);
         if (!res.ok) { err.textContent = res.why; return; }
         closeSheet();
       } else {
@@ -4092,16 +4315,16 @@ function openName(o) {
 function openShopCard(id, confirming) {
   const sh = state.shops.find(s => s.id === id);
   if (!sh) return;
-  const C = CAT[sh.cat];
+  const C = CAT[sh.cat], typeName = shopTypeName(sh);
   const body = [
     h('p', { class: 'shop-name', tid: 'shop-name', text: sh.name }),
-    para(C.type + '・' + SIZES[sh.size].name + '・用了 ' + sh.used + ' 塊' + C.brick),
+    para(typeName + '・' + shopSizeName(sh) + '・用了 ' + sh.used + ' 塊' + C.brick),
     para(slashDate(sh.builtOn) + ' 開店', { class: 'note' }),
     h('div', null, btn('改名', { tid: 'shop-rename', onclick: () => openName({ mode: 'rename', shopId: sh.id }) }, 'sm')),
   ];
-  if (sh.size >= 3) body.push(h('p', { class: 'hint-box', tid: 'shop-max', text: '已經是三層樓大店了' }));
+  if (sh.size >= 3) body.push(h('p', { class: 'hint-box', tid: 'shop-max', text: sh.span === 2 ? '已經是夜間球場了' : '已經是三層樓大店了' }));
   else {
-    const cost = SIZES[sh.size + 1].cost, have = state.inv[sh.cat];
+    const cost = expandCost(sh), have = state.inv[sh.cat];
     if (confirming && have >= cost) {
       body.push(h('div', { class: 'confirm-row' }, para('用 ' + cost + ' 塊' + C.brick + '擴大營業？'),
         h('div', { class: 'btns' },
@@ -4110,10 +4333,10 @@ function openShopCard(id, confirming) {
     } else {
       body.push(h('div', { class: 'field' },
         btn('擴大營業（' + cost + ' 塊' + C.brick + '）', { tid: 'shop-expand', disabled: have < cost, onclick: () => openShopCard(sh.id, true) }, have >= cost ? 'pri' : ''),
-        have < cost ? para('再 ' + (cost - have) + ' 塊' + C.brick + '就能擴大營業', { class: 'note', tid: 'shop-expand-need' }) : para('擴大營業後會變成' + SIZES[sh.size + 1].name, { class: 'note' })));
+        have < cost ? para('再 ' + (cost - have) + ' 塊' + C.brick + '就能擴大營業', { class: 'note', tid: 'shop-expand-need' }) : para('擴大營業後會變成' + shopSizeName(sh, sh.size + 1), { class: 'note' })));
     }
   }
-  openSheet({ kind: 'shop', title: C.type, body, actions: [closeBtn()], focus: confirming ? null : 'panel' });
+  openSheet({ kind: 'shop', title: typeName, body, actions: [closeBtn()], focus: confirming ? null : 'panel' });
 }
 function openRoad(i) {
   openSheet({
@@ -4141,26 +4364,28 @@ function openLedger() {
   const inMonth = state.ledger.filter(e => e.date.startsWith(m));
   const ex = inMonth.filter(e => e.kind === 'expense'), inc = inMonth.filter(e => e.kind === 'income');
   const sumOf = a => a.reduce((s, e) => s + e.amount, 0);
+  const paid = ex.filter(e => !e.treated), treatedN = ex.length - paid.length;
   const list = h('ul', { class: 'ledger' });
   for (const e of ledgerSorted()) {
     const isEx = e.kind === 'expense';
-    const C = isEx ? CAT[e.cat] : ICAT[e.cat];
+    const C = isEx ? CAT[e.cat] : ICAT[e.cat], BK = isEx ? CAT[brickKey(e)] : null;
     list.append(h('li', { class: 'lrow', tid: 'ledger-row', 'data-id': e.id },
       h('span', { class: 'd', text: mdOf(e.date) }),
       h('div', { class: 'what' }, chip(C.color), h('span', { text: isEx ? C.name : '收入・' + C.name }), h('span', { class: 'it', text: e.item === C.name ? '' : e.item })),
       h('span', { class: 'amt', text: money(e.amount) }),
-      h('div', { class: 'meta' }, h('span', { text: isEx ? (e.bricks > 0 ? '+' + e.bricks + ' ' + C.brick : '零頭') : '不換磚頭' }), e.seed ? h('span', { class: 'tag', text: '示範' }) : null),
+      h('div', { class: 'meta' }, h('span', { text: isEx ? (e.bricks > 0 ? '+' + e.bricks + ' ' + BK.brick : '零頭') : '不換磚頭' }), e.treated ? h('span', { class: 'tag', text: '朋友請客' }) : null, e.seed ? h('span', { class: 'tag', text: '示範' }) : null),
       h('div', { class: 'del' }, btn('刪除', { tid: 'ledger-delete', 'aria-label': '刪除這筆：' + (e.item === C.name ? C.name : C.name + ' ' + e.item) + ' ' + money(e.amount), onclick: () => openDelete(e.id) }, 'link sm'))));
   }
   openSheet({
     kind: 'ledger', title: '帳本（試玩）',
-    body: [h('p', { class: 'ledger-sum', text: '這個月：花費 ' + money(sumOf(ex)) + '（' + ex.length + ' 筆）・收入 ' + money(sumOf(inc)) + '・上班 ' + monthWorkDays() + ' 天' }),
+    // [第 9 版] 朋友請客那頓是自己沒付錢：不算進花費，另外寫幾筆
+    body: [h('p', { class: 'ledger-sum', text: '這個月：花費 ' + money(sumOf(paid)) + '（' + paid.length + ' 筆）' + (treatedN ? '・朋友請客 ' + treatedN + ' 筆不算' : '') + '・收入 ' + money(sumOf(inc)) + '・上班 ' + monthWorkDays() + ' 天' }),
       state.ledger.length ? list : para('還沒有帳。走到便利商店或超市記一筆吧。', { class: 'note' })],
     actions: [closeBtn()], focus: 'panel',
   });
 }
 function deleteLine(pv, e) {
-  const C = CAT[e.cat];
+  const C = CAT[brickKey(e)];
   if (pv.give > 0) return '零頭會照每筆當時的比率重算，會多 ' + pv.give + ' 塊' + C.brick + '。';
   if (pv.want === 0) return e.bricks > 0 ? '磚頭數量不變，只會重算零頭。' : '這筆沒有換到磚頭，只會拿掉零頭。';
   if (pv.take === pv.want) return '會收回 ' + pv.take + ' 塊' + C.brick + '。';
@@ -4187,12 +4412,12 @@ function openDelete(id) {
 // ---------------- 磚頭面板 ----------------
 function openBricks() {
   const R = state.settings.rate;
-  const rows = CATS.map(c => {
+  const rows = BRICKS.map(c => {
     const n = state.inv[c.id], cr = state.carry[c.id];
     const bar = h('div', { class: 'bar' }, h('i', { style: 'width:' + (Math.min(1, cr / R) * 100).toFixed(1) + '%;background:' + c.color }));
     const carryText = cr >= R ? '零頭 ' + money(cr) + '，下一筆會一起換成磚頭' : '零頭 ' + money(cr) + '／' + R;
     return h('div', { class: 'inv-row', tid: 'brick-row-' + c.id, 'data-count': String(n), 'data-carry': String(cr) },
-      brickIco(c.color),
+      brickIcoOf(c),
       h('div', { class: 'nm' }, h('span', { text: c.brick }), h('b', { text: '×' + n })),
       h('div', { class: 'sub' }, h('span', { text: carryText }), bar, h('span', { text: c.type ? '可以蓋：' + c.type : '可以：鋪馬路、圈地' })));
   });
@@ -4208,7 +4433,7 @@ function openPost() {
 }
 function openTower() {
   const total = sum14(state.spent);
-  const list = h('div', { class: 'tw-list' }, CATS.filter(c => state.spent[c.id] > 0).map(c => h('div', null, brickIco(c.color), h('span', { text: c.brick + ' ' + state.spent[c.id] + ' 塊' }))));
+  const list = h('div', { class: 'tw-list' }, BRICKS.filter(c => state.spent[c.id] > 0).map(c => h('div', null, brickIcoOf(c), h('span', { text: c.brick + ' ' + state.spent[c.id] + ' 塊' }))));
   openSheet({ kind: 'info', title: '磚頭塔', body: [para('小鎮到現在用了 ' + total + ' 塊磚頭蓋起來。'), list, para('蓋店、擴大營業、鋪路、圈地用掉的磚頭都會疊到塔上。', { class: 'note' })], actions: [closeBtn('知道了')], focus: 'panel' });
 }
 
@@ -4257,9 +4482,12 @@ function drawMap(cv, size, big) {
     g.strokeStyle = '#7A6A5E'; g.lineWidth = 1; g.strokeRect(L.c * cs + ins + 0.5, L.r * cs + ins + 0.5, cs - ins * 2 - 1, cs - ins * 2 - 1);
   }
   for (const sh of state.shops) {
+    // 棒球場佔 2×2：畫成一大塊
+    const sp = sh.span === 2 ? 2 : 1;
     g.fillStyle = CAT[sh.cat].color;
-    g.fillRect(sh.c * cs + ins, sh.r * cs + ins, cs - ins * 2, cs - ins * 2);
-    if (big) { g.fillStyle = 'rgba(255,255,255,0.85)'; for (let k = 0; k < sh.size; k++) g.fillRect(sh.c * cs + ins + 4 + k * 7, sh.r * cs + cs - ins - 8, 5, 4); }
+    g.fillRect(sh.c * cs + ins, sh.r * cs + ins, cs * sp - ins * 2, cs * sp - ins * 2);
+    if (sp === 2) { g.fillStyle = '#6CC070'; g.fillRect(sh.c * cs + cs * 0.45, sh.r * cs + cs * 0.45, cs * 1.1, cs * 1.1); }
+    if (big) { g.fillStyle = 'rgba(255,255,255,0.85)'; for (let k = 0; k < sh.size; k++) g.fillRect(sh.c * cs + ins + 4 + k * 7, sh.r * cs + cs * sp - ins - 8, 5, 4); }
   }
   if (big) {
     if (state.inv.transportation >= 1) {
@@ -4280,7 +4508,7 @@ function drawMap(cv, size, big) {
       lines.forEach((x, k) => g.fillText(x, c * cs + cs / 2, cy + (k - (lines.length - 1) / 2) * lh));
     };
     for (const L of LANDMARKS) label(L.name, L.c, L.r, '#FFF4E0', false);
-    for (const sh of state.shops) label(sh.name, sh.c, sh.r, CAT[sh.cat].color, true);
+    for (const sh of state.shops) label(sh.name, sh.span === 2 ? sh.c + 0.5 : sh.c, sh.span === 2 ? sh.r + 0.5 : sh.r, CAT[sh.cat].color, true);
     g.font = '700 ' + Math.max(8, Math.min(12, cs * 0.24)) + 'px ' + FONT_STACK;
     g.fillStyle = '#3B2F2A'; g.fillText('磚頭塔', 6 * cs, 6 * cs + cs * 0.42);
   }
@@ -4334,7 +4562,7 @@ function mapClick(c, r) {
   const L = LANDMARKS.find(x => x.i === i);
   if (L) return openGoCard(L.id);
   if (PLAZA_SET.has(i)) return openGoCard('tower');
-  const sh = state.shops.find(s => s.i === i);
+  const sh = state.shops.find(s => shopCells(s).includes(i));
   if (sh) return openShopCard(sh.id);
   if (rules.canBuildHere(state, i)) return openBuild(i);
   if (rules.claimable(state, i)) return openClaim(i);
@@ -4426,11 +4654,12 @@ function afterAction(name, args, res) {
   const has3d = !!renderer;
   switch (name) {
     case 'addExpense': {
-      const C = CAT[res.entry.cat];
-      const l2 = res.bricks > 0 ? '+' + res.bricks + ' ' + C.brick : '零頭 +' + money(res.entry.amount);
+      // [第 9 版] 朋友請客的那頓換朋友磚頭（res.key＝friends）
+      const C = CAT[res.entry.cat], K = CAT[res.key || res.entry.cat];
+      const l2 = res.bricks > 0 ? '+' + res.bricks + ' ' + K.brick : '零頭 +' + money(res.entry.amount);
       toast('記好了：' + C.name + ' ' + money(res.entry.amount), l2);
       floatText(l2);
-      fxGain(res.entry.cat, res.bricks);
+      fxGain(res.key || res.entry.cat, res.bricks);
       beep(SND.brick);
       break;
     }
@@ -4463,7 +4692,7 @@ function afterAction(name, args, res) {
         updateTower();
         startShowcase(res.shop, v.height);
       }
-      toast('「' + res.shop.name + '」擴大營業了！', '現在是' + SIZES[res.shop.size].name);
+      toast('「' + res.shop.name + '」擴大營業了！', '現在是' + shopSizeName(res.shop));
       beep(SND.build);
       break;
     case 'renameShop':
@@ -4481,8 +4710,8 @@ function afterAction(name, args, res) {
       beep(SND.tick);
       break;
     case 'deleteEntry':
-      toast('這筆帳拿掉了', res.entry.kind !== 'expense' ? null : res.take > 0 ? '收回 ' + res.take + ' 塊' + CAT[res.entry.cat].brick
-        : res.give > 0 ? '多了 ' + res.give + ' 塊' + CAT[res.entry.cat].brick : null);
+      toast('這筆帳拿掉了', res.entry.kind !== 'expense' ? null : res.take > 0 ? '收回 ' + res.take + ' 塊' + CAT[brickKey(res.entry)].brick
+        : res.give > 0 ? '多了 ' + res.give + ' 塊' + CAT[brickKey(res.entry)].brick : null);
       break;
     default: break;
   }
@@ -4887,11 +5116,14 @@ function boot() {
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
 else boot();
 // =====================================================================
-// Mac 版（LifeGood 電腦版「磚頭小鎮」頁）：只在 build_mac.sh 組進去，網頁試玩版沒有這一段。
+// Mac 版（LifeGood 電腦版「磚頭小鎮」頁）：只在 build_mac.py 組進去，網頁試玩版沒有這一段。
 // • 不用示範資料、不存 localStorage：磚頭由 App 傳進來的真實變動支出算（只在記憶體）。
+//   [第 9 版] 別人請客的那頓（App 傳 hosted＝true）換朋友磚頭，不換原本分類的磚頭。
+// • [第 9 版] 可以蓋店、取名、改名、擴大營業、鋪路、圈地。小鎮進度（店、路、圈的地、用掉的磚頭、位置、設定）
+//   用 saveTown 訊息交給 App，App 驗過才存在這台 Mac；開頁時 App 先把存的放在 window.__lgTownSaved，這裡再整包驗一次。
+//   庫存＝照帳算出來的 − 用掉的（最少 0；刪帳讓算出來的變少時不拆店）。App 說還不能存（canSave 不是 true）時不能蓋、不能鋪、不能圈。
 // • 走到便利商店／超市／公司 → 請 App 打開原生的記帳表單；帳本按鈕 → 回到 App 的變動支出頁。
 // • 畫面上只有磚頭數，不出現金額、品項、人名；不印 console。
-// • 蓋店、改名、擴大營業、鋪路、圈地：下一版才加入（這版的空地、野地只放說明）。
 // =====================================================================
 const MAC_RATE = 500;
 const macSent = [];   // 測試用：沒有 App 的訊息通道時，送出的訊息記在這裡
@@ -4903,9 +5135,11 @@ function macPost(msg) {
   macSent.push(msg);
 }
 const MAC_NAME_TO_ID = Object.fromEntries(CATS.map(c => [c.name, c.id]));
-let macEarned = null;   // 上一次算的每類磚頭（第一次載入不播動畫）
+let macEarned = null;   // 上一次照帳算出來的每類磚頭（第一次載入不播動畫）
+let macCanSave = false; // App 說可以存才是 true（資料抓完、不是快照、不是比較新的版本存的）
 
-store.load = function () {
+// ---------------- 讀：App 存的小鎮（沒有、看不懂 → 空的小鎮） ----------------
+function macBlank() {
   const s = store.makeDefault();
   s.shops = []; s.ledger = []; s.workDays = [];
   s.land = START_LAND; s.roads = START_ROADS.slice();
@@ -4914,10 +5148,60 @@ store.load = function () {
   s.seenIntro = true;
   s.settings = { rate: MAC_RATE, sound: false, motion: 'auto', view: 'third' };
   return s;
+}
+function macFromSaved(t) {
+  if (!t || typeof t !== 'object' || t.v !== 1) return null;
+  const st = t.settings && typeof t.settings === 'object' ? t.settings : {};
+  const s = store.validate({
+    v: 1, createdOn: today(), seenIntro: true,
+    settings: { rate: MAC_RATE, sound: st.sound === true, motion: ['auto', 'reduce', 'normal'].includes(st.motion) ? st.motion : 'auto', view: st.view === 'first' ? 'first' : 'third' },
+    inv: zero14(), carry: zero14(), spent: t.spent, land: t.land, roads: t.roads, shops: t.shops,
+    ledger: [], workDays: [], player: t.player, cam: t.cam, nextId: 1, nextShopId: t.nextShopId,
+  });
+  if (!s) return null;
+  s.seenIntro = true;
+  return s;
+}
+store.load = function () {
+  let s = null;
+  try { s = macFromSaved(window.__lgTownSaved); } catch (e) { s = null; }
+  return s || macBlank();
 };
-store.write = function () { return true; };
 
-// 依金額換磚頭：每一類各自累積零頭（照建立順序；App 已經排好：日期、再 id）
+// ---------------- 存：只把小鎮那幾樣交給 App（不放磚頭庫存、零頭、帳） ----------------
+let macLastTown = '', macLastAt = -1e9;
+function macTownOf(s) {
+  const shops = s.shops.map(sh => {
+    const o = { id: sh.id, i: sh.i, cat: sh.cat, name: sh.name, size: sh.size, face: sh.face, builtOn: sh.builtOn, used: sh.used };
+    if (sh.kind) o.kind = sh.kind;
+    return o;
+  });
+  return {
+    v: 1, shops, roads: s.roads.slice(), land: s.land, spent: Object.assign({}, s.spent), nextShopId: s.nextShopId,
+    settings: { sound: s.settings.sound, motion: s.settings.motion, view: s.settings.view },
+  };
+}
+// 店、路、地、設定變了馬上送；只有位置變的話隔 10 秒以上才送（走路時 3 秒存一次太勤）
+store.write = function (s) {
+  if (!s || !macCanSave) return false;
+  const town = macTownOf(s);
+  const key = JSON.stringify(town);
+  const now = performance.now();
+  if (key === macLastTown && now - macLastAt < 10000) return true;
+  macLastTown = key; macLastAt = now;
+  if (s.player) town.player = { x: s.player.x, z: s.player.z, yaw: s.player.yaw };
+  if (s.cam) town.cam = { yaw: s.cam.yaw, pitch: s.cam.pitch, dist: s.cam.dist };
+  macPost({ type: 'saveTown', town });
+  return true;
+};
+// App 說還不能存的時候不能蓋、不能鋪、不能圈（蓋了存不起來，下次打開就不見了）
+const macDoAction = doAction;
+doAction = function (name, ...args) {
+  if (MUTATING.has(name) && !macCanSave) return { ok: false, why: '資料還沒準備好，等一下再蓋' };
+  return macDoAction(name, ...args);
+};
+
+// ---------------- 照帳換磚頭：每一類各自累積零頭（照建立順序；App 已經排好：日期、再 id） ----------------
 function macCompute(list) {
   const inv = zero14(), carry = zero14();
   for (const row of list) {
@@ -4925,21 +5209,26 @@ function macCompute(list) {
     const id = MAC_NAME_TO_ID[row[1]];
     const amt = row[2];
     if (!id || typeof amt !== 'number' || !Number.isFinite(amt) || amt <= 0) continue;
-    const tot = carry[id] + Math.floor(amt);
-    inv[id] += Math.floor(tot / MAC_RATE);
-    carry[id] = tot % MAC_RATE;
+    const k = row[3] === true ? 'friends' : id;   // [第 9 版] 別人請客的那頓換朋友磚頭
+    const tot = carry[k] + Math.floor(amt);
+    inv[k] += Math.floor(tot / MAC_RATE);
+    carry[k] = tot % MAC_RATE;
   }
   return { inv, carry };
 }
 function macSetData(payload) {
   if (!state || !payload || payload.v !== 1 || !Array.isArray(payload.expenses)) return false;
+  macCanSave = payload.canSave === true;
   const r = macCompute(payload.expenses);
   const prev = macEarned;
   macEarned = r.inv;
-  state.inv = r.inv; state.carry = r.carry;
+  for (const c of BRICKS) state.inv[c.id] = Math.max(0, r.inv[c.id] - state.spent[c.id]);
+  state.carry = r.carry;
   if (el.brickTotal) refreshHud();
+  mapDirty = true;
+  lastPromptKey = '';
   if (prev) {
-    const gained = CATS.filter(c => r.inv[c.id] > prev[c.id]);
+    const gained = BRICKS.filter(c => r.inv[c.id] > prev[c.id]);
     if (gained.length) {
       const c = gained[0], n = r.inv[c.id] - prev[c.id];
       const l2 = '+' + n + ' ' + c.brick + (gained.length > 1 ? '（還有 ' + (gained.length - 1) + ' 種）' : '');
@@ -4954,8 +5243,10 @@ function macSetData(payload) {
 }
 window.lgTown = Object.freeze({
   setData: macSetData,
+  saved: ok => { if (ok === false) toast('小鎮進度這次沒存到', '等一下再試一次'); },
   sent: () => macSent.slice(),
   inv: () => Object.assign({}, state ? state.inv : {}),
+  canSave: () => macCanSave,
 });
 
 // ---------------- 門口 ----------------
@@ -4973,31 +5264,22 @@ function openHome() {
 function openPost() {
   openSheet({ kind: 'info', title: '郵局', body: [para('這裡之後會用來看「誰還欠我」。現在可以在左邊的變動支出下面看。')], actions: [closeBtn('知道了')], focus: 'panel' });
 }
-function openBuild() {
-  openSheet({ kind: 'info', title: '自己的空地', body: [para('這塊空地之後可以用 3 塊同一種磚頭蓋一家店，店名自己取。蓋店會在下一版加入，磚頭先幫你存著。')], actions: [closeBtn('知道了')], focus: 'panel' });
-}
-function openClaim() {
-  openSheet({ kind: 'info', title: '小鎮外的草地', body: [para('之後可以用交通磚頭把這塊地圈進小鎮，或用來鋪馬路。這個也會在下一版加入。')], actions: [closeBtn('知道了')], focus: 'panel' });
-}
-function openTower() {
-  openSheet({ kind: 'info', title: '磚頭塔', body: [para('之後蓋店、擴大營業、鋪路、圈地用掉的磚頭，都會疊到這座塔上。')], actions: [closeBtn('知道了')], focus: 'panel' });
-}
 function openLedger() { macPost({ type: 'openPage', page: 'variable' }); }
 
 // ---------------- 磚頭庫存（只有塊數與進度條，沒有金額） ----------------
 function openBricks() {
-  const rows = CATS.map(c => {
+  const rows = BRICKS.map(c => {
     const n = state.inv[c.id], cr = state.carry[c.id];
     const bar = h('div', { class: 'bar' }, h('i', { style: 'width:' + (Math.min(1, cr / MAC_RATE) * 100).toFixed(1) + '%;background:' + c.color }));
     return h('div', { class: 'inv-row', tid: 'brick-row-' + c.id, 'data-count': String(n) },
-      brickIco(c.color),
+      brickIcoOf(c),
       h('div', { class: 'nm' }, h('span', { text: c.brick }), h('b', { text: '×' + n })),
-      h('div', { class: 'sub' }, h('span', { text: '下一塊' }), bar, h('span', { text: c.type ? '之後可以蓋：' + c.type : '之後可以：鋪馬路、圈地' })));
+      h('div', { class: 'sub' }, h('span', { text: '下一塊' }), bar, h('span', { text: c.type ? '可以蓋：' + c.type : '可以：鋪馬路、圈地' })));
   });
-  openSheet({ kind: 'bricks', title: '磚頭庫存', sub: '變動支出照金額換磚頭，每一類各自累積', body: [h('div', { class: 'blist' }, rows)], actions: [closeBtn()], focus: 'panel' });
+  openSheet({ kind: 'bricks', title: '磚頭庫存', sub: '變動支出照金額換磚頭，每一類各自累積；別人請客的那頓換朋友磚頭', body: [h('div', { class: 'blist' }, rows)], actions: [closeBtn()], focus: 'panel' });
 }
 
-// ---------------- 設定（Mac 版：聲音、減少動態效果、視角；這版不存） ----------------
+// ---------------- 設定（Mac 版：聲音、減少動態效果、視角；跟小鎮一起存在這台 Mac） ----------------
 function openSettings() {
   const sw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(state.settings.sound), tid: 'sound-toggle' }, h('span', { class: 'tr' }), h('span', { text: state.settings.sound ? '聲音開著' : '聲音關著' }));
   sw.addEventListener('click', () => {
@@ -5005,16 +5287,17 @@ function openSettings() {
     sw.setAttribute('aria-checked', String(state.settings.sound));
     sw.lastChild.textContent = state.settings.sound ? '聲音開著' : '聲音關著';
     if (state.settings.sound) { ensureAudio(); beep(SND.tick); }
+    scheduleSave();
   });
   const motions = h('div', { class: 'radios', role: 'radiogroup', 'aria-label': '減少動態效果' },
-    [['auto', '跟系統一樣（預設）'], ['reduce', '減少'], ['normal', '正常']].map(([v, t]) => radioRow('motion', v, t, state.settings.motion === v, 'motion-' + v, val => { state.settings.motion = val; applyMotion(); })));
+    [['auto', '跟系統一樣（預設）'], ['reduce', '減少'], ['normal', '正常']].map(([v, t]) => radioRow('motion', v, t, state.settings.motion === v, 'motion-' + v, val => { state.settings.motion = val; applyMotion(); scheduleSave(); })));
   const views = h('div', { class: 'radios', role: 'radiogroup', 'aria-label': '視角' },
-    [['third', '第三人稱（預設）'], ['first', '第一人稱']].map(([v, t]) => radioRow('view', v, t, viewMode() === v, 'view-' + v, val => { setView(val); })));
+    [['third', '第三人稱（預設）'], ['first', '第一人稱']].map(([v, t]) => radioRow('view', v, t, viewMode() === v, 'view-' + v, val => { setView(val); scheduleSave(); })));
   const body = [
     h('div', { class: 'set-sec' }, h('h3', { text: '聲音' }), sw),
     h('div', { class: 'set-sec' }, h('h3', { text: '減少動態效果' }), motions),
     h('div', { class: 'set-sec' }, h('h3', { text: '視角' }), views, para('第一人稱看不到自己，地上的框和提示列照樣會出現。也可以按 V 鍵切換。', { class: 'note' })),
-    para('磚頭只在這台 Mac 上算，不會上傳。', { class: 'fine' }),
+    para('磚頭只在這台 Mac 上算，不會上傳；蓋的店、鋪的路、圈的地也只存在這台 Mac。', { class: 'fine' }),
   ];
   openSheet({ kind: 'settings', title: '設定', body, actions: [closeBtn()], focus: 'panel' });
 }

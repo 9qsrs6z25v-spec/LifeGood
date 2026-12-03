@@ -18,6 +18,9 @@
 //   先放空殼（judge_mac.md §U5-4、§U7-2；只加）。G3 換內容並在 recompute 加三行；state、version()、dictionary 一字不動。
 // • [v25.648 mac7 G3] 星路只算不寫（翻到哪一年只在記憶體）；yearInput 由 recompute 從已算好的量填；關掉遊戲時照月曆清掉。
 //   小鎮不經 Model（畫面從 snapshot 算）。UserDefaults 次數、本機 state 格式＝BASE。
+// • [v25.653 mac9] 磚頭小鎮進度存在同一個鍵（mac.game.state.<雜湊>）的 "town" 子字典（MacTownSave.clean 驗過才收、讀時再驗）；
+//   本機那份升 v3（寫回一律 3）。舊版（v25.646～25.652）讀到 v3＝比較新的版本、只看不寫，不會把小鎮洗掉；這版 v ≥ 4 只看不寫。
+//   小鎮只在 saveTown（網頁送來、像按鈕動作）裡寫，條件跟打卡一樣（可寫狀態、不是比較新的版本）；第一次先照原本的第一次流程算一次。
 
 import SwiftUI
 import Combine
@@ -71,6 +74,7 @@ struct MacGameSnapshot: Equatable {
 }
 
 /// 本機那一份（mac.game.state.<雜湊>）：v、seen、earned、maxXP；沒有金額、名稱、備註、帳的 id
+/// （[v25.653 mac9] town 裡的店名是使用者在小鎮裡自己取的字；一樣沒有金額、帳的 id、人名）
 private struct MacGameStored {
     var seen: [String] = []
     var earned: [String: Double] = [:]
@@ -79,6 +83,8 @@ private struct MacGameStored {
     var noSpend: [String] = []
     /// [v25.646 mac6] 回顧〔好〕過的那週週一的字（沒有＝不放這個鍵）
     var lastReview: String? = nil
+    /// [v25.653 mac9] 磚頭小鎮進度（MacTownSave.clean 過；沒有、看不懂＝不放這個鍵）
+    var town: [String: Any]? = nil
 
     init() {}
 
@@ -92,23 +98,29 @@ private struct MacGameStored {
         if let r = d["lastReview"] as? String, MacGameDays.day(r, calendar: MacGameRules.calendar) != nil {
             lastReview = r
         }
+        if let t = d["town"] as? [String: Any] {
+            town = MacTownSave.clean(t)
+        }
     }
 
-    // sim6: game#43（寫回一律 v＝2；lastReview 沒有就不放（plist 不收 nil））
+    // sim6: game#43（寫回一律 v＝3（[v25.653 mac9] 原本 2）；lastReview、town 沒有就不放（plist 不收 nil））
     var dictionary: [String: Any] {
-        var out: [String: Any] = ["v": 2, "seen": seen, "earned": earned, "maxXP": maxXP, "noSpend": noSpend]
+        var out: [String: Any] = ["v": 3, "seen": seen, "earned": earned, "maxXP": maxXP, "noSpend": noSpend]
         if let r = lastReview {
             out["lastReview"] = r
+        }
+        if let t = town {
+            out["town"] = t
         }
         return out
     }
 
-    /// 版本三分：沒有／v 讀不到／v < 1＝第一次；v＝1＝Mac 5 寫的（就地遷移）；v ≥ 3＝比這版新（只看不寫）
-    // sim6: game#43
+    /// 版本三分：沒有／v 讀不到／v < 1＝第一次；v＝1＝Mac 5 寫的（就地遷移）；v ≥ 4＝比這版新（只看不寫）
+    // sim6: game#43（[v25.653 mac9] 2＝Mac 6～8 寫的、3＝這版寫的，都能讀能寫；寫回去就是 3）
     static func version(_ raw: [String: Any]?) -> (fresh: Bool, legacy: Bool, newer: Bool) {
         let v = raw?["v"] as? Int
         let fresh = raw == nil || v == nil || (v ?? 0) < 1
-        return (fresh, v == 1, (v ?? 0) > 2)
+        return (fresh, v == 1, (v ?? 0) > 3)
     }
 }
 
@@ -271,6 +283,40 @@ final class MacGameModel: ObservableObject {
         state.lastReview = MacGameDays.dayKey(MacGameRules.weekStart(of: Date(), calendar: cal), calendar: cal)
         UserDefaults.standard.set(state.dictionary, forKey: key)
         recompute(now: Date())
+    }
+
+    // MARK: [v25.653 mac9] 磚頭小鎮進度（只存這個帳號那份的 "town"；不進 snapshot、不寫 log）
+
+    /// 這個帳號存的小鎮（驗過；沒有、看不懂＝nil）與用哪個雜湊讀的（換帳號時小鎮頁重新載入）
+    func townSaved() -> (hash: String?, town: [String: Any]?) {
+        guard enabled, let h = money.accountHash, Self.isAccountHash(h) else { return (nil, nil) }
+        guard let t = UserDefaults.standard.dictionary(forKey: "mac.game.state." + h)?["town"] as? [String: Any] else { return (h, nil) }
+        return (h, MacTownSave.clean(t))
+    }
+
+    /// 小鎮可不可以存（跟打卡同一個條件：可寫狀態、不是比較新的版本存的）
+    var townCanSave: Bool {
+        guard enabled, let h = money.accountHash, isWritable(h) else { return false }
+        return !MacGameStored.version(UserDefaults.standard.dictionary(forKey: "mac.game.state." + h)).newer
+    }
+
+    /// 小鎮網頁送來的進度：驗過、可寫才寫；本機那份還沒有（或是 Mac 5 的 v1）時先照原本流程算一次，再把 town 放進去
+    @discardableResult
+    func saveTown(_ raw: [String: Any]) -> Bool {
+        guard enabled, let h = money.accountHash, Self.isAccountHash(h), isWritable(h) else { return false }
+        guard let town = MacTownSave.clean(raw) else { return false }
+        let key = "mac.game.state." + h
+        let before = MacGameStored.version(UserDefaults.standard.dictionary(forKey: key))
+        if before.fresh || before.legacy {
+            recompute(now: Date())
+        }
+        guard let stored = UserDefaults.standard.dictionary(forKey: key) else { return false }
+        let ver = MacGameStored.version(stored)
+        guard !ver.fresh, !ver.legacy, !ver.newer else { return false }
+        var state = MacGameStored(stored)
+        state.town = town
+        UserDefaults.standard.set(state.dictionary, forKey: key)
+        return true
     }
 
     /// 打開記帳月曆（只算不寫）
