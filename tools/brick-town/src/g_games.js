@@ -1,0 +1,1032 @@
+// =====================================================================
+// [第 10 版段 3] 店裡的小遊戲：保齡球館打保齡球、棒球場打擊練習
+// • 站到球道前面（保齡球）、本壘板旁邊（打擊練習）按空白鍵開始；Esc 或「不玩了」回到店裡走路。
+// • 只是玩：不給磚頭、不改存檔、不留分數紀錄、不跟誰比；畫面上只有這一局。
+// • 保齡球：A／D（或 ←／→）移站位，空白鍵定方向，再按一次照力道條出手；一局 5 格，照一般記分（全倒、補中有加分）。
+// • 打擊練習：投球機亮燈後投球，球飛過來時按空白鍵揮棒；一輪 10 球，時機剛好會打到北牆上的「全壘打」看板。
+// • [段 4] 撞球（撞球館）：A／D（或 ←／→）轉方向，空白鍵定方向、再照力道條出桿；把 6 顆彩球打進洞，數用了幾桿。白球進洞就放回來。
+// • [段 4] 唱歌（KTV）：站在大螢幕前按空白鍵開始；音符從右邊滑到黃線時按空白鍵（剛好／不錯），沒按到的就過去，不扣什麼。
+//   三首原創的短曲（程式產生的旋律，不是任何現有的歌）；音效開著才會聽到旋律。
+// • 手機：點右下按鈕或點畫面（保齡球左右移用面板上的按鈕）。鏡頭固定在球道／打擊區後面；減少動態效果時鏡頭不跟著球跑。
+// • 物理是簡化的：球、球瓶在平面上當成圓，倒下的球瓶當一根棍子（會推倒旁邊的）；固定 1/240 秒一步，
+//   測試掛勾可以快轉（miniSim）、固定亂數（seed）。顏色只用藍、黃、綠、白、木頭色。
+// =====================================================================
+let mini = null;
+const MG = {
+  DT: 1 / 240,
+  // 保齡球（公尺、公尺／秒）：球半徑、球瓶站著／躺著的半徑、球道半寬、溝的中心、質量
+  RB: 0.1, RP: 0.055, RL: 0.065, LANE_HW: 0.525, GUT: 0.6, MB: 7, MP: 1.5, DECK_Y: 0.04,
+  FRAMES: 5, AIM_MAX: 0.1, POS_MAX: 0.38,
+  // 打擊：一輪幾球、揮棒全長幾秒、揮到正前方是全程的幾成、投球與打出去的重力
+  PITCHES: 10, SW_T: 0.28, SW_C: 0.4, GP: 3.0, GH: 6.0,
+};
+function mgRng(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+// ---------------- 保齡球：規則與物理（純計算，不碰畫面） ----------------
+// L：{ x 球道中心, z0 球瓶區後緣（再後面是坑）, z1 犯規線, deck 球瓶區前緣 }；北邊（−z）是球瓶
+function bowlSpots(L) {
+  const s = [];
+  for (let r = 0; r < 4; r++) for (let c = 0; c <= r; c++) s.push([L.x + (c - r / 2) * 0.22, L.z0 + 0.35 + (3 - r) * 0.2]);
+  return s;
+}
+function bowlRack(L) { return bowlSpots(L).map(([x, z], k) => ({ k, x, z, vx: 0, vz: 0, st: 'up', fall: 0, dx: 0, dz: -1, wobT: 0, gut: false })); }
+const pinUp = p => p.st === 'up' || p.st === 'wob';
+function bowlNew(L) { return { L, frames: [], fi: 0, pins: bowlRack(L), ball: null, upBefore: 10 }; }
+function bowlLaunch(g, pos, aim, power) {
+  const L = g.L, sp = 1.8 + 2.4 * clamp(power, 0, 1), a = clamp(aim, -0.3, 0.3);
+  g.ball = { x: L.x + clamp(pos, -MG.POS_MAX, MG.POS_MAX), z: L.z1 - 0.05, vx: Math.sin(a) * sp, vz: -Math.cos(a) * sp, roll: 0, gut: false, on: true, t: 0, touched: false };
+  g.upBefore = g.pins.filter(pinUp).length;
+}
+function bowlStep(g, h) {
+  const L = g.L, B = g.ball;
+  if (B && B.on) {
+    B.t += h;
+    const sp = Math.hypot(B.vx, B.vz);
+    if (sp > 1e-6) { const ns = Math.max(0, sp - 0.12 * h); B.vx *= ns / sp; B.vz *= ns / sp; }
+    B.x += B.vx * h; B.z += B.vz * h; B.roll += sp * h / MG.RB;
+    if (!B.gut && Math.abs(B.x - L.x) > MG.LANE_HW) { B.gut = true; B.x = L.x + Math.sign(B.x - L.x) * MG.GUT; B.vx = 0; }
+    if (B.z < L.z0 - 0.15 || sp < 0.05 || B.t > 8) B.on = false;
+    if (!B.gut) for (const p of g.pins) if (p.st !== 'gone' && !p.gut) bowlHit(B, p);
+  }
+  for (const p of g.pins) bowlPin(L, p, h);
+  const P = g.pins;
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) bowlPair(P[i], P[j]);
+}
+// 球瓶被推：夠快就倒（往被推的方向），慢一點只是晃一下
+function bowlKnock(p) {
+  if (!pinUp(p)) return;
+  const s = Math.hypot(p.vx, p.vz);
+  if (s > 0.3) { p.st = 'fall'; p.fall = 0; p.dx = p.vx / s; p.dz = p.vz / s; }
+  else if (s > 0.1 && p.st === 'up') { p.st = 'wob'; p.wobT = 0; p.dx = p.vx / s; p.dz = p.vz / s; }
+}
+function bowlHit(B, p) {
+  const r = MG.RB + (pinUp(p) ? MG.RP : MG.RL);
+  const dx = p.x - B.x, dz = p.z - B.z, d = Math.hypot(dx, dz);
+  if (d >= r || d < 1e-6) return;
+  const nx = dx / d, nz = dz / d, push = r - d;
+  p.x += nx * push * 0.85; p.z += nz * push * 0.85; B.x -= nx * push * 0.15; B.z -= nz * push * 0.15;
+  const rel = (B.vx - p.vx) * nx + (B.vz - p.vz) * nz;
+  if (rel <= 0) return;
+  const j = 1.55 * rel / (1 / MG.MB + 1 / MG.MP);
+  B.vx -= j / MG.MB * nx; B.vz -= j / MG.MB * nz;
+  p.vx += j / MG.MP * nx; p.vz += j / MG.MP * nz;
+  B.touched = true;
+  bowlKnock(p);
+}
+function bowlPin(L, p, h) {
+  if (p.st === 'gone') return;
+  const s = Math.hypot(p.vx, p.vz);
+  if (s > 1e-6) { const ns = Math.max(0, s - (pinUp(p) ? 3.0 : 1.4) * h); p.vx *= ns / s; p.vz *= ns / s; }
+  p.x += p.vx * h; p.z += p.vz * h;
+  if (p.st === 'fall') { p.fall = Math.min(1, p.fall + h / 0.24); if (p.fall >= 1) p.st = 'down'; }
+  else if (p.st === 'wob') { p.wobT += h; if (p.wobT >= 0.7) { p.st = 'up'; p.wobT = 0; } }
+  // 滑進溝裡（站著的會倒）、掉進後面的坑
+  if (!p.gut && Math.abs(p.x - L.x) > MG.LANE_HW + 0.02) {
+    p.gut = true; p.x = L.x + Math.sign(p.x - L.x) * MG.GUT; p.vx = 0;
+    if (pinUp(p)) { p.st = 'fall'; p.fall = 0; p.dx = 0; p.dz = p.vz > 0 ? 1 : -1; }
+  }
+  if (p.z < L.z0 - 0.04) { p.st = 'gone'; p.vx = p.vz = 0; }
+  if (p.z > L.deck + 0.6) { p.z = L.deck + 0.6; p.vz = 0; }
+}
+function bowlPair(a, b) {
+  if (a.st === 'gone' || b.st === 'gone' || a.gut || b.gut) return;
+  const au = pinUp(a), bu = pinUp(b);
+  if (au && bu && !a.vx && !a.vz && !b.vx && !b.vz) return;
+  if (!au && bu) bowlStick(a, b); else if (au && !bu) bowlStick(b, a);
+  const r = (au ? MG.RP : MG.RL) + (bu ? MG.RP : MG.RL);
+  const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+  if (d >= r || d < 1e-6) return;
+  const nx = dx / d, nz = dz / d, push = (r - d) / 2;
+  a.x -= nx * push; a.z -= nz * push; b.x += nx * push; b.z += nz * push;
+  const rel = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+  if (rel <= 0) return;
+  const j = 0.75 * rel;   // 一樣重、彈性 0.5
+  a.vx -= j * nx; a.vz -= j * nz; b.vx += j * nx; b.vz += j * nz;
+  bowlKnock(a); bowlKnock(b);
+}
+// 正在倒（或倒了還在滑）的球瓶：身體從底座往倒的方向伸出去，碰到站著的就把它推倒
+function bowlStick(f, u) {
+  const len = 0.3 * Math.sin(f.fall * Math.PI / 2);
+  const force = f.st === 'fall' ? 1 : Math.min(1, Math.hypot(f.vx, f.vz) / 0.5);
+  if (len < 0.05 || force < 0.25) return;
+  const sx = f.dx * len, sz = f.dz * len;
+  const t = clamp(((u.x - f.x) * sx + (u.z - f.z) * sz) / (len * len), 0, 1);
+  const dx = u.x - (f.x + sx * t), dz = u.z - (f.z + sz * t), d = Math.hypot(dx, dz);
+  if (d > MG.RP + 0.035) return;
+  const nx = d > 1e-6 ? dx / d : f.dx, nz = d > 1e-6 ? dz / d : f.dz;
+  const kx = f.dx * 0.6 + nx * 0.4, kz = f.dz * 0.6 + nz * 0.4, kl = Math.hypot(kx, kz) || 1;
+  const sp = Math.max(Math.hypot(u.vx, u.vz), 0.35 + 0.35 * force);
+  u.vx = kx / kl * sp; u.vz = kz / kl * sp;
+  bowlKnock(u);
+}
+function bowlSettled(g) {
+  if (g.ball && g.ball.on) return false;
+  for (const p of g.pins) {
+    if (p.st === 'fall' || p.st === 'wob') return false;
+    if (p.st !== 'gone' && Math.hypot(p.vx, p.vz) > 0.03) return false;
+  }
+  return true;
+}
+const bowlCount = g => g.upBefore - g.pins.filter(pinUp).length;
+// 記一球：這一格打完了沒、下一球要不要整排重擺、整局打完了沒（最後一格全倒、補中有加球）
+function bowlRecord(g, n) {
+  const N = MG.FRAMES, f = g.frames[g.fi] || (g.frames[g.fi] = []);
+  f.push(n);
+  let done = false, reset = false;
+  if (g.fi < N - 1) done = f[0] === 10 || f.length === 2;
+  else if (f.length === 1) reset = n === 10;
+  else if (f.length === 2) { if (f[0] === 10) reset = f[1] === 10; else if (f[0] + f[1] === 10) reset = true; else done = true; }
+  else done = true;
+  if (done) { g.fi++; reset = true; }
+  return { done, reset, over: g.fi >= N };
+}
+function bowlNextRack(g, reset) {
+  if (reset) g.pins = bowlRack(g.L);
+  else for (const p of g.pins) { if (!pinUp(p)) p.st = 'gone'; else p.st = 'up'; p.vx = p.vz = 0; p.wobT = 0; }
+  g.ball = null;
+}
+// 每一格累計分數（還要等下一球加分的格子先空著）
+function bowlScore(frames) {
+  const N = MG.FRAMES, rolls = [].concat(...frames), cum = [];
+  let i = 0, total = 0, open = true;
+  for (let f = 0; f < N; f++) {
+    const fr = frames[f] || [];
+    let s = null;
+    if (open) {
+      if (f < N - 1) {
+        if (fr[0] === 10) { if (rolls.length >= i + 3) s = 10 + rolls[i + 1] + rolls[i + 2]; i += 1; }
+        else if (fr.length === 2) { if (fr[0] + fr[1] === 10) { if (rolls.length >= i + 3) s = 10 + rolls[i + 2]; } else s = fr[0] + fr[1]; i += 2; }
+      } else if (fr.length === 3 || (fr.length === 2 && fr[0] + fr[1] < 10)) s = fr.reduce((a, b) => a + b, 0);
+    }
+    if (s == null) open = false; else total += s;
+    cum.push(s == null ? null : total);
+  }
+  return { cum, total };
+}
+// 記分板上的記號：X 全倒、/ 補中、- 一支都沒倒
+function bowlMarks(fr, last) {
+  const m = [];
+  for (let k = 0; k < fr.length; k++) {
+    const n = fr[k], fresh = k === 0 || (last && (m[k - 1] === 'X' || m[k - 1] === '/'));
+    if (fresh) m.push(n === 10 ? 'X' : n === 0 ? '-' : String(n));
+    else m.push(fr[k - 1] + n === 10 ? '/' : n === 0 ? '-' : String(n));
+  }
+  return m;
+}
+
+// ---------------- 打擊練習：投球、揮棒時機、打出去的球（純計算） ----------------
+// C：{ x 打擊區中心, hz 本壘板, mz 投球機, sz 護網, tx ty tw th 全壘打看板, hw hd 房間半寬半深 }；北邊（−z）是投球機
+const PITCH_KINDS = [['慢速球', 1.0], ['直球', 0.86], ['快速直球', 0.74]];
+function batNew(C, rng) { return { C, rng, n: 0, hits: 0, homers: 0, log: [] }; }
+function batPitch(g) {
+  const C = g.C, k = PITCH_KINDS[Math.min(2, Math.floor(g.rng() * 3))];
+  const y0 = 1.05, z0 = C.mz + 0.15, y1 = 0.78 + g.rng() * 0.2, x1 = C.x + (g.rng() - 0.5) * 0.1, tf = k[1];
+  return { name: k[0], tf, t: 0, x: C.x, y: y0, z: z0, vx: (x1 - C.x) / tf, vy: (y1 - y0 + 0.5 * MG.GP * tf * tf) / tf, vz: (C.hz - z0) / tf, zc: C.hz - 0.1, homer: false, wall: false };
+}
+function batPitchStep(b, h) { b.t += h; b.vy -= MG.GP * h; b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h; }
+// 揮到正前方那一刻：球已經過了理想的點（正，晚揮）或還沒到（負，早揮）幾秒
+const batTiming = b => (b.z - b.zc) / b.vz;
+function batJudge(e) {
+  const a = Math.abs(e);
+  return a <= 0.035 ? 'homer' : a <= 0.07 ? 'hit' : a <= 0.09 ? 'grounder' : a <= 0.12 ? 'foul' : 'miss';
+}
+// 打出去：全壘打瞄準看板；早揮往左（−x）拉、晚揮往右推
+function batLaunch(g, b, kind, e) {
+  const C = g.C;
+  if (kind === 'homer') {
+    const T = 0.5 + (C.hz + C.hd) * 0.02, tx = C.tx + (g.rng() - 0.5) * 0.3, ty = C.ty + (g.rng() - 0.5) * 0.12, tz = -C.hd + 0.1;
+    b.vx = (tx - b.x) / T; b.vz = (tz - b.z) / T; b.vy = (ty - b.y + 0.5 * MG.GH * T * T) / T;
+    return;
+  }
+  let sp = 10, up = 0.18 + g.rng() * 0.12, dir = clamp(e * 7, -0.55, 0.55);
+  if (kind === 'grounder') { sp = 6.5; up = -0.12; }
+  else if (kind === 'foul') { sp = 7.5; up = 0.35; dir = e < 0 ? -1.25 : 1.25; }
+  b.vx = Math.sin(dir) * Math.cos(up) * sp; b.vz = -Math.cos(dir) * Math.cos(up) * sp; b.vy = Math.sin(up) * sp;
+}
+function batLog(g, k) {
+  g.log[g.n] = k;
+  if (k === 'homer') { g.homers++; g.hits++; } else if (k === 'hit') g.hits++;
+}
+function batFly(g, b, h) {
+  const C = g.C, hw = C.hw - 0.05, hd = C.hd - 0.05, pz = b.z;
+  b.vy -= MG.GH * h; b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
+  if (b.z < -hd) {
+    if (!b.wall && Math.abs(b.x - C.tx) < C.tw / 2 + 0.06 && Math.abs(b.y - C.ty) < C.th / 2 + 0.06) b.homer = true;
+    b.wall = true; b.z = -hd; b.vz = Math.abs(b.vz) * 0.25; b.vx *= 0.6;
+  }
+  if (b.z > hd) { b.z = hd; b.vz = -Math.abs(b.vz) * 0.25; }
+  if (b.x > hw) { b.x = hw; b.vx = -Math.abs(b.vx) * 0.3; } else if (b.x < -hw) { b.x = -hw; b.vx = Math.abs(b.vx) * 0.3; }
+  if (b.y > IN.H - 0.08) { b.y = IN.H - 0.08; b.vy = -Math.abs(b.vy) * 0.3; }
+  // 投球機前面的護網擋得住（洞口很小，打回去的球都算擋住）
+  if ((pz - C.sz) * (b.z - C.sz) <= 0 && Math.abs(b.x - C.x) < 0.65 && b.y < 1.6) { b.z = C.sz + (pz > C.sz ? 0.04 : -0.04); b.vz = -b.vz * 0.3; }
+  if (b.y < 0.05) {
+    b.y = 0.05;
+    if (b.vy < -0.4) { b.vy = -b.vy * 0.38; b.vx *= 0.82; b.vz *= 0.82; }
+    else { b.vy = 0; const s = Math.hypot(b.vx, b.vz); if (s > 1e-6) { const ns = Math.max(0, s - 2.5 * h); b.vx *= ns / s; b.vz *= ns / s; } }
+  }
+}
+const batResting = b => b.y <= 0.051 && Math.abs(b.vy) < 1e-6 && Math.hypot(b.vx, b.vz) < 0.05;
+// 揮棒的樣子：s＝0 準備（球棒在後肩上），SW_C 揮到正前方，1 收棒
+// 主角面向東（本壘板）：fwd 往東、side 往南（右肩那邊）、y 高度是握棒的位置
+const BAT_KEYS = [
+  { yaw: -2.6, tilt: 1.15, body: 0, fwd: 0.05, side: 0.22, y: 1.3 },     // 準備：球棒在右肩上、往後上方
+  { yaw: 0, tilt: -0.05, body: 0.45, fwd: 0.28, side: 0, y: 1.0 },       // 揮到正前方（本壘板上面）
+  { yaw: 2.3, tilt: 0.9, body: 0.9, fwd: 0.1, side: -0.2, y: 1.3 },      // 收棒：繞到左肩
+];
+function batSwingCurve(s) {
+  const c = MG.SW_C, a = s <= c ? BAT_KEYS[0] : BAT_KEYS[1], b = s <= c ? BAT_KEYS[1] : BAT_KEYS[2];
+  const u = s <= c ? s / c : (s - c) / (1 - c), e = s <= c ? u * u : 1 - (1 - u) * (1 - u), o = {};
+  for (const k in a) o[k] = a[k] + (b[k] - a[k]) * e;
+  return o;
+}
+
+// ---------------- 撞球：規則與物理（純計算） ----------------
+// T：{ k, x, z 球台中心, HX, HZ 檯面半寬、半長, y 檯面高 }；球台長邊沿 z，+z 是開球那一頭（靠門）
+// 洞口比真的大一點、檯面滑一點：一般人大約 10～20 桿清台（node 模擬：隨便瞄最近的球，中位數 18 桿）
+const POOL = { R: 0.035, CAP_C: 0.095, CAP_S: 0.075, FR: 0.35, E_BALL: 0.95, E_RAIL: 0.75, BALLS: 6 };
+const POOL_COLS = [0xFFD166, 0x3B82C4, 0x7E57C2, 0xF28C28, 0x2B2B35, 0x2FA36B];   // 黃藍紫橘黑綠（沒有紅、粉）
+function poolRack(T) {
+  const R = POOL.R, out = [{ id: 0, x: 0, z: T.HZ * 0.5, vx: 0, vz: 0, on: true, cue: true }];
+  const apexZ = -T.HZ * 0.4, dx = 2 * R + 0.002, dz = Math.sqrt(3) * R + 0.002;
+  let n = 1;
+  for (let r = 0; r < 3; r++) for (let c = 0; c <= r; c++) out.push({ id: n++, x: (c - r / 2) * dx, z: apexZ - r * dz, vx: 0, vz: 0, on: true, cue: false });
+  return out;
+}
+function poolPockets(T) { const X = T.HX, Z = T.HZ; return [[-X, -Z, POOL.CAP_C], [X, -Z, POOL.CAP_C], [-X, Z, POOL.CAP_C], [X, Z, POOL.CAP_C], [-X, 0, POOL.CAP_S], [X, 0, POOL.CAP_S]]; }
+function poolNew(T) { return { T, balls: poolRack(T), shots: 0, potted: [], lastPots: [], cueIn: false, hit: false, t: 0 }; }
+function poolShoot(g, ang, power) {
+  const c = g.balls[0], sp = 0.5 + 2.5 * clamp(power, 0, 1);
+  c.vx = Math.sin(ang) * sp; c.vz = -Math.cos(ang) * sp;
+  g.shots++; g.lastPots = []; g.cueIn = false; g.hit = false; g.t = 0;
+}
+function poolStep(g, h) {
+  const T = g.T, R = POOL.R, B = g.balls, pk = poolPockets(T), lx = T.HX - R, lz = T.HZ - R;
+  g.t += h;
+  for (const b of B) {
+    if (!b.on) continue;
+    const s = Math.hypot(b.vx, b.vz);
+    if (s > 0) { const ns = Math.max(0, s - POOL.FR * h); if (ns < 0.004) b.vx = b.vz = 0; else { b.vx *= ns / s; b.vz *= ns / s; } }
+    b.x += b.vx * h; b.z += b.vz * h;
+    for (const [px, pz, cr] of pk) if (Math.hypot(b.x - px, b.z - pz) < cr) {
+      b.on = false; b.vx = b.vz = 0;
+      if (b.cue) g.cueIn = true; else { g.potted.push(b.id); g.lastPots.push(b.id); }
+      break;
+    }
+    if (!b.on) continue;
+    if (b.x > lx) { b.x = lx; b.vx = -Math.abs(b.vx) * POOL.E_RAIL; } else if (b.x < -lx) { b.x = -lx; b.vx = Math.abs(b.vx) * POOL.E_RAIL; }
+    if (b.z > lz) { b.z = lz; b.vz = -Math.abs(b.vz) * POOL.E_RAIL; } else if (b.z < -lz) { b.z = -lz; b.vz = Math.abs(b.vz) * POOL.E_RAIL; }
+  }
+  for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
+    const a = B[i], b = B[j];
+    if (!a.on || !b.on) continue;
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+    if (d >= 2 * R || d < 1e-9) continue;
+    const nx = dx / d, nz = dz / d, push = (2 * R - d) / 2;
+    a.x -= nx * push; a.z -= nz * push; b.x += nx * push; b.z += nz * push;
+    const rel = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+    if (rel <= 0) continue;
+    const q = (1 + POOL.E_BALL) * rel / 2;
+    a.vx -= q * nx; a.vz -= q * nz; b.vx += q * nx; b.vz += q * nz;
+    g.hit = true;
+  }
+}
+const poolMoving = g => g.balls.some(b => b.on && (b.vx || b.vz));
+// 白球進洞：放回開球點（有球擋著就往旁邊挪）
+function poolRespot(g) {
+  const c = g.balls[0], R = POOL.R;
+  c.on = true; c.vx = c.vz = 0; c.z = g.T.HZ * 0.5;
+  for (let k = 0; k < 20; k++) {
+    c.x = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 3 * R;
+    if (!g.balls.some(b => b !== c && b.on && Math.hypot(b.x - c.x, b.z - c.z) < 2.2 * R)) break;
+  }
+}
+// 瞄準線：從白球沿方向走，先碰到哪一顆球（球心距 2R）或邊框；回傳碰到時白球的位置
+function poolAimHit(g, ang) {
+  const T = g.T, R = POOL.R, c = g.balls[0], dx = Math.sin(ang), dz = -Math.cos(ang);
+  let best = Infinity, ball = null;
+  for (const b of g.balls) {
+    if (b === c || !b.on) continue;
+    const ox = c.x - b.x, oz = c.z - b.z, bq = ox * dx + oz * dz, cq = ox * ox + oz * oz - 4 * R * R, disc = bq * bq - cq;
+    if (disc < 0) continue;
+    const t = -bq - Math.sqrt(disc);
+    if (t > 1e-4 && t < best) { best = t; ball = b; }
+  }
+  const lx = T.HX - R, lz = T.HZ - R;
+  for (const [v, d, lim] of [[c.x, dx, lx], [c.z, dz, lz]]) {
+    const t = d > 1e-6 ? (lim - v) / d : d < -1e-6 ? (-lim - v) / d : Infinity;
+    if (t < best) { best = t; ball = null; }
+  }
+  return { t: best, x: c.x + dx * best, z: c.z + dz * best, ball: ball ? ball.id : null };
+}
+
+// ---------------- 唱歌：原創短曲、判定（純計算） ----------------
+const KTV = { LEAD: 2.0, PERFECT: 0.07, GOOD: 0.16, FREQ: [262, 294, 330, 392, 440, 523, 587, 659] };
+const KTV_SONGS = [['小鎮散步曲', 100], ['磚頭進行曲', 112], ['週末慢慢走', 92]];
+// 第 k 首：前奏 4 拍＋12 小節（每小節 4 拍，偶爾加半拍；每 4 小節最後一拍休息），旋律在 8 個音之間小步走
+function ktvSong(k) {
+  k = ((k % 3) + 3) % 3;
+  const [name, bpm] = KTV_SONGS[k], rng = mgRng(77 + k * 101), spb = 60 / bpm, notes = [];
+  let deg = 2;
+  for (let bar = 0; bar < 12; bar++) for (let beat = 0; beat < 4; beat++) {
+    if (beat === 3 && bar % 4 === 3) continue;
+    const b = 4 + bar * 4 + beat;
+    notes.push({ t: b * spb, d: deg, res: null });
+    if (bar % 4 !== 3 && rng() < 0.3) notes.push({ t: (b + 0.5) * spb, d: clamp(deg + (rng() < 0.5 ? 1 : -1), 0, 7), res: null });
+    deg = clamp(deg + Math.round((rng() - 0.5) * 3), 0, 7);
+  }
+  return { k, name, bpm, notes, len: (4 + 12 * 4 + 2) * spb };
+}
+// 按下去：最近一個還沒判定的音符，差 0.07 秒內＝剛好、0.16 秒內＝不錯；太遠就當作沒按
+function ktvJudge(song, now) {
+  let best = null, bd = Infinity;
+  for (const n of song.notes) { if (n.res) continue; const d = Math.abs(n.t - now); if (d < bd) { bd = d; best = n; } }
+  if (!best || bd > KTV.GOOD) return null;
+  best.res = bd <= KTV.PERFECT ? 'perfect' : 'good';
+  return best;
+}
+
+// ---------------- 畫面零件（第一次用到才做；同一份幾何大家共用） ----------------
+const MGX = { pin: null, ball: null, ballMat: null, base: null, baseMat: null, pool: null, poolMats: null };
+function mgShared() {
+  if (MGX.pin) return MGX;
+  const pg = new Geo();
+  inPinShape(pg, 0, 0, 0);
+  MGX.pin = pg.build();
+  MGX.ball = new THREE.IcosahedronGeometry(MG.RB, 1);
+  MGX.ballMat = new THREE.MeshLambertMaterial({ flatShading: true });
+  setLinColor(MGX.ballMat.color, 0x7E57C2);
+  MGX.pool = new THREE.IcosahedronGeometry(POOL.R, 1);
+  MGX.poolMats = [0xFFFFFF].concat(POOL_COLS).map(hex => { const mt = new THREE.MeshLambertMaterial({ flatShading: true }); setLinColor(mt.color, hex); return mt; });
+  MGX.base = new THREE.IcosahedronGeometry(0.045, 1);
+  MGX.baseMat = new THREE.MeshLambertMaterial({ flatShading: true });
+  setLinColor(MGX.baseMat.color, 0xFFFFFF);
+  return MGX;
+}
+function mgMesh(m, geo, mat, shared) {
+  const o = tagMesh(new THREE.Mesh(geo, mat), 'mini');
+  o.castShadow = true;
+  if (shared) o.userData.shared = true;
+  m.S.group.add(o);
+  m.objs.push(o);
+  return o;
+}
+function mgGeoMesh(m, fill, mat) { const g = new Geo(); fill(g); return mgMesh(m, g.build(), mat || MAT.atlas, false); }
+
+// ---------------- 開始、結束 ----------------
+function startMini(kind, k, opt) {
+  const S = inShop;
+  if (!S || mini || curSheet || !renderer) return false;
+  opt = opt || {};
+  const seed = opt.seed != null ? Number(opt.seed) >>> 0 : (Date.now() ^ 0x5BD1E995) >>> 0;
+  const m = { kind, S, k, ph: '', t: 0, objs: [], hidden: [], msg: '', frozen: false, acc: 0, camInit: false, camLook: null, hud: null, seed };
+  mgShared();
+  if (kind === 'bowling' && S.lanes && S.lanes[k]) bowlOpen(m, S.lanes[k]);
+  else if (kind === 'batting' && S.cages && S.cages[k]) batOpen(m, S.cages[k], mgRng(seed));
+  else if (kind === 'billiards' && S.tables && S.tables[k]) poolOpen(m, S.tables[k]);
+  else if (kind === 'ktv' && S.screens && S.screens[k]) ktvOpen(m, S.screens[k], opt.song != null ? Number(opt.song) : (seed % 3));
+  else return false;
+  mini = m;
+  clearInput();
+  player.vx = player.vz = 0; player.moving = false; player.swing = 0;
+  player.legL.rotation.x = player.legR.rotation.x = 0;
+  root.classList.add('mini-on');
+  miniHudBuild(m);
+  applyViewVisibility();
+  miniSync(m);
+  updateCamera(0, true);
+  insideTick();
+  lastPromptKey = '#'; updateTarget();
+  beep(SND.tick);
+  return true;
+}
+function endMini(quiet) {
+  const m = mini;
+  if (!m) return false;
+  mini = null;
+  for (const o of m.objs) { if (o.parent) o.parent.remove(o); if (o.userData.sign) { o.geometry.dispose(); releaseSign(o.userData.sign); } else if (!o.userData.shared && o.geometry) o.geometry.dispose(); }
+  for (const o of m.hidden) o.visible = true;
+  if (m.ghosted) for (const o of m.ghosted) o.material = MAT.atlas;
+  if (m.hud) { m.hud.root.remove(); m.hud.meter.remove(); if (m.hud.moves) m.hud.moves.remove(); if (m.hud.lane) m.hud.lane.remove(); }
+  player.group.rotation.z = 0;
+  root.classList.remove('mini-on');
+  player.armL.rotation.set(0, 0, 0); player.armR.rotation.set(0, 0, 0); player.bob.position.y = 0;
+  if (inShop) {
+    player.x = m.spot[0]; player.z = m.spot[1]; player.yaw = m.spotYaw; player.vx = player.vz = 0;
+    pushOut();
+    fpv.yaw = player.yaw; fpv.pitch = FP_PITCH;
+  }
+  applyViewVisibility(); syncPlayerMesh();
+  if (camera) updateCamera(0, true);
+  if (curSheet && curSheet.kind === 'mini-end') closeSheet();
+  lastPromptKey = '#';
+  if (!curSheet) updateTarget();
+  if (!quiet) beep(SND.tick);
+  return true;
+}
+function miniRestart() {
+  const m = mini;
+  if (!m) return false;
+  const kind = m.kind, k = m.k, seed = (m.seed + 0x9E3779B9) >>> 0, song = m.song ? m.song.k + 1 : null;
+  endMini(true);
+  return startMini(kind, k, { seed, song });   // 唱歌：換下一首
+}
+
+// ---------------- 保齡球：控制、畫面 ----------------
+function bowlOpen(m, L) {
+  m.L = L; m.g = bowlNew(L); m.ph = 'aim'; m.pos = 0; m.aim = 0; m.aimT = 0; m.power = 0; m.powT = 0; m.fixAim = null; m.fixPow = null;
+  m.spot = [L.x, L.z1 + 0.3]; m.spotYaw = 0;
+  // 這條球道原本的（不會動的）球瓶先藏起來，換成會動的
+  const st = m.S.extras && m.S.extras['pins' + L.k];
+  if (st) { st.visible = false; m.hidden.push(st); }
+  const X = MGX;
+  m.pinObjs = [];
+  for (let k = 0; k < 10; k++) m.pinObjs.push(mgMesh(m, X.pin, MAT.atlas, true));
+  m.ballObj = mgMesh(m, X.ball, X.ballMat, true);
+  m.ballSeen = null;
+  m.arrow = mgGeoMesh(m, g => {
+    for (let k = 0; k < 5; k++) box(g, { x: 0, y: 0, z: -0.25 - k * 0.22, w: 0.05, h: 0.012, d: 0.1, tile: TL.white, c: lin(0xF2C14E) });
+    box(g, { x: 0, y: 0, z: -1.42, w: 0.16, h: 0.012, d: 0.1, tile: TL.white, c: lin(0xF2C14E) });
+    box(g, { x: 0, y: 0, z: -1.52, w: 0.08, h: 0.012, d: 0.1, tile: TL.white, c: lin(0xF2C14E) });
+  }, MAT.glow);
+  m.arrow.castShadow = false;
+}
+function bowlTick(m, h) {
+  const g = m.g;
+  m.t += h;
+  if (m.ph === 'aim') {
+    m.aimT += h;
+    m.aim = m.fixAim != null ? m.fixAim : MG.AIM_MAX * Math.sin(m.aimT * Math.PI * 2 / 2.4);
+    const mv = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    if (mv) m.pos = clamp(m.pos + mv * 0.7 * h, -MG.POS_MAX, MG.POS_MAX);
+  } else if (m.ph === 'power') {
+    m.powT += h;
+    m.power = m.fixPow != null ? m.fixPow : 0.5 - 0.5 * Math.cos(m.powT * Math.PI * 2 / 1.5);
+  } else if (m.ph === 'throw') {
+    if (m.t >= 0.34) { bowlLaunch(g, m.pos, m.aim, m.power); m.ph = 'roll'; m.t = 0; }
+  } else if (m.ph === 'roll') {
+    bowlStep(g, h);
+    if (g.ball.touched && !m.crash) { m.crash = true; beep(SND.pins); }
+    if (!g.ball.on) { m.ph = 'settle'; m.t = 0; }
+  } else if (m.ph === 'settle') {
+    bowlStep(g, h);
+    if ((m.t > 0.5 && bowlSettled(g)) || m.t > 3) {
+      const n = bowlCount(g), up = g.upBefore, gut = !!(g.ball && g.ball.gut);
+      m.lastFi = g.fi;
+      m.rec = bowlRecord(g, n);
+      m.lastBall = g.frames[m.lastFi].length;
+      m.msg = n === 10 && up === 10 ? '全倒！' : n > 0 && n === up ? '補中！' : n === 0 ? (gut ? '這球滑進溝裡了' : '這球沒有碰到球瓶') : '倒了 ' + n + ' 支';
+      if (n === up && n > 0) beep(SND.strike);
+      m.ph = 'result'; m.t = 0;
+    }
+  } else if (m.ph === 'result') {
+    if (m.t > 1.4) {
+      if (m.rec.over) { m.ph = 'done'; m.t = 0; miniEndCard(m); }
+      else { bowlNextRack(g, m.rec.reset); m.ph = 'aim'; m.t = 0; m.aimT = 0; m.msg = ''; m.crash = false; }
+    }
+  }
+}
+function bowlAct(m) {
+  if (m.ph === 'aim') { if (m.fixAim != null) m.aim = m.fixAim; m.ph = 'power'; m.t = 0; m.powT = 0; m.power = m.fixPow != null ? m.fixPow : 0; beep(SND.tick); return true; }
+  if (m.ph === 'power') { m.ph = 'throw'; m.t = 0; m.msg = ''; return true; }
+  return false;
+}
+// 主角姿勢（站在犯規線後面、右手拿球）；回傳手的位置
+function bowlPose(m) {
+  const L = m.L, bx = L.x + m.pos;
+  let arm = 0.15, step = 0, crouch = 0;
+  if (m.ph === 'throw') {
+    const s = clamp(m.t / 0.34, 0, 1);
+    arm = s < 0.45 ? 0.15 + 0.85 * (s / 0.45) : 1.0 - 2.1 * ((s - 0.45) / 0.55);
+    step = 0.3 * s; crouch = 0.18 * Math.sin(Math.PI * s);
+  } else if (m.ph === 'roll') { arm = -1.1 * Math.max(0, 1 - m.t / 0.9); step = 0.3; }
+  else if (m.ph === 'settle' || m.ph === 'result' || m.ph === 'done') { arm = 0; step = 0.3; }
+  player.x = bx - 0.34; player.z = L.z1 + 0.42 - step; player.y = 0; player.yaw = 0;
+  player.armL.rotation.set(arm, 0, 0); player.armR.rotation.set(-arm * 0.35, 0, 0);
+  player.bob.position.y = -crouch;
+  syncPlayerMesh();
+  return [player.x + 0.34, 1.0 - crouch - 0.44 * Math.cos(arm) - 0.1, player.z + 0.44 * Math.sin(arm)];
+}
+function bowlSync(m) {
+  const g = m.g, L = m.L, rm = reduceMotion();
+  const hand = bowlPose(m);
+  for (let k = 0; k < 10; k++) {
+    const p = g.pins[k], o = m.pinObjs[k];
+    if (!p || p.st === 'gone') { o.visible = false; continue; }
+    o.visible = true;
+    const ang = p.st === 'fall' ? (Math.PI / 2) * p.fall * p.fall : p.st === 'down' ? Math.PI / 2 : p.st === 'wob' && !rm ? 0.14 * Math.sin(p.wobT * 22) * (1 - p.wobT / 0.7) : 0;
+    o.position.set(p.x, MG.DECK_Y + 0.056 * Math.abs(Math.sin(ang)) - (p.gut ? 0.035 : 0), p.z);
+    if (ang) { TMP.v3.set(p.dz, 0, -p.dx).normalize(); o.quaternion.setFromAxisAngle(TMP.v3, ang); } else o.quaternion.identity();
+  }
+  const bo = m.ballObj, B = g.ball, ready = [L.x + m.pos, MG.DECK_Y + MG.RB, L.z1 - 0.05];
+  let x, y, z;
+  if (m.ph === 'aim' || m.ph === 'power') [x, y, z] = hand;
+  else if (m.ph === 'throw') {
+    const s = clamp(m.t / 0.34, 0, 1);
+    if (s < 0.75) [x, y, z] = hand;
+    else { if (!m.relFrom) m.relFrom = hand.slice(); const u = (s - 0.75) / 0.25; x = m.relFrom[0] + (ready[0] - m.relFrom[0]) * u; y = m.relFrom[1] + (ready[1] - m.relFrom[1]) * u; z = m.relFrom[2] + (ready[2] - m.relFrom[2]) * u; }
+  } else if (B) {
+    x = B.x; z = B.z; y = MG.DECK_Y + MG.RB - (B.gut ? 0.06 : 0) - (B.z < L.z0 ? Math.min(0.35, (L.z0 - B.z) * 2.5) : 0);
+  }
+  if (m.ph !== 'throw') m.relFrom = null;
+  bo.visible = x != null && !(B && !B.on && B.z < L.z0 - 0.1 && m.ph !== 'throw');
+  if (x != null) {
+    // 滾動：照這次移動的距離轉（軸＝上 × 前進方向）
+    if (m.ballSeen && B && (m.ph === 'roll' || m.ph === 'settle')) {
+      const dx = x - m.ballSeen[0], dz = z - m.ballSeen[1], d = Math.hypot(dx, dz);
+      if (d > 1e-5 && d < 1) { TMP.v3.set(dz / d, 0, -dx / d); TMP.q.setFromAxisAngle(TMP.v3, d / MG.RB); bo.quaternion.premultiply(TMP.q); }
+    }
+    bo.position.set(x, y, z);
+    m.ballSeen = [x, z];
+  }
+  const showArrow = m.ph === 'aim' || m.ph === 'power';
+  m.arrow.visible = showArrow;
+  if (showArrow) { m.arrow.position.set(L.x + m.pos, MG.DECK_Y + 0.006, L.z1 - 0.1); m.arrow.rotation.set(0, -m.aim, 0); }
+}
+
+// ---------------- 打擊練習：控制、畫面 ----------------
+function batOpen(m, C, rng) {
+  m.C = C; m.g = batNew(C, rng); m.ph = 'wait'; m.ball = null; m.swing = -1; m.hold = 0; m.judged = false; m.res = null; m.light = false; m.flashT = -1; m.judge = false;
+  m.spot = [C.x - 0.62, C.hz + 0.3]; m.spotYaw = 0;
+  m.bat = mgGeoMesh(m, g => {
+    box(g, { x: 0.075, y: -0.026, z: 0, w: 0.03, h: 0.052, d: 0.052, tile: TL.paint, c: lin(0x3A2E25) });
+    box(g, { x: 0.21, y: -0.018, z: 0, w: 0.24, h: 0.036, d: 0.036, tile: TL.paint, c: lin(0x3A2E25) });
+    box(g, { x: 0.57, y: -0.03, z: 0, w: 0.48, h: 0.06, d: 0.06, tile: TL.plank, c: lin(0xD9B07A) });
+  });
+  m.ballObj = mgMesh(m, MGX.base, MGX.baseMat, true);
+  m.ballObj.visible = false;
+  // 投球機上面的燈（亮了＝要投了）、全壘打看板的亮框
+  m.lamp = mgGeoMesh(m, g => box(g, { x: C.x, y: 1.4, z: C.mz, w: 0.16, h: 0.08, d: 0.08, tile: TL.white, c: lin(0xF2C14E) }), MAT.glow);
+  m.lampOff = mgGeoMesh(m, g => box(g, { x: C.x, y: 1.4, z: C.mz, w: 0.16, h: 0.08, d: 0.08, tile: TL.metal, c: lin(0x4A4F5A) }));
+  m.flash = mgGeoMesh(m, g => {
+    const z = -C.hd + 0.07, w = C.tw + 0.16, hh = C.th + 0.16, t = 0.05;
+    box(g, { x: C.tx, y: C.ty + hh / 2 - t, z, w, h: t, d: 0.03, tile: TL.white, c: lin(0xF2C14E) });
+    box(g, { x: C.tx, y: C.ty - hh / 2, z, w, h: t, d: 0.03, tile: TL.white, c: lin(0xF2C14E) });
+    for (const s of [-1, 1]) box(g, { x: C.tx + s * (w / 2 - t / 2), y: C.ty - hh / 2, z, w: t, h: hh, d: 0.03, tile: TL.white, c: lin(0xF2C14E) });
+  }, MAT.glow);
+  m.flash.visible = false;
+  for (const o of [m.lamp, m.lampOff, m.flash]) o.castShadow = false;
+}
+function batTick(m, h) {
+  const g = m.g, C = m.C;
+  m.t += h;
+  if (m.flashT >= 0) { m.flashT += h; if (m.flashT > 1.4) m.flashT = -1; }
+  if (m.swing >= 0 && m.swing < 1) {
+    const s0 = m.swing;
+    m.swing = Math.min(1, m.swing + h / MG.SW_T);
+    if (s0 < MG.SW_C && m.swing >= MG.SW_C && m.judge && m.ph === 'pitch' && !m.judged) batContact(m);
+  } else if (m.swing >= 1) { m.hold += h; if (m.hold > 0.45) { m.swing = -1; m.hold = 0; } }
+  if (m.ph === 'wait') {
+    m.light = m.t > 0.6;
+    if (m.t >= 1.1) { m.ball = batPitch(g); m.ph = 'pitch'; m.t = 0; m.judged = false; m.res = null; m.light = false; m.msg = ''; }
+  } else if (m.ph === 'pitch') {
+    batPitchStep(m.ball, h);
+    // 球過了本壘板一段才算這球結束：晚揮也算有揮（揮空）；揮到一半球就過去了也是揮空
+    if (m.ball.z > C.hz + 1.2) {
+      if (!m.judged) { m.judged = true; const sw = m.judge && m.swing >= 0; m.res = sw ? 'miss' : 'look'; m.msg = sw ? '揮空，下一球' : '這球沒有揮棒'; batLog(g, m.res); }
+      m.ph = 'fly'; m.t = 0;
+    }
+  } else if (m.ph === 'fly') {
+    batFly(g, m.ball, h);
+    if (m.ball.homer && m.flashT < 0 && !m.ball.flashed) { m.ball.flashed = true; m.flashT = 0; beep(SND.build); }
+    // 安打剛好打中看板也算全壘打
+    if (m.ball.homer && g.log[g.n] === 'hit') { g.log[g.n] = 'homer'; g.homers++; m.msg = '全壘打！'; }
+    if (m.t > 2.2 || (m.t > 0.7 && batResting(m.ball))) { m.ph = 'result'; m.t = 0; }
+  } else if (m.ph === 'result') {
+    if (m.t > 0.9) {
+      g.n++;
+      if (g.n >= MG.PITCHES) { m.ph = 'done'; m.t = 0; m.ball = null; miniEndCard(m); }
+      else { m.ph = 'wait'; m.t = 0; m.ball = null; }
+    }
+  }
+}
+function batContact(m) {
+  const b = m.ball, e = batTiming(b), k = batJudge(e);
+  m.judged = true; m.res = k; m.err = e;
+  batLog(m.g, k);
+  if (k === 'miss') { m.msg = '揮空，下一球'; return; }
+  batLaunch(m.g, b, k, e);
+  m.ph = 'fly'; m.t = 0;
+  m.msg = { homer: '全壘打！', hit: '安打！', grounder: '滾地球', foul: '界外球' }[k];
+  beep(SND.bat);
+}
+function batAct(m) {
+  if (m.ph !== 'wait' && m.ph !== 'pitch') return false;
+  if (m.swing >= 0 && m.swing < 1) return false;
+  m.swing = 0; m.hold = 0;
+  m.judge = m.ph === 'pitch' && !m.judged;   // 球還沒出來就揮＝空揮練習，不算
+  return true;
+}
+function batSync(m) {
+  const C = m.C, sw = batSwingCurve(m.swing < 0 ? 0 : m.swing);
+  // 主角站在本壘板左邊，面向東（本壘板），左肩對著投球機；揮棒時身體跟著轉
+  player.x = C.x - 0.62; player.z = C.hz + 0.02; player.y = 0;
+  player.yaw = -Math.PI / 2 + sw.body;
+  player.armL.rotation.set(-1.0, 0, 0); player.armR.rotation.set(-1.0, 0, 0);
+  player.bob.position.y = 0;
+  syncPlayerMesh();
+  m.bat.position.set(player.x + sw.fwd, sw.y, player.z + sw.side);
+  m.bat.rotation.set(0, sw.yaw, sw.tilt, 'YZX');
+  const b = m.ball;
+  m.ballObj.visible = !!b && m.ph !== 'done';
+  if (b) m.ballObj.position.set(b.x, b.y, b.z);
+  m.lamp.visible = m.light; m.lampOff.visible = !m.light;
+  m.flash.visible = m.flashT >= 0 && (reduceMotion() || Math.floor(m.flashT * 6) % 2 === 0);
+}
+
+// ---------------- 撞球：控制、畫面 ----------------
+function poolOpen(m, T) {
+  m.T = T; m.g = poolNew(T); m.ph = 'aim'; m.aim = 0; m.power = 0; m.powT = 0; m.fixAim = null; m.fixPow = null; m.clack = false;
+  m.spot = [T.x, T.z + 1.075 + 0.5]; m.spotYaw = 0;
+  m.pp = [player.x, player.z];
+  // 主角繞著球台走、常常就在鏡頭正下方：打撞球時畫成半透明（跟擋住視線的建築一樣），檯面一直看得清楚
+  m.ghosted = [];
+  player.group.traverse(o => { if (o.isMesh && o.material === MAT.atlas) { m.ghosted.push(o); o.material = MAT.ghost; } });
+  const st = m.S.extras && m.S.extras['tbl' + T.k];
+  if (st) { st.visible = false; m.hidden.push(st); }   // 不會動的球和吊燈（燈會擋住從上面看的鏡頭）
+  m.ballObjs = m.g.balls.map(b => mgMesh(m, MGX.pool, MGX.poolMats[b.id], true));
+  m.seen = m.g.balls.map(() => null);
+  m.dots = [];
+  const dg = new Geo();
+  box(dg, { x: 0, y: 0, z: 0, w: 0.018, h: 0.004, d: 0.018, tile: TL.white, c: lin(0xFFF3C4) });
+  const dgeo = dg.build();
+  for (let k = 0; k < 18; k++) { const o = mgMesh(m, dgeo, MAT.glow, k > 0); o.castShadow = false; m.dots.push(o); }
+  m.ghost = mgGeoMesh(m, g => { const s = POOL.R * 2, t = 0.008; for (const sz of [-1, 1]) { box(g, { x: 0, y: 0, z: sz * (s / 2 - t / 2), w: s, h: 0.004, d: t, tile: TL.white, c: lin(0xFFF3C4) }); box(g, { x: sz * (s / 2 - t / 2), y: 0, z: 0, w: t, h: 0.004, d: s - 2 * t, tile: TL.white, c: lin(0xFFF3C4) }); } }, MAT.glow);
+  m.ghost.castShadow = false;
+  // 球桿：本地 −z 朝出桿方向，桿頭在原點、桿尾往 +z 1.1 m
+  m.cue = mgGeoMesh(m, g => {
+    box(g, { x: 0, y: -0.006, z: 0.006, w: 0.012, h: 0.012, d: 0.012, tile: TL.paint, c: lin(0x3B82C4) });
+    box(g, { x: 0, y: -0.008, z: 0.37, w: 0.016, h: 0.016, d: 0.72, tile: TL.plank, c: lin(0xE8CDA0) });
+    box(g, { x: 0, y: -0.012, z: 0.92, w: 0.024, h: 0.024, d: 0.38, tile: TL.plank, c: lin(0x5A3E28) });
+  });
+}
+function poolTick(m, h) {
+  const g = m.g, T = m.T;
+  m.t += h;
+  if (m.ph === 'aim') {
+    const turn = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    if (m.fixAim != null) m.aim = m.fixAim; else if (turn) m.aim += turn * 1.1 * h;
+  } else if (m.ph === 'power') {
+    m.powT += h;
+    m.power = m.fixPow != null ? m.fixPow : 0.5 - 0.5 * Math.cos(m.powT * Math.PI * 2 / 1.4);
+  } else if (m.ph === 'shoot') {
+    if (m.t >= 0.16) { poolShoot(g, m.aim, m.power); m.ph = 'roll'; m.t = 0; m.clack = false; }
+  } else if (m.ph === 'roll') {
+    poolStep(g, h);
+    if (g.hit && !m.clack) { m.clack = true; beep(SND.bat); }
+    if (!poolMoving(g) || m.t > 12) {
+      for (const b of g.balls) b.vx = b.vz = 0;
+      const n = g.lastPots.length;
+      if (g.cueIn) poolRespot(g);
+      m.msg = g.cueIn ? '白球掉進洞了，放回來' + (n ? '（也進了 ' + n + ' 顆）' : '') : n ? '進了 ' + n + ' 顆！' : '';
+      if (n) beep(SND.strike);
+      m.ph = 'result'; m.t = 0;
+    }
+  } else if (m.ph === 'result') {
+    if (m.t > 1.0) {
+      if (g.potted.length >= POOL.BALLS) { m.ph = 'done'; m.t = 0; miniEndCard(m); }
+      else { m.ph = 'aim'; m.t = 0; m.msg = ''; }
+    }
+  }
+  // 主角走到白球後面、球台外面（面向出桿方向）
+  if (m.ph === 'aim' || m.ph === 'power' || m.ph === 'shoot') {
+    const c = g.balls[0], dx = Math.sin(m.aim), dz = -Math.cos(m.aim);
+    let px = T.x + c.x - dx * 0.95, pz = T.z + c.z - dz * 0.95;
+    const ex = 0.575 + 0.42, ez = 1.075 + 0.42, rx = px - T.x, rz = pz - T.z;
+    if (Math.abs(rx) < ex && Math.abs(rz) < ez) { if (ex - Math.abs(rx) < ez - Math.abs(rz)) px = T.x + Math.sign(rx || 1) * ex; else pz = T.z + Math.sign(rz || 1) * ez; }
+    const RM = m.S.room;
+    px = clamp(px, -RM.w / 2 + 0.36, RM.w / 2 - 0.36); pz = clamp(pz, -RM.d / 2 + 0.36, RM.d / 2 - 0.36);
+    const k = 1 - Math.exp(-6 * h);
+    m.pp[0] += (px - m.pp[0]) * k; m.pp[1] += (pz - m.pp[1]) * k;
+  }
+}
+function poolAct(m) {
+  if (m.ph === 'aim') { if (m.fixAim != null) m.aim = m.fixAim; m.ph = 'power'; m.t = 0; m.powT = 0; m.power = m.fixPow != null ? m.fixPow : 0; beep(SND.tick); return true; }
+  if (m.ph === 'power') { m.ph = 'shoot'; m.t = 0; m.msg = ''; return true; }
+  return false;
+}
+function poolSync(m) {
+  const g = m.g, T = m.T, R = POOL.R;
+  g.balls.forEach((b, k) => {
+    const o = m.ballObjs[k];
+    o.visible = b.on;
+    if (!b.on) { m.seen[k] = null; return; }
+    const x = T.x + b.x, z = T.z + b.z, sp = m.seen[k];
+    if (sp) { const dx = x - sp[0], dz = z - sp[1], d = Math.hypot(dx, dz); if (d > 1e-5 && d < 1) { TMP.v3.set(dz / d, 0, -dx / d); TMP.q.setFromAxisAngle(TMP.v3, d / R); o.quaternion.premultiply(TMP.q); } }
+    o.position.set(x, T.y + R, z);
+    m.seen[k] = [x, z];
+  });
+  const aiming = m.ph === 'aim' || m.ph === 'power' || m.ph === 'shoot', c = g.balls[0], dx = Math.sin(m.aim), dz = -Math.cos(m.aim);
+  const hit = aiming ? poolAimHit(g, m.aim) : null;
+  m.dots.forEach((o, k) => {
+    const t = 0.06 + k * 0.05;
+    o.visible = !!hit && m.ph !== 'shoot' && t < hit.t;
+    if (o.visible) o.position.set(T.x + c.x + dx * t, T.y + 0.002, T.z + c.z + dz * t);
+  });
+  m.ghost.visible = !!hit && m.ph !== 'shoot' && hit.ball != null && hit.t < 0.06 + 18 * 0.05;
+  if (m.ghost.visible) m.ghost.position.set(T.x + hit.x, T.y + 0.003, T.z + hit.z);
+  m.cue.visible = aiming;
+  if (aiming) {
+    let pull = 0.04;
+    if (m.ph === 'power') pull = 0.04 + m.power * 0.2;
+    else if (m.ph === 'shoot') pull = (0.04 + m.power * 0.2) * (1 - clamp(m.t / 0.16, 0, 1)) - 0.005;
+    const back = R + pull;
+    m.cue.position.set(T.x + c.x - dx * back, T.y + R + 0.01, T.z + c.z - dz * back);
+    m.cue.rotation.set(-0.07, -m.aim, 0, 'YXZ');
+  }
+  // 主角（站在白球後面、雙手往前握桿）
+  player.x = m.pp[0]; player.z = m.pp[1]; player.y = 0;
+  const fx = T.x + c.x - player.x, fz = T.z + c.z - player.z;
+  if (Math.hypot(fx, fz) > 0.05 && aiming) player.yaw = Math.atan2(-fx, -fz);
+  player.armL.rotation.set(-0.9, 0, 0); player.armR.rotation.set(-0.7, 0, 0);
+  player.bob.position.y = m.ph === 'power' || m.ph === 'shoot' ? -0.12 : 0;
+  syncPlayerMesh();
+}
+
+// ---------------- 唱歌：控制、畫面 ----------------
+function ktvOpen(m, V, songK) {
+  m.V = V; m.song = ktvSong(songK); m.ph = 'play'; m.t = -1.5; m.perfect = 0; m.good = 0; m.flashT = -1; m.lastRes = null; m.played = 0;
+  m.spot = V.spot.slice(); m.spotYaw = Math.PI / 2;
+  // 螢幕上方：歌名（招牌字）
+  const sg = makeSign('♪ ' + m.song.name, '#3B2A6E', Math.min(2.4, V.w), 0.42, { role: 'ktvTitle' });
+  sg.position.set(V.x, V.y, V.z); sg.rotation.y = Math.PI / 2;
+  m.S.group.add(sg); m.objs.push(sg); m.titleSign = sg;
+  // 手上的麥克風
+  m.mic = mgGeoMesh(m, g => { box(g, { x: 0, y: 0, z: 0, w: 0.05, h: 0.16, d: 0.05, tile: TL.metal, c: lin(0x2B2B35) }); box(g, { x: 0, y: 0.16, z: 0, w: 0.08, h: 0.08, d: 0.08, tile: TL.metal, c: lin(0xC9CED8) }); });
+}
+function ktvTick(m, h) {
+  const S = m.song;
+  if (m.ph !== 'play') return;
+  const t0 = m.t;
+  m.t += h;
+  if (m.flashT >= 0) { m.flashT += h; if (m.flashT > 0.5) m.flashT = -1; }
+  // 旋律：音符走到黃線那一刻響（音效開著才有）
+  for (const n of S.notes) if (n.t > t0 && n.t <= m.t) { m.played++; beep([[KTV.FREQ[n.d], Math.min(0.28, 30 / S.bpm)]]); }
+  if (m.t >= S.len) { m.ph = 'done'; m.t = S.len; miniEndCard(m); }
+}
+function ktvAct(m) {
+  if (m.ph !== 'play') return false;
+  const n = ktvJudge(m.song, m.t);
+  if (!n) return true;   // 沒有音符在附近：當作空按，不算什麼
+  if (n.res === 'perfect') m.perfect++; else m.good++;
+  m.lastRes = n.res; m.flashT = 0;
+  m.msg = n.res === 'perfect' ? '剛好！' : '不錯！';
+  return true;
+}
+function ktvSync(m) {
+  const V = m.V, spb = 60 / m.song.bpm, beat = m.t / spb, rm = reduceMotion();
+  player.x = V.spot[0]; player.z = V.spot[1]; player.y = 0; player.yaw = Math.PI / 2;
+  const sway = rm || m.t < 0 ? 0 : Math.sin(beat * Math.PI) * 0.06;
+  player.bob.position.y = rm || m.t < 0 ? 0 : Math.abs(Math.sin(beat * Math.PI)) * 0.03;
+  player.armR.rotation.set(-1.9, 0, 0);   // 拿麥克風的手舉起來
+  player.armL.rotation.set(m.flashT >= 0 && !rm ? -2.4 : -0.2, 0, 0);
+  player.group.rotation.z = sway;
+  syncPlayerMesh();
+  player.group.rotation.z = sway;
+  // 麥克風在舉起來的那隻手上（主角面向 −x；舉起來的手在 +z 那一側、往前 0.42 m），頭往主角的臉傾
+  m.mic.position.set(player.x - 0.42, 1.12 + player.bob.position.y, player.z + 0.34);
+  m.mic.rotation.set(0, 0, -0.6);
+}
+
+// ---------------- 共用：每一格、快轉、鏡頭、按鍵 ----------------
+function miniStepOnce(m, h) { if (m.kind === 'bowling') bowlTick(m, h); else if (m.kind === 'billiards') poolTick(m, h); else if (m.kind === 'ktv') ktvTick(m, h); else batTick(m, h); }
+function miniSync(m) { if (m.kind === 'bowling') bowlSync(m); else if (m.kind === 'billiards') poolSync(m); else if (m.kind === 'ktv') ktvSync(m); else batSync(m); miniHudUpdate(m); }
+function miniTick(dt) {
+  const m = mini;
+  if (!m || curSheet) return;
+  if (!m.frozen) {
+    m.acc = Math.min(m.acc + dt, 0.1);
+    while (m.acc >= MG.DT && mini === m) { m.acc -= MG.DT; miniStepOnce(m, MG.DT); }
+  }
+  if (mini === m) miniSync(m);
+}
+// 測試用：不看時間，直接往前算 sec 秒
+function miniSim(sec) {
+  const m = mini;
+  if (!m) return null;
+  const n = Math.round(sec / MG.DT);
+  for (let k = 0; k < n && mini === m && !curSheet; k++) miniStepOnce(m, MG.DT);
+  if (mini === m) miniSync(m);
+  return miniInfo();
+}
+function miniAction() {
+  const m = mini;
+  if (!m || curSheet) return false;
+  const ok = m.kind === 'bowling' ? bowlAct(m) : m.kind === 'billiards' ? poolAct(m) : m.kind === 'ktv' ? ktvAct(m) : batAct(m);
+  if (ok) { lastPromptKey = '#'; updateTarget(); miniHudUpdate(m); }
+  return ok;
+}
+// 保齡球左右移站位（面板上的按鈕、手機用）
+function miniNudge(dir) {
+  const m = mini;
+  if (!m || m.ph !== 'aim') return;
+  if (m.kind === 'bowling') m.pos = clamp(m.pos + dir * 0.08, -MG.POS_MAX, MG.POS_MAX);
+  else if (m.kind === 'billiards' && m.fixAim == null) m.aim += dir * 0.045;   // 手機：一下轉 2.6 度
+  else return;
+  miniSync(m);
+}
+// 玩的時候的「目標」：提示列寫怎麼操作，手機右下按鈕寫動作
+function miniTarget() {
+  const m = mini, pre = isTouch ? '點右下按鈕' : '按空白鍵';
+  if (m.kind === 'bowling') {
+    if (m.ph === 'aim') return { kind: 'mini', id: 'mini-aim', label: '保齡球', prompt: pre + '定方向' + (isTouch ? '（左下可以左右移）' : '（A／D 左右移）'), action: '定方向' };
+    if (m.ph === 'power') return { kind: 'mini', id: 'mini-power', label: '保齡球', prompt: pre + '照力道條出手', action: '出手' };
+    return null;
+  }
+  if (m.kind === 'ktv') return m.ph === 'play' ? { kind: 'mini', id: 'mini-sing', label: '唱歌', prompt: pre + '：音符滑到黃線的時候按', action: '按' } : null;
+  if (m.kind === 'billiards') {
+    if (m.ph === 'aim') return { kind: 'mini', id: 'mini-aim', label: '撞球', prompt: pre + '定方向' + (isTouch ? '（左下可以轉方向）' : '（A／D 轉方向）'), action: '定方向' };
+    if (m.ph === 'power') return { kind: 'mini', id: 'mini-power', label: '撞球', prompt: pre + '照力道條出桿', action: '出桿' };
+    return null;
+  }
+  if (m.ph === 'wait' || m.ph === 'pitch') return { kind: 'mini', id: 'mini-swing', label: '打擊練習', prompt: pre + '揮棒（球飛到本壘板前面時）', action: '揮棒' };
+  return null;
+}
+function miniCamera(dt, snap) {
+  const m = mini, rm = reduceMotion(), port = camera.aspect < 1;
+  let px, py, pz, lx, ly, lz;
+  if (m.kind === 'bowling') {
+    const L = m.L, B = m.g.ball;
+    // 主角右後方的高處、南牆外面（跟店裡第三人稱一樣：南牆上半段、天花板會自己藏起來），視線從主角頭上過去。
+    // 球滾出去後從高處往前跟（比主角的頭高很多，不會穿過去），停在球瓶前上方往下看
+    px = L.x + m.pos + 0.45; py = 3.9; pz = m.S.room.d / 2 + 1.5; lx = L.x + 0.05; ly = 0; lz = L.z0 + 1.2;
+    if (!rm && B && (m.ph === 'roll' || m.ph === 'settle' || m.ph === 'result')) {
+      pz = Math.min(pz, Math.max(B.z + 2.8, L.z0 + 2.6)); py = 3.6; px = L.x + (B.x - L.x) * 0.3 + 0.85; lz = L.z0 + 0.7;   // 從主角右邊過去
+    }
+  } else if (m.kind === 'ktv') {
+    // 主角右後方、看大螢幕（螢幕在西牆）
+    const V = m.V;
+    px = V.x + 4.9; py = 2.15; pz = V.z + 1.8; lx = V.x; ly = 1.55; lz = V.z - 0.05;
+  } else if (m.kind === 'billiards') {
+    // 球台正上方偏開球那一頭、比天花板高（天花板會自己藏起來）往下看：吊燈收起來了；主角繞到哪裡都在鏡頭下方很遠，不擋檯面
+    const T = m.T;
+    px = T.x; py = T.y + 2.75; pz = T.z + 1.05; lx = T.x; ly = T.y; lz = T.z - 0.1;
+  } else {
+    // 本壘板後面（捕手那邊）、高一點，也退到南牆外面：主角在左邊、投球機在正前方、全壘打看板在上面（手機直拿往上看一點）
+    const C = m.C;
+    px = C.x + 0.35; py = port ? 2.2 : 2.5; pz = C.hd + 0.8; lx = C.x - 0.15; ly = port ? 1.35 : 0.95; lz = C.mz + 0.6;
+  }
+  TMP.v2.set(px, py, pz); TMP.v.set(lx, ly, lz);
+  if (snap || rm || !m.camInit || !m.camLook) { camera.position.copy(TMP.v2); m.camLook = TMP.v.clone(); m.camInit = true; }
+  else { const k = 1 - Math.exp(-4 * dt); camera.position.lerp(TMP.v2, k); m.camLook.lerp(TMP.v, k); }
+  camera.lookAt(m.camLook);
+}
+
+// ---------------- 面板 ----------------
+function miniHudBuild(m) {
+  const title = m.kind === 'bowling' ? '保齡球・一局 ' + MG.FRAMES + ' 格' : m.kind === 'billiards' ? '撞球・打進 ' + POOL.BALLS + ' 顆' : m.kind === 'ktv' ? '唱歌・' + m.song.name : '打擊練習・一輪 ' + MG.PITCHES + ' 球';
+  const quit = btn('不玩了', { tid: 'mini-quit', onclick: () => { endMini(); focusCanvas(); } }, 'mh-quit');
+  quit.append(h('span', { class: 'k', text: 'Esc' }));
+  const board = h('div', { class: 'mh-board', tid: 'mini-board' });
+  const line = h('div', { class: 'mh-line', tid: 'mini-line' });
+  const msg = h('div', { class: 'mh-msg', tid: 'mini-msg', role: 'status', 'aria-live': 'polite' });
+  const root = h('div', { id: 'mini-hud', tid: 'mini-hud', 'data-kind': m.kind }, h('div', { class: 'mh-top' }, h('b', { class: 'mh-title', text: title }), quit), board, line, msg);
+  const meter = h('div', { id: 'mini-meter', tid: 'mini-meter', hidden: true }, h('span', { text: '力道' }), h('div', { class: 'mm-bar' }, h('i')));
+  el.hud.append(root, meter);
+  // 唱歌：下面一條音符軌道（黃線在左邊，音符從右邊滑過來）
+  let lane = null;
+  if (m.kind === 'ktv') {
+    lane = h('div', { id: 'mini-lane', tid: 'mini-lane', 'aria-hidden': 'true' }, h('i', { class: 'ml-ring' }));
+    const notes = [];
+    for (let k = 0; k < 14; k++) { const d = h('b', { class: 'ml-note' }); d.hidden = true; lane.append(d); notes.push(d); }
+    el.hud.append(lane);
+    lane.notes = notes;
+  }
+  // 保齡球左右移：左下角兩顆（手機在原本搖桿的位置）
+  let moves = null;
+  if (m.kind === 'bowling' || m.kind === 'billiards') {
+    const pool = m.kind === 'billiards';
+    moves = h('div', { id: 'mini-moves', tid: 'mini-moves' }, btn(pool ? '◀ 左轉' : '◀ 往左', { tid: 'mini-left', onclick: () => miniNudge(-1) }, 'mh-mv'), btn(pool ? '右轉 ▶' : '往右 ▶', { tid: 'mini-right', onclick: () => miniNudge(1) }, 'mh-mv'));
+    el.hud.append(moves);
+  }
+  for (const b of el.hud.querySelectorAll('#mini-hud button, #mini-moves button')) b.addEventListener('mouseup', () => { if (!curSheet) focusCanvas(); });
+  m.hud = { root, board, line, msg, meter, fill: meter.querySelector('i'), moves, lane, key: '' };
+}
+function miniHudUpdate(m) {
+  const H = m.hud;
+  if (!H) return;
+  if (m.kind === 'bowling') {
+    const g = m.g, showMeter = m.ph === 'power' || m.ph === 'throw';
+    H.meter.hidden = !showMeter;
+    if (showMeter) H.fill.style.width = (m.power * 100).toFixed(1) + '%';
+    H.moves.hidden = m.ph !== 'aim';
+    const shown = m.ph === 'result' || m.ph === 'done', fi = shown ? m.lastFi : Math.min(g.fi, MG.FRAMES - 1);
+    const ballNo = shown ? m.lastBall : (g.frames[fi] || []).length + 1;
+    const key = JSON.stringify(g.frames) + '|' + m.ph + '|' + m.msg;
+    if (key === H.key) return;
+    H.key = key;
+    const sc = bowlScore(g.frames);
+    H.board.textContent = '';
+    for (let k = 0; k < MG.FRAMES; k++) {
+      const last = k === MG.FRAMES - 1, marks = bowlMarks(g.frames[k] || [], last);
+      H.board.append(h('div', { class: 'mh-f' + (k === fi && m.ph !== 'done' ? ' cur' : ''), tid: 'mini-frame-' + (k + 1) },
+        h('div', { class: 'mk' }, Array.from({ length: last ? 3 : 2 }, (_, q) => h('span', { text: marks[q] || '' }))),
+        h('b', { text: sc.cum[k] == null ? '' : String(sc.cum[k]) })));
+    }
+    H.line.textContent = m.ph === 'done' ? '這局打完了：' + sc.total + ' 分' : '第 ' + (fi + 1) + ' 格・第 ' + Math.max(1, ballNo) + ' 球';
+    H.msg.textContent = m.msg;
+    return;
+  }
+  if (m.kind === 'ktv') {
+    // 音符位置每一格都更新（黃線在 12%，前面 KTV.LEAD 秒的音符從右邊滑進來）
+    const L = H.lane, S = m.song, now = m.t, vis = S.notes.filter(n => n.t >= now - 0.25 && n.t <= now + KTV.LEAD);
+    L.notes.forEach((d, k) => {
+      const n = vis[k];
+      d.hidden = !n;
+      if (!n) return;
+      d.style.left = (12 + (n.t - now) / KTV.LEAD * 84).toFixed(2) + '%';
+      d.style.bottom = (18 + n.d * 7) + '%';
+      d.className = 'ml-note' + (n.res ? ' ' + n.res : '');
+    });
+    L.classList.toggle('hit', m.flashT >= 0);
+    const key = m.perfect + '|' + m.good + '|' + m.ph + '|' + m.msg;
+    if (key === H.key) return;
+    H.key = key;
+    H.board.textContent = '';
+    H.board.append(h('div', { class: 'mh-k', tid: 'mini-perfect', text: '剛好 ' + m.perfect }), h('div', { class: 'mh-k', tid: 'mini-good', text: '不錯 ' + m.good }));
+    H.line.textContent = m.ph === 'done' ? '唱完了' : m.t < 0 ? '準備…' : '一首 ' + S.notes.length + ' 個音';
+    H.msg.textContent = m.msg;
+    return;
+  }
+  if (m.kind === 'billiards') {
+    const g = m.g, showMeter = m.ph === 'power' || m.ph === 'shoot';
+    H.meter.hidden = !showMeter;
+    if (showMeter) H.fill.style.width = (m.power * 100).toFixed(1) + '%';
+    H.moves.hidden = m.ph !== 'aim';
+    const key = g.potted.join(',') + '|' + g.shots + '|' + m.ph + '|' + m.msg;
+    if (key === H.key) return;
+    H.key = key;
+    H.board.textContent = '';
+    POOL_COLS.forEach((hex, k) => {
+      const inn = g.potted.includes(k + 1), col = '#' + hex.toString(16).padStart(6, '0');
+      H.board.append(h('div', { class: 'mh-b' + (inn ? ' in' : ''), tid: 'mini-ball-' + (k + 1), style: inn ? 'background:' + col : 'border-color:' + col, text: inn ? '✓' : '' }));
+    });
+    const left = POOL.BALLS - g.potted.length;
+    H.line.textContent = m.ph === 'done' ? '這局打完了：用了 ' + g.shots + ' 桿' : '第 ' + (m.ph === 'roll' || m.ph === 'result' ? g.shots : g.shots + 1) + ' 桿・桌上還有 ' + left + ' 顆';
+    H.msg.textContent = m.msg;
+    return;
+  }
+  const g = m.g, key = g.log.join(',') + '|' + g.n + '|' + m.ph + '|' + m.msg + '|' + (m.ball ? m.ball.name : '');
+  if (key === H.key) return;
+  H.key = key;
+  H.board.textContent = '';
+  for (let k = 0; k < MG.PITCHES; k++) {
+    const r = g.log[k], cls = r === 'homer' ? ' homer' : r === 'hit' ? ' hit' : '';
+    H.board.append(h('div', { class: 'mh-p' + cls + (k === g.n && m.ph !== 'done' ? ' cur' : ''), tid: 'mini-pitch-' + (k + 1), text: r === 'homer' ? '全' : r === 'hit' ? '安' : r ? '・' : '' }));
+  }
+  const no = Math.min(g.n + 1, MG.PITCHES);
+  H.line.textContent = '';
+  H.line.append(h('span', { text: m.ph === 'done' ? '這輪打完了' : '第 ' + no + ' 球／' + MG.PITCHES + (m.ball && m.ph === 'pitch' ? '・' + m.ball.name : '') }),
+    h('span', { tid: 'mini-count', text: '安打 ' + g.hits + '・全壘打 ' + g.homers }));
+  H.msg.textContent = m.msg;
+}
+function miniEndCard(m) {
+  let title, big, sub;
+  if (m.kind === 'bowling') {
+    const g = m.g, sc = bowlScore(g.frames);
+    let strikes = 0, spares = 0;
+    g.frames.forEach((fr, k) => { const mk = bowlMarks(fr, k === MG.FRAMES - 1); strikes += mk.filter(x => x === 'X').length; spares += mk.filter(x => x === '/').length; });
+    title = '這局打完了'; big = MG.FRAMES + ' 格共 ' + sc.total + ' 分'; sub = '全倒 ' + strikes + ' 次・補中 ' + spares + ' 次';
+  } else if (m.kind === 'billiards') {
+    title = '這局打完了'; big = POOL.BALLS + ' 顆都進了'; sub = '一共打了 ' + m.g.shots + ' 桿';
+  } else if (m.kind === 'ktv') {
+    title = '唱完了！'; big = '剛好 ' + m.perfect + ' 個・不錯 ' + m.good + ' 個'; sub = '這首是「' + m.song.name + '」，一共 ' + m.song.notes.length + ' 個音';
+  } else {
+    const g = m.g;
+    title = '這輪打完了'; big = MG.PITCHES + ' 球打出 ' + g.hits + ' 支安打'; sub = '其中全壘打 ' + g.homers + ' 支';
+  }
+  openSheet({
+    kind: 'mini-end', title,
+    body: [h('p', { class: 'mini-big', tid: 'mini-end-big', text: big }), para(sub, { tid: 'mini-end-sub' }), para('只是玩玩：不會換磚頭，也不會記下來。', { class: 'fine' })],
+    actions: [btn(m.kind === 'batting' ? '再一輪' : m.kind === 'ktv' ? '再唱一首' : '再一局', { tid: 'mini-again', onclick: () => { miniRestart(); closeSheet(); } }, 'pri'), btn('回到店裡', { tid: 'mini-back', onclick: () => closeSheet() })],
+    onClose: () => { if (mini && mini.ph === 'done') endMini(); },
+  });
+}
+function miniInfo() {
+  const m = mini;
+  if (!m) return null;
+  const o = { kind: m.kind, lane: m.k, phase: m.ph, t: m.t, msg: m.msg, frozen: m.frozen, hud: !!(m.hud && m.hud.root.isConnected), cam: camera ? { x: camera.position.x, y: camera.position.y, z: camera.position.z } : null };
+  if (m.kind === 'bowling') {
+    const g = m.g, sc = bowlScore(g.frames);
+    Object.assign(o, { frame: Math.min(g.fi, MG.FRAMES - 1) + 1, frames: g.frames.map(f => f.slice()), cum: sc.cum, total: sc.total, pos: m.pos, aim: m.aim, power: m.power,
+      up: g.pins.filter(pinUp).length, pins: g.pins.map(p => ({ x: p.x, z: p.z, st: p.st })), lanePins: bowlSpots(m.L),
+      ball: g.ball ? { x: g.ball.x, z: g.ball.z, on: g.ball.on, gut: g.ball.gut } : null, L: Object.assign({}, m.L) });
+  } else if (m.kind === 'ktv') {
+    const S = m.song, next = S.notes.find(n => !n.res && n.t >= m.t - KTV.GOOD);
+    Object.assign(o, { song: S.name, songK: S.k, bpm: S.bpm, notes: S.notes.length, perfect: m.perfect, good: m.good, t: m.t, len: S.len, played: m.played,
+      nextIn: next ? next.t - m.t : null, judged: S.notes.filter(n => n.res).length });
+  } else if (m.kind === 'billiards') {
+    const g = m.g;
+    Object.assign(o, { shots: g.shots, potted: g.potted.slice(), aim: m.aim, power: m.power, cueIn: g.cueIn, T: Object.assign({}, m.T),
+      balls: g.balls.map(b => ({ id: b.id, x: b.x, z: b.z, on: b.on })), aimHit: poolAimHit(g, m.aim), player: { x: player.x, z: player.z } });
+  } else {
+    const g = m.g, b = m.ball;
+    let swingIn = null;
+    if (b && m.ph === 'pitch' && !m.judged) swingIn = (b.zc - b.z) / b.vz - MG.SW_T * MG.SW_C;
+    Object.assign(o, { n: g.n, hits: g.hits, homers: g.homers, log: g.log.slice(), res: m.res, swing: m.swing, light: m.light, flash: m.flashT >= 0, swingIn,
+      ball: b ? { x: b.x, y: b.y, z: b.z, name: b.name, homer: b.homer } : null, C: Object.assign({}, m.C) });
+  }
+  return o;
+}
