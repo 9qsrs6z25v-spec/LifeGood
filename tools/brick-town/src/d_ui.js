@@ -697,11 +697,13 @@ function radioRow(name, value, label, checked, tid, onchange) {
   return h('label', { class: 'radio', for: id }, inp, h('span', { text: label }));
 }
 // [段 3] 試玩捷徑（只有網頁試玩版；電腦版的設定面板是 m_mac.js 自己的）：走進示範場館，站在第一條球道／打擊區前面
+const TRY_VENUES = { bowling: ['示範保齡球館', 2, 'lane0'], stadium: ['示範棒球場', 1, 'cage0'], billiards: ['示範撞球館', 1, 'table0'], ktv: ['示範 KTV', 1, 'screen0'] };
 function tryVenue(kind) {
+  const V = TRY_VENUES[kind];
+  if (!V) return false;
   if (inShop) leaveShop(true);
-  const st = kind === 'stadium';
-  const ok = enterShop(null, { preview: { id: 'preview', name: st ? '示範棒球場' : '示範保齡球館', cat: 'friends', kind, size: st ? 1 : 2, span: st ? 2 : 1, face: 'S' } });
-  if (ok) insideGo(st ? 'cage0' : 'lane0');
+  const ok = enterShop(null, { preview: { id: 'preview', name: V[0], cat: 'friends', kind, size: V[1], span: kind === 'stadium' ? 2 : 1, face: 'S' } });
+  if (ok) insideGo(V[2]);
   return ok;
 }
 function openSettings() {
@@ -727,7 +729,7 @@ function openSettings() {
     h('div', { class: 'set-sec' }, h('h3', { text: '視角' }), views, para('第一人稱看不到自己，地上的框和提示列照樣會出現。電腦也可以按 V 鍵切換。', { class: 'note' })),
     h('div', { class: 'set-sec' }, h('h3', { text: '試玩捷徑：店裡的小遊戲' }),
       para('不用先蓋店，直接走進示範的場館試試看；從出口走出來會回到原本的地方。', { class: 'note' }),
-      h('div', { class: 'row-btns' }, btn('保齡球館', { tid: 'try-bowling', onclick: () => { closeSheet(); tryVenue('bowling'); } }), btn('棒球場（打擊練習）', { tid: 'try-stadium', onclick: () => { closeSheet(); tryVenue('stadium'); } }))),
+      h('div', { class: 'row-btns' }, [['bowling', '保齡球館'], ['stadium', '棒球場（打擊練習）'], ['billiards', '撞球館'], ['ktv', 'KTV（唱歌）']].map(([k, t]) => btn(t, { tid: 'try-' + k, onclick: () => { closeSheet(); tryVenue(k); } })))),
     h('div', { class: 'set-sec' }, h('h3', { text: '重設試玩進度' }), h('div', null, btn('回到示範資料', { tid: 'reset-btn', onclick: openReset }))),
   ];
   if (!store.canSave()) body.push(h('p', { class: 'hint-box', tid: 'storage-note', text: '這個瀏覽器沒辦法存進度，重新整理會回到示範資料。' }));

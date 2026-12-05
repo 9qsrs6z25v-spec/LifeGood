@@ -268,6 +268,13 @@ const hooks = {
   miniFreeze(on) { if (mini) mini.frozen = !!on; return !!(mini && mini.frozen); },
   miniSet(o) {
     if (!mini || !o) return miniInfo();
+    if (mini.kind === 'billiards') {
+      // 測試用：直接擺球（{ id, x, z, on }）、設定已經進洞的球
+      if (Array.isArray(o.balls)) for (const q of o.balls) { const b = mini.g.balls.find(x => x.id === Number(q.id)); if (b) { if (q.x != null) b.x = Number(q.x); if (q.z != null) b.z = Number(q.z); if (q.on != null) b.on = !!q.on; b.vx = b.vz = 0; } }
+      if (Array.isArray(o.potted)) mini.g.potted = o.potted.map(Number);
+      if (o.aim !== undefined) { mini.fixAim = o.aim == null ? null : Number(o.aim); if (mini.fixAim != null && (mini.ph === 'aim' || mini.ph === 'power')) mini.aim = mini.fixAim; }
+      if (o.power !== undefined) { mini.fixPow = o.power == null ? null : clamp(Number(o.power), 0, 1); if (mini.fixPow != null && mini.ph === 'power') mini.power = mini.fixPow; }
+    }
     if (mini.kind === 'bowling') {
       if (o.pos != null) mini.pos = clamp(Number(o.pos), -MG.POS_MAX, MG.POS_MAX);
       if (o.aim !== undefined) mini.fixAim = o.aim == null ? null : clamp(Number(o.aim), -0.3, 0.3);

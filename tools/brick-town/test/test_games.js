@@ -159,6 +159,118 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   L.check('G11 no page errors (desktop)', pe.length === 0, pe);
   await ctx.close();
 
+  // G15 撞球館（1 格大）：球台旁邊按空白鍵開始；7 顆球、不動的球和吊燈收起來；主角走到白球後面
+  const tIdx = texts.length;
+  ({ ctx, page, errors } = await L.open(b, url, { viewport: { width: 1280, height: 800 } }));
+  await L.closeIntro(page);
+  const pinfo = () => page.evaluate(() => brickTown.mini());
+  const psim = s => page.evaluate(x => brickTown.miniSim(x), s);
+  const puntil = async (fn, step) => { let r = await pinfo(); for (let k = 0; k < 200 && !fn(r); k++) r = await psim(step || 0.1); return r; };
+  await page.evaluate(() => brickTown.previewInside({ cat: 'friends', kind: 'billiards', size: 1, name: '好友撞球館' }));
+  const in15 = await page.evaluate(() => brickTown.inside());
+  await page.evaluate(() => brickTown.goInside('table0'));
+  const t15 = await page.evaluate(() => brickTown.target());
+  await page.click('canvas');
+  await page.keyboard.press('Space');
+  m = await page.evaluate(() => { brickTown.miniFreeze(true); return brickTown.mini(); });
+  L.check('G15 billiards: 2 tables, target 打撞球, Space starts, 7 balls on, aim line hits the apex ball', in15.tables === 2 && t15 && t15.kind === 'game' && t15.prompt.includes('打撞球') && m && m.kind === 'billiards' && m.phase === 'aim' && m.balls.length === 7 && m.balls.every(x => x.on) && m.aimHit.ball === 1, { tables: in15.tables, t15, m: m && [m.phase, m.aimHit] });
+  // 開球：正中間、全力 → 球散開（第 1 桿）；之後回到定方向
+  await page.evaluate(() => brickTown.miniSet({ aim: 0, power: 1 }));
+  await page.keyboard.press('Space'); await page.keyboard.press('Space');
+  m = await psim(0.6);
+  await page.screenshot({ path: SHOT('q1_break') });
+  m = await puntil(x => x.phase === 'aim');
+  const spread = Math.max(...m.balls.filter(x => x.id > 0 && x.on).map(x => x.z)) - Math.min(...m.balls.filter(x => x.id > 0 && x.on).map(x => x.z));
+  L.check('G15 break: 1 shot, balls spread out, back to aim', m.shots === 1 && spread > 0.2, { shots: m.shots, spread });
+  // G16 擺球：只剩 1 號在右邊中袋前面，白球在它左邊 → 往右打 → 進了 → 6 顆都進了 → 結算卡
+  await page.evaluate(T => brickTown.miniSet({ balls: [{ id: 0, x: T.HX - 0.45, z: 0, on: true }, { id: 1, x: T.HX - 0.12, z: 0, on: true }].concat([2, 3, 4, 5, 6].map(id => ({ id, on: false }))), potted: [2, 3, 4, 5, 6], aim: Math.PI / 2, power: 0.5 }), m.T);
+  const p16 = await page.evaluate(() => brickTown.getPlayer());
+  await page.evaluate(() => { brickTown.miniAction(); brickTown.miniAction(); });
+  m = await puntil(x => x.phase === 'result' || x.phase === 'done', 0.05);
+  const msg16 = m.msg;
+  texts.push(await page.evaluate(() => document.getElementById('mini-hud').textContent + ' ' + document.getElementById('prompt').textContent));
+  m = await puntil(x => x.phase === 'done');
+  await page.waitForSelector('[data-testid=sheet][data-kind=mini-end]');
+  const card16 = await page.evaluate(() => ({ title: document.querySelector('.sh-title').textContent, big: document.querySelector('[data-testid=mini-end-big]').textContent, sub: document.querySelector('[data-testid=mini-end-sub]').textContent }));
+  L.check('G16 side-pocket shot → 進了 1 顆！ → 6 顆都進了 card with shot count', msg16 === '進了 1 顆！' && m.potted.length === 6 && card16.title === '這局打完了' && card16.big === '6 顆都進了' && card16.sub === '一共打了 ' + m.shots + ' 桿', { msg16, potted: m.potted, card16 });
+  texts.push(card16.title + card16.big + card16.sub);
+  await page.screenshot({ path: SHOT('q2_card') });
+  // G17 再一局 → 白球直接打進角袋 → 放回來；左右鍵會轉方向；主角站在球台外面
+  await page.click('[data-testid=mini-again]');
+  await page.waitForTimeout(100);
+  await page.evaluate(() => brickTown.miniFreeze(true));
+  m = await pinfo();
+  await page.evaluate(T => brickTown.miniSet({ balls: [{ id: 0, x: T.HX - 0.2, z: T.HZ - 0.2 }], aim: 3 * Math.PI / 4, power: 0.4 }), m.T);
+  await page.evaluate(() => { brickTown.miniAction(); brickTown.miniAction(); });
+  m = await puntil(x => x.phase === 'result', 0.05);
+  const cue17 = m.balls.find(x => x.id === 0);
+  L.check('G17 cue ball into a corner → 白球掉進洞了，放回來 (back on the table)', m.msg.startsWith('白球掉進洞了') && cue17.on && Math.abs(cue17.z - m.T.HZ * 0.5) < 1e-6, { msg: m.msg, cue17 });
+  m = await puntil(x => x.phase === 'aim');
+  const a0 = m.aim;
+  await page.evaluate(() => brickTown.miniSet({ aim: null }));
+  await page.click('[data-testid=mini-right]');
+  const a1 = (await pinfo()).aim;
+  const pl = await page.evaluate(() => { const m = brickTown.mini(); for (let k = 0; k < 120; k++) brickTown.miniSim(0.02); return { p: brickTown.getPlayer(), T: brickTown.mini().T }; });
+  const outside = Math.abs(pl.p.x - pl.T.x) > 0.575 + 0.3 || Math.abs(pl.p.z - pl.T.z) > 1.075 + 0.3;
+  L.check('G17 右轉 button turns the aim; player stands outside the table', Math.abs(a1 - a0 - 0.045) < 1e-6 && outside, { a0, a1, p: pl.p });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+  const e17 = await page.evaluate(() => ({ mini: brickTown.mini(), hud: !!document.getElementById('mini-hud'), kinds: brickTown.meshKinds().kinds.mini || 0 }));
+  const pe17 = errors.filter(e => !/fonts\.(googleapis|gstatic)|Failed to load resource/.test(e));
+  L.check('G17 Esc cleans up; no page errors', e17.mini === null && !e17.hud && e17.kinds === 0 && pe17.length === 0, { e17, pe17 });
+  const bad17 = BANNED.filter(w => texts.slice(tIdx).join('\n').includes(w));
+  L.check('G17 no banned words in billiards texts', bad17.length === 0, bad17);
+  await ctx.close();
+
+  // G18 KTV（1 格大）：大螢幕前按空白鍵開始；歌名、音符軌道
+  ({ ctx, page, errors } = await L.open(b, url, { viewport: { width: 1280, height: 800 } }));
+  await L.closeIntro(page);
+  const kinfo = () => page.evaluate(() => brickTown.mini());
+  const ksim = s => page.evaluate(x => brickTown.miniSim(x), s);
+  const tIdx2 = texts.length;
+  await page.evaluate(() => brickTown.previewInside({ cat: 'friends', kind: 'ktv', size: 1, name: '好友歡唱' }));
+  const in18 = await page.evaluate(() => brickTown.inside());
+  await page.evaluate(() => brickTown.goInside('screen0'));
+  const t18 = await page.evaluate(() => brickTown.target());
+  await page.click('canvas');
+  await page.keyboard.press('Space');
+  m = await page.evaluate(() => { brickTown.miniFreeze(true); return brickTown.mini(); });
+  const v18 = await page.evaluate(() => ({ title: document.querySelector('#mini-hud .mh-title').textContent, lane: !!document.querySelector('[data-testid=mini-lane]'), signs: brickTown.meshKinds().kinds.sign || 0 }));
+  L.check('G18 KTV: screen target 唱歌, Space starts a song, title + note lane shown', in18.screens === 1 && t18 && t18.kind === 'game' && t18.prompt.includes('唱歌') && m && m.kind === 'ktv' && m.phase === 'play' && m.t < 0 && m.notes > 40 && v18.title === '唱歌・' + m.song && v18.lane, { screens: in18.screens, t18, m: m && [m.phase, m.song, m.notes], v18 });
+  // G19 三個音按在正中間 → 剛好；一個早 0.12 秒 → 不錯；附近沒音符時按 → 不算
+  for (let k = 0; k < 3; k++) { m = await kinfo(); await ksim(m.nextIn); await page.evaluate(() => brickTown.miniAction()); }
+  m = await kinfo();
+  await ksim(m.nextIn - 0.12); await page.evaluate(() => brickTown.miniAction());
+  m = await kinfo();
+  const before = [m.perfect, m.good];
+  if (m.nextIn > 0.4) { await ksim(m.nextIn / 2 > 0.2 ? 0.2 : 0); }
+  m = await kinfo();
+  const gap = m.nextIn;
+  await page.evaluate(() => brickTown.miniAction());
+  const after = await kinfo();
+  await page.screenshot({ path: SHOT('k1_sing') });
+  texts.push(await page.evaluate(() => document.getElementById('mini-hud').textContent + ' ' + document.getElementById('prompt').textContent));
+  L.check('G19 3 × 剛好, 1 × 不錯; a tap with no note nearby changes nothing', before[0] === 3 && before[1] === 1 && (gap <= 0.16 || (after.perfect === 3 && after.good === 1)), { before, gap, after: [after.perfect, after.good] });
+  // 唱到最後 → 結算卡（剛好、不錯幾個；這首歌名）
+  for (let k = 0; k < 60; k++) { m = await kinfo(); if (m.phase === 'done') break; await ksim(1); }
+  await page.waitForSelector('[data-testid=sheet][data-kind=mini-end]');
+  const card19 = await page.evaluate(() => ({ title: document.querySelector('.sh-title').textContent, big: document.querySelector('[data-testid=mini-end-big]').textContent, sub: document.querySelector('[data-testid=mini-end-sub]').textContent, again: document.querySelector('[data-testid=mini-again]').textContent }));
+  L.check('G19 song ends → card 唱完了！ with counts and song name; button 再唱一首', m.phase === 'done' && card19.title === '唱完了！' && card19.big === '剛好 ' + m.perfect + ' 個・不錯 ' + m.good + ' 個' && card19.sub.includes(m.song) && card19.again === '再唱一首' && m.played === m.notes, { phase: m.phase, card19, played: m.played, notes: m.notes });
+  texts.push(card19.title + card19.big + card19.sub);
+  // G20 再唱一首 → 換下一首；Esc 收乾淨
+  const s0 = m.songK;
+  await page.click('[data-testid=mini-again]');
+  await page.waitForTimeout(100);
+  m = await kinfo();
+  L.check('G20 再唱一首 → next song', m && m.kind === 'ktv' && m.songK === (s0 + 1) % 3 && m.perfect === 0 && m.phase === 'play', m && [m.songK, s0, m.song]);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+  const e20 = await page.evaluate(() => ({ mini: brickTown.mini(), lane: !!document.getElementById('mini-lane'), kinds: brickTown.meshKinds().kinds.mini || 0, rz: brickTown.getPlayer() }));
+  const pe20 = errors.filter(e => !/fonts\.(googleapis|gstatic)|Failed to load resource/.test(e));
+  const bad20 = BANNED.filter(w => texts.slice(tIdx2).join('\n').includes(w));
+  L.check('G20 Esc cleans up (lane, meshes); no page errors; no banned words', e20.mini === null && !e20.lane && e20.kinds === 0 && pe20.length === 0 && bad20.length === 0, { e20, pe20, bad20 });
+  await ctx.close();
+
   // G14 試玩捷徑（設定 → 保齡球館）：直接站在第一條球道前面；從出口走出來回到原本的地方
   ({ ctx, page, errors } = await L.open(b, url, { viewport: { width: 1280, height: 800 } }));
   await L.closeIntro(page);
@@ -175,6 +287,15 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   await page.click('[data-testid=try-stadium]');
   await page.waitForTimeout(250);
   const s14 = await page.evaluate(() => ({ i: brickTown.inside(), t: brickTown.target() }));
+  const more14 = [];
+  for (const [k, game] of [['billiards', 'billiards'], ['ktv', 'ktv']]) {
+    await page.click('[data-testid=btn-settings]');
+    await page.click('[data-testid=try-' + k + ']');
+    await page.waitForTimeout(250);
+    const r = await page.evaluate(() => ({ i: brickTown.inside(), t: brickTown.target() }));
+    more14.push(r.i && r.i.kind === k && r.t && r.t.kind === 'game' && r.t.id.includes(game === 'billiards' ? '#table' : '#screen'));
+  }
+  L.check('G14 shortcut also opens the billiards hall (at a table) and KTV (at the screen)', more14.every(Boolean), more14);
   L.check('G14 settings shortcut → sample bowling alley at lane 0 / stadium at the plate; exit returns home', g14.i && g14.i.kind === 'bowling' && g14.i.preview && g14.t && g14.t.kind === 'game' && back14.i === null && Math.abs(back14.p.x - home14.x) < 0.01 && Math.abs(back14.p.z - home14.z) < 0.01 && s14.i && s14.i.kind === 'stadium' && s14.t && s14.t.kind === 'game' && s14.t.prompt.includes('打擊練習'), { g14, back14: back14.p, home14, s14 });
   await ctx.close();
 

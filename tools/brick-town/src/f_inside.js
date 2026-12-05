@@ -18,7 +18,7 @@ function insideRoom(sh) {
 }
 
 // ---------------- 零件 ----------------
-function inPart() { return { geo: new Geo(), wall: { N: new Geo(), S: new Geo(), E: new Geo(), W: new Geo() }, ceil: new Geo(), cols: [], feats: new Set(), signs: [], counter: null, lanes: [], cages: [], extras: [] }; }
+function inPart() { return { geo: new Geo(), wall: { N: new Geo(), S: new Geo(), E: new Geo(), W: new Geo() }, ceil: new Geo(), cols: [], feats: new Set(), signs: [], counter: null, lanes: [], cages: [], tables: [], screens: [], extras: [] }; }
 function tilesFront(base, front, dir, top) { const t = all6(base); t[IN_FIDX[dir]] = front; if (top != null) t[2] = top; return t; }
 // 方塊（x、z 是中心，y 是底）；solid＝加碰撞框
 function ib(P, x, y, z, w, h, d, tile, hex, solid, tiles) {
@@ -77,6 +77,8 @@ function inBoard(P, side, a, y, w, h, frameHex, faceHex) {
 }
 // 從天花板吊下來的燈（燈在家具那層，線也是；第三人稱也看得到）
 function inHang(P, x, z, y, w, d, hex) { ib(P, x, y + 0.3, z, 0.03, IN.H - y - 0.3, 0.03, TL.metal, 0x4A4F5A); ib(P, x, y, z, w, 0.3, d, TL.paint, hex); }
+// 撞球（球心高 y＋半徑；不動的擺設用，跟會動的一樣大）
+function inBall(geo, x, y, z, hex) { const s = POOL.R * 1.7; box(geo, { x, y: y + POOL.R - s / 2, z, w: s, h: s, d: s, tile: TL.paint, c: lin(hex) }); }
 // 保齡球瓶（底座在 (x, y, z)，高 0.33）：細底、胖肚子、藍色脖子、小頭
 function inPinShape(geo, x, y, z) {
   box(geo, { x, y, z, w: 0.08, h: 0.06, d: 0.08, tile: TL.white, c: WHITE });
@@ -301,8 +303,10 @@ function makeInThemes() { return {
     } },
   ktv: { floor: TL.paint, floorC: 0x1F2A44, wallC: 0x2A3558, baseC: 0x24406E, accent: 0xF2C14E, sign: '#24406E', counterC: 0x24406E, noWindows: true,
     furnish(P, R) {
-      const hw = R.w / 2, hd = R.d / 2, sl = R.d - 3.0;
-      inBoard(P, 'W', -0.3, 0.9, Math.min(3.0, R.d - 2.6), 1.6, 0x12151C, 0x3B2A6E);
+      const hw = R.w / 2, hd = R.d / 2, sl = R.d - 3.0, sw = Math.min(3.0, R.d - 2.6);
+      inBoard(P, 'W', -0.3, 0.9, sw, 1.6, 0x12151C, 0x3B2A6E);
+      // [段 4] 唱歌的位置：螢幕前 1.7 m、面向螢幕
+      P.screens.push({ k: P.screens.length, x: -hw + 0.13, z: -0.3, y: 2.25, w: sw - 0.4, spot: [-hw + 1.7, -0.3] });
       for (let k = 0; k < 4; k++) ibw(P, 'W', -hw + 0.11, 1.2 + k * 0.28, -0.3, 0.02, 0.08, 1.6 - k * 0.3, TL.paint, k % 2 ? 0x2DE0E8 : 0x9B6BFF);
       inSofa(P, hw - 0.45, -0.3, sl, 'W', 0x24406E);
       inTable(P, hw - 1.6, -0.3, 0.7, Math.min(1.8, sl - 0.4), 0x12151C, 0.42);
@@ -342,10 +346,16 @@ function makeInThemes() { return {
       const spots = R.size === 3 ? [[-2.3, 0.4], [2.3, 0.4], [-4.4, 0.4], [4.4, 0.4]] : R.size === 2 ? [[-2.5, 0.2], [2.5, 0.2]] : [[-2.1, 0.2], [2.1, 0.2]];
       const ballC = [0xFFD166, 0x3B82C4, 0x7E57C2, 0xF28C28, 0x2B2B35, 0x2FA36B];
       for (const [tx, tz] of spots) {
+        // [段 4] 球台：檯面 0.95 × 1.95（頂 0.82），四邊木框比檯面高、六個洞；球和吊燈每台自己一個 mesh（打撞球時換成會動的、燈收起來）
+        const T = { k: P.tables.length, x: tx, z: tz, HX: 0.475, HZ: 0.975, y: 0.82 }, tg = new Geo();
         ib(P, tx, 0, tz, 1.15, 0.72, 2.15, TL.plank, 0x6B4A30, true);
-        ib(P, tx, 0.72, tz, 1.15, 0.08, 2.15, TL.plank, 0x8A5A34); ib(P, tx, 0.74, tz, 0.95, 0.08, 1.95, TL.paint, 0x2E8B57);
-        [[0, -0.4], [-0.1, -0.22], [0.1, -0.22], [0, 0.45]].forEach(([dx, dz], k) => ib(P, tx + dx, 0.82, tz + dz, 0.08, 0.08, 0.08, k === 3 ? TL.white : TL.paint, k === 3 ? 0xFFFFFF : ballC[(k + Math.round(Math.abs(tx))) % ballC.length]));
-        inHang(P, tx, tz, 2.0, 0.5, 1.4, 0x2E8B57);
+        ib(P, tx, 0.72, tz, 0.95, 0.1, 1.95, TL.paint, 0x2E8B57);
+        for (const s of [-1, 1]) { ib(P, tx + s * 0.525, 0.72, tz, 0.1, 0.15, 2.15, TL.plank, 0x8A5A34); ib(P, tx, 0.72, tz + s * 1.025, 0.95, 0.15, 0.1, TL.plank, 0x8A5A34); }
+        for (const [px, pz] of poolPockets(T)) ib(P, tx + px - Math.sign(px) * 0.055, 0.82, tz + pz - Math.sign(pz) * 0.055, 0.13, 0.005, 0.13, TL.paint, 0x12151C);
+        for (const b of poolRack(T)) inBall(tg, tx + b.x, 0.82, tz + b.z, b.cue ? 0xFFFFFF : POOL_COLS[b.id - 1]);
+        box(tg, { x: tx, y: 2.3, z: tz, w: 0.03, h: IN.H - 2.3, d: 0.03, tile: TL.metal, c: lin(0x4A4F5A) }); box(tg, { x: tx, y: 2.0, z: tz, w: 0.5, h: 0.3, d: 1.4, tile: TL.paint, c: lin(0x2E8B57) });
+        P.extras.push({ key: 'tbl' + T.k, geo: tg });
+        P.tables.push(T);
       }
       // 球桿架（西牆）
       ibw(P, 'W', -hw + 0.05, 0.6, -1.0, 0.06, 1.6, 1.2, TL.plank, 0x8A5A34);
@@ -471,7 +481,7 @@ function insideBuild(sh) {
     (walls[s.side] || group).add(m);
     signs.push(m);
   }
-  return { R, th, group, walls, ceil, signs, cols: P.cols, counter: P.counter, feats: [...P.feats], lanes: P.lanes, cages: P.cages, extras };
+  return { R, th, group, walls, ceil, signs, cols: P.cols, counter: P.counter, feats: [...P.feats], lanes: P.lanes, cages: P.cages, tables: P.tables, screens: P.screens, extras };
 }
 function disposeInside(S) {
   S.group.traverse(o => { if (o.isMesh && o.geometry && !o.userData.sign) o.geometry.dispose(); });
@@ -493,7 +503,7 @@ function enterShop(id, opt) {
   const B = insideBuild(sh);
   const ret = { x: player.x, z: player.z, yaw: player.yaw, camYaw: cam.yaw, fpYaw: fpv.yaw, fpPitch: fpv.pitch };
   inShop = { id: sh.id, sh, room: B.R, group: B.group, walls: B.walls, ceil: B.ceil, signs: B.signs, cols: B.cols, counter: B.counter, feats: B.feats,
-    lanes: B.lanes, cages: B.cages, extras: B.extras,
+    lanes: B.lanes, cages: B.cages, tables: B.tables, screens: B.screens, extras: B.extras,
     exit: [0, B.R.d / 2 - 0.45], ret, saved: [], townCols: colliders, bg: scene.background, fog: scene.fog, preview: !!(opt && opt.preview) };
   colliders = B.cols;
   scene.add(B.group);
@@ -554,6 +564,10 @@ function insideTarget() {
     return { kind: 'game', id: S.id + '#lane' + L.k, game: 'bowling', lane: L.k, label: '保齡球道', prompt: pre + '打保齡球（一局 ' + MG.FRAMES + ' 格）', action: '打球' };
   for (const C of S.cages) if (Math.abs(player.x - C.x) < 1.1 && Math.abs(player.z - C.hz) < 0.9)
     return { kind: 'game', id: S.id + '#cage' + C.k, game: 'batting', lane: C.k, label: '打擊區', prompt: pre + '打擊練習（一輪 ' + MG.PITCHES + ' 球）', action: '打擊' };
+  for (const T of S.tables) if (Math.hypot(Math.max(0, Math.abs(player.x - T.x) - 0.575), Math.max(0, Math.abs(player.z - T.z) - 1.075)) < 0.7)
+    return { kind: 'game', id: S.id + '#table' + T.k, game: 'billiards', lane: T.k, label: '球台', prompt: pre + '打撞球（把 ' + POOL.BALLS + ' 顆彩球打進洞）', action: '撞球' };
+  for (const V of S.screens) if (Math.hypot(player.x - V.spot[0], player.z - V.spot[1]) < 1.0)
+    return { kind: 'game', id: S.id + '#screen' + V.k, game: 'ktv', lane: V.k, label: '大螢幕', prompt: pre + '唱歌（跟著節拍按，一首大約 30 秒）', action: '唱歌' };
   if (dEx < 1.0) return { kind: 'exit', id: S.id + '#exit', label: '出口', prompt: pre + '走出店外', action: '出去' };
   return null;
 }
@@ -573,8 +587,8 @@ function insideRename(sh) {
 function insideGo(spot) {
   const S = inShop;
   if (!S) return false;
-  const lm = typeof spot === 'string' && /^(lane|cage)(\d+)$/.exec(spot), L = lm && lm[1] === 'lane' ? S.lanes[+lm[2]] : null, C = lm && lm[1] === 'cage' ? S.cages[+lm[2]] : null;
-  const p = spot === 'counter' && S.counter ? S.counter.spot : spot === 'exit' ? [S.exit[0], S.exit[1] - 0.2] : spot === 'entry' ? [0, S.room.d / 2 - 1.6] : L ? [L.x, L.z1 + 0.2] : C ? [C.x - 0.6, C.hz + 0.3] : Array.isArray(spot) ? spot : null;
+  const lm = typeof spot === 'string' && /^(lane|cage|table|screen)(\d+)$/.exec(spot), L = lm && lm[1] === 'lane' ? S.lanes[+lm[2]] : null, C = lm && lm[1] === 'cage' ? S.cages[+lm[2]] : null, Tb = lm && lm[1] === 'table' ? S.tables[+lm[2]] : null, Vs = lm && lm[1] === 'screen' ? S.screens[+lm[2]] : null;
+  const p = spot === 'counter' && S.counter ? S.counter.spot : spot === 'exit' ? [S.exit[0], S.exit[1] - 0.2] : spot === 'entry' ? [0, S.room.d / 2 - 1.6] : L ? [L.x, L.z1 + 0.2] : C ? [C.x - 0.6, C.hz + 0.3] : Tb ? [Tb.x, Tb.z + 1.075 + 0.5] : Vs ? Vs.spot.slice() : Array.isArray(spot) ? spot : null;
   if (!p) return false;
   player.x = Number(p[0]) || 0; player.z = Number(p[1]) || 0; player.vx = player.vz = 0;
   pushOut();
@@ -591,5 +605,5 @@ function insideInfo() {
   const hidden = ['N', 'S', 'E', 'W'].filter(k => !S.walls[k].visible);
   return { id: S.id, name: S.sh.name, cat: S.sh.cat, kind: S.sh.kind || null, size: S.room.size, w: S.room.w, d: S.room.d, features: S.feats.slice(),
     wallsHidden: hidden, ceiling: S.ceil.visible, counter: S.counter ? S.counter.spot.slice() : null, exit: S.exit.slice(), preview: S.preview,
-    signs: S.signs.map(m => m.userData.signText), colliders: S.cols.length, townHidden: S.saved.length, lanes: S.lanes.length, cages: S.cages.length };
+    signs: S.signs.map(m => m.userData.signText), colliders: S.cols.length, townHidden: S.saved.length, lanes: S.lanes.length, cages: S.cages.length, tables: S.tables.length, screens: S.screens.length };
 }

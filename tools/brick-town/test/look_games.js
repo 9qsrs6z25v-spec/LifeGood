@@ -44,6 +44,30 @@ const only = process.argv[2] || 'all';
       await shot('bat' + size + '_fly');
       await page.evaluate(() => brickTown.miniEnd());
     }
+    if (only === 'all' || only === 'pool') for (const size of tag === 'd' ? [1, 3] : [2]) {
+      await page.evaluate(s => { brickTown.previewInside({ cat: 'friends', kind: 'billiards', size: s, name: '好友撞球館' }); brickTown.goInside('table0'); }, size);
+      await page.evaluate(() => { brickTown.miniStart('billiards', 0, { seed: 1 }); brickTown.miniFreeze(true); brickTown.miniSet({ aim: 0.02, power: 0.9 }); });
+      await sim(0.6);
+      await shot('pool' + size + '_aim');
+      await page.evaluate(() => brickTown.miniAction()); await sim(0.2);
+      await shot('pool' + size + '_power');
+      await page.evaluate(() => brickTown.miniAction()); await sim(0.5);
+      await shot('pool' + size + '_break');
+      await until(x => x.phase === 'result' || x.phase === 'aim', 0.1);
+      await page.evaluate(() => brickTown.miniSet({ aim: -0.6 }));
+      await sim(1.5);
+      await shot('pool' + size + '_turn');
+      await page.evaluate(() => brickTown.miniEnd());
+    }
+    if (only === 'all' || only === 'ktv') for (const size of tag === 'd' ? [1, 3] : [2]) {
+      await page.evaluate(s => { brickTown.previewInside({ cat: 'friends', kind: 'ktv', size: s, name: '好友歡唱' }); brickTown.goInside('screen0'); }, size);
+      await page.evaluate(() => { brickTown.miniStart('ktv', 0, { seed: 0, song: 0 }); brickTown.miniFreeze(true); });
+      await sim(4.0);
+      await page.evaluate(() => brickTown.miniAction());
+      await sim(0.05);
+      await shot('ktv' + size + '_sing');
+      await page.evaluate(() => brickTown.miniEnd());
+    }
     await ctx.close();
   }
   await b.close(); server.close();
