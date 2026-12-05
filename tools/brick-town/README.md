@@ -23,6 +23,7 @@ cd node && npm install          # three@0.149.0（只用 build/three.min.js 和 
 bash build.sh                   # → town.html
 python3 build_mac.py            # → mac_out/BrickTown.html，再複製到 LifeGoodMac/BrickTown.html
 node test/test_games.js         # 需要 Playwright＋Chromium
+node test/test_zfight.js        # 重疊閃爍檢查（店裡 17 種 × 3 種大小、小鎮每一種店 1～3 級）；修的時候用 test/zfight_report.js 看分類
 ```
 
 ## 規則（改的時候要守）
@@ -30,3 +31,4 @@ node test/test_games.js         # 需要 Playwright＋Chromium
 - 小遊戲只是玩：不給磚頭、不改存檔、不留分數紀錄、不比較。
 - 存檔只在本機；電腦版原始碼字面不出現「其他」（`build_mac.py` 會換成 \u 跳脫）。
 - 原創外觀：不用任何現有遊戲的名字、角色、材質、介面；不用真實品牌、真實歌曲。
+- 新加的方塊不要跟別的面疊在同一個平面、朝同一個方向（手機上會閃出鋸齒）：至少錯開 1 cm；`test_zfight.js` 會抓。

@@ -50,6 +50,8 @@ function inChair(P, x, z, face, hex) {
 // 靠牆的櫃子、貨架、書櫃：沿著牆長 len，正面朝 face
 function inShelf(P, x, z, len, face, front, hex, h, dep) {
   h = h || 1.9; dep = dep || 0.5;
+  // [12/6] 背面離牆 1.5 cm（正面位置不變）：不跟牆腳點綴條的背面（貼牆）、牆上窗戶的背面（離牆 1 cm）疊在同一個平面
+  const fv = FACE_VEC[face]; x += fv[0] * 0.0075; z += fv[1] * 0.0075; dep -= 0.015;
   const horiz = face === 'N' || face === 'S';
   ib(P, x, 0, z, horiz ? len : dep, h, horiz ? dep : len, null, hex, true, tilesFront(TL.plank, front, face));
 }
@@ -186,7 +188,7 @@ function makeInThemes() { return {
       const hw = R.w / 2, hd = R.d / 2, bl = Math.min(3.2, R.d - 2.8);
       inTable(P, -hw + 0.5, 0, 0.8, bl, 0xA88A62, 0.85);
       ib(P, -hw + 0.5, 0.93, -bl / 2 + 0.4, 0.3, 0.2, 0.25, TL.metal, 0x6E7681); ib(P, -hw + 0.55, 0.93, 0.2, 0.4, 0.25, 0.3, TL.paint, 0xBFA98A); ib(P, -hw + 0.45, 0.93, bl / 2 - 0.5, 0.08, 0.06, 0.45, TL.metal, 0x5A5F6B);
-      ibw(P, 'W', -hw + 0.04, 1.3, 0, 0.06, 1.2, bl, TL.plank, 0xD9BF94);
+      ibw(P, 'W', -hw + 0.05, 1.3, 0, 0.06, 1.2, bl, TL.plank, 0xD9BF94);   // 工具板離牆 2 cm（背面不跟窗戶背面同平面）
       for (let k = 0; k < 5; k++) ibw(P, 'W', -hw + 0.08, 1.5 + (k % 2) * 0.4, -bl / 2 + 0.4 + k * (bl - 0.8) / 4, 0.04, 0.35, 0.08, TL.metal, 0x5A5F6B);
       // 畫架（右邊）
       const ex = sideX(R), ez = 0.2;
@@ -243,7 +245,7 @@ function makeInThemes() { return {
       inTable(P, -hw + 1.7, 0.2, 0.7, 1.1, 0xC89B6A, 0.4);
       // 信箱牆（東邊）
       const ml = Math.min(2.4, R.d - 3);
-      ib(P, hw - 0.25, 0, 0, 0.5, 1.7, ml, TL.metal, 0xB8BCC2, true);
+      ib(P, hw - 0.2575, 0, 0, 0.485, 1.7, ml, TL.metal, 0xB8BCC2, true);   // 背面離牆 1.5 cm（窗戶背面在 1 cm）
       for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) ib(P, hw - 0.51, 0.3 + r * 0.35, -ml / 2 + 0.3 + k * (ml - 0.6) / 3, 0.02, 0.08, 0.3, TL.paint, 0x5A5F6B);
       // 房子模型（門口左邊）
       inTable(P, -1.9, hd - 1.0, 1.0, 0.6, 0xF2EBDD, 0.75);
@@ -395,13 +397,15 @@ function inShell(P, th) {
   for (const sx of [-1, 1]) { const cx = sx * (D + sw / 2); seg(P.geo, cx, hd + T / 2, sw, T, 0, B, bc, TL.paint); seg(P.wall.S, cx, hd + T / 2, sw, T, B, H, wc); }
   seg(P.wall.S, 0, hd + T / 2, IN.DOOR, T, 2.4, H, wc);
   // 牆腳上緣一圈點綴色
-  seg(P.geo, 0, -hd + 0.02, w, 0.05, B - 0.08, B, ac, TL.paint);
-  seg(P.geo, hw - 0.02, 0, 0.05, d, B - 0.08, B, ac, TL.paint); seg(P.geo, -hw + 0.02, 0, 0.05, d, B - 0.08, B, ac, TL.paint);
-  for (const sx of [-1, 1]) seg(P.geo, sx * (D + (hw - D) / 2), hd - 0.02, hw - D, 0.05, B - 0.08, B, ac, TL.paint);
+  // [12/6] 貼著牆面（不插進牆裡）、四條互不重疊：不然上緣會跟牆腳頂面疊在同一個平面上閃爍
+  seg(P.geo, 0, -hd + 0.025, w, 0.05, B - 0.08, B, ac, TL.paint);
+  seg(P.geo, hw - 0.025, 0, 0.05, d - 0.1, B - 0.08, B, ac, TL.paint); seg(P.geo, -hw + 0.025, 0, 0.05, d - 0.1, B - 0.08, B, ac, TL.paint);
+  for (const sx of [-1, 1]) seg(P.geo, sx * (D + 0.04 + (hw - D - 0.04) / 2), hd - 0.025, hw - D - 0.04, 0.05, B - 0.08, B, ac, TL.paint);   // 從門框外緣開始
   // 門框（深色）、地墊、門外一小塊地
+  // [12/6] 柱子往門洞裡突出 8 cm、埋進牆裡 4 cm；門楣比門上那段牆低一點：都不跟牆面落在同一個平面上（之前會閃出鋸齒白邊）
   const fc = lin(0x5A3E28);
-  for (const sx of [-1, 1]) { seg(P.geo, sx * (D + 0.05), hd + T / 2, 0.1, T + 0.06, 0, B, fc, TL.plank); seg(P.wall.S, sx * (D + 0.05), hd + T / 2, 0.1, T + 0.06, B, 2.4, fc, TL.plank); }
-  seg(P.wall.S, 0, hd + T / 2, IN.DOOR + 0.2, T + 0.06, 2.4, 2.5, fc, TL.plank);
+  for (const sx of [-1, 1]) { seg(P.geo, sx * (D - 0.02), hd + T / 2, 0.12, T + 0.06, 0, B + 0.02, fc, TL.plank); seg(P.wall.S, sx * (D - 0.02), hd + T / 2, 0.12, T + 0.06, B + 0.02, 2.36, fc, TL.plank); }
+  seg(P.wall.S, 0, hd + T / 2, IN.DOOR + 0.2, T + 0.06, 2.34, 2.5, fc, TL.plank);
   box(P.geo, { x: 0, y: 0, z: hd - 0.45, w: 1.3, h: 0.02, d: 0.7, tile: TL.paint, c: ac });
   box(P.geo, { x: 0, y: -0.25, z: hd + T + 0.7, w: 2.4, h: 0.25, d: 1.4, tile: TL.paver, c: lin(0xE4DCCB) });
   // 窗（東西牆上半段，亮的）
@@ -413,7 +417,7 @@ function inShell(P, th) {
   P.cols.push({ minx: -hw - T, maxx: hw + T, minz: -hd - T, maxz: -hd }, { minx: -hw - T, maxx: hw + T, minz: hd, maxz: hd + T },
     { minx: hw, maxx: hw + T, minz: -hd - T, maxz: hd + T }, { minx: -hw - T, maxx: -hw, minz: -hd - T, maxz: hd + T });
   // 出口牌子（南牆裡面，門的上方）
-  P.signs.push({ side: 'S', text: '出口', bg: '#2FA36B', w: 0.9, h: 0.36, x: 0, y: 2.62, z: hd - 0.03, ry: Math.PI, role: 'exit' });
+  P.signs.push({ side: 'S', text: '出口', bg: '#2FA36B', w: 0.9, h: 0.36, x: 0, y: 2.7, z: hd - 0.05, ry: Math.PI, role: 'exit' });   // 在門楣上面、往前一點
 }
 function inCounter(P, th, sh) {
   const R = P.room, hw = R.w / 2, hd = R.d / 2, cc = th.counterC, top = nmul(cc, 0.8);

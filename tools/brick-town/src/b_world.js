@@ -738,7 +738,7 @@ function addBush(x, z, R) {
   const w = R() < 0.6 ? 2 : 1, d = R() < 0.5 ? 2 : 1, hex = LEAF_COLS[(R() * LEAF_COLS.length) | 0], vox = TERR.vox;
   for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < d; dz++) if (!vox.get(x + dx, 0, z + dz)) vox.set(x + dx, 0, z + dz, blk(all6(TL.leaf), lin(hex, km(0.93 + R() * 0.12))));
   const FL = [0xFFF3B0, 0xFFD166, 0xB8A6FF, 0xFFB38A];
-  for (let n = 0; n < 2; n++) TERR.chunkParts[chunkOf(x + 0.5, z + 0.5)].push({ x: x + 0.25 + R() * (w - 0.5), y: 1, z: z + 0.25 + R() * (d - 0.5), w: 0.1875, h: 0.1875, d: 0.1875, tile: TL.paint, c: lin(FL[(R() * FL.length) | 0]), skip: [3] });
+  for (let n = 0; n < 2; n++) TERR.chunkParts[chunkOf(x + 0.5, z + 0.5)].push({ x: x + 0.25 + R() * (w - 0.5), y: 1, z: z + 0.25 + R() * (d - 0.5), w: 0.1875, h: 0.1875 + n * 0.012, d: 0.1875, tile: TL.paint, c: lin(FL[(R() * FL.length) | 0]), skip: [3] });
   TERR.treeDecals.push([x + w / 2, z + d / 2, w + 1.2, d + 1.2]);
 }
 // 野地小土丘：每格 50%，中間 2×2 塊裡挑 1×1、1×2 或 2×2（高 0.25，不碰撞，走上去腳底跟著抬高）
@@ -857,6 +857,18 @@ function groundBlock(x, z) {
   }
   return blk([TL.turfSide, TL.turfSide, top, -1, TL.turfSide, TL.turfSide], tint, rot);
 }
+// [12/6] 隨機擺的草叢、小花：兩個側面剛好差不到 3 mm（或貼著土丘的側面）會閃 → 挪 7 mm 再檢查
+function nudgeParts(list, mound) {
+  const faces = o => [o.x - o.w / 2, o.x + o.w / 2, o.z - o.d / 2, o.z + o.d / 2];
+  for (let a = 0; a < list.length; a++) for (let guard = 0; guard < 6; guard++) {
+    const fa = faces(list[a]), others = list.slice(0, a).map(faces);
+    if (mound) others.push([mound.x0, mound.x1, mound.z0, mound.z1]);
+    let ax = null;
+    for (const fb of others) for (const k of [0, 1]) for (const q of [0, 1]) { if (Math.abs(fa[k] - fb[q]) < 0.003) ax = 'x'; if (Math.abs(fa[k + 2] - fb[q + 2]) < 0.003) ax = 'z'; }
+    if (!ax) break;
+    list[a][ax] += 0.007;
+  }
+}
 // 會隨進度變的零件：路緣、野地的草叢小花與土丘
 function cellParts(i, out, opt) {
   opt = opt || {};
@@ -865,25 +877,30 @@ function cellParts(i, out, opt) {
   if (kind === 'road') {
     const open = j => j >= 0 && j < G * G && (isRoadCell(j) || PLAZA_SET.has(j));
     const CURB = WHITE;
-    if (!open(r > 0 ? i - G : -1)) out.push({ x: cx, y: 0, z: cz - 1.875, w: 4, h: 0.125, d: 0.25, tile: TL.curb, c: CURB, skip: [3] });
-    if (!open(r < G - 1 ? i + G : -1)) out.push({ x: cx, y: 0, z: cz + 1.875, w: 4, h: 0.125, d: 0.25, tile: TL.curb, c: CURB, skip: [3] });
-    if (!open(c > 0 ? i - 1 : -1)) out.push({ x: cx - 1.875, y: 0, z: cz, w: 0.25, h: 0.125, d: 4, tile: TL.curb, c: CURB, skip: [3] });
-    if (!open(c < G - 1 ? i + 1 : -1)) out.push({ x: cx + 1.875, y: 0, z: cz, w: 0.25, h: 0.125, d: 4, tile: TL.curb, c: CURB, skip: [3] });
+    const cN = !open(r > 0 ? i - G : -1), cS = !open(r < G - 1 ? i + G : -1);
+    if (cN) out.push({ x: cx, y: 0, z: cz - 1.875, w: 4, h: 0.125, d: 0.25, tile: TL.curb, c: CURB, skip: [3] });
+    if (cS) out.push({ x: cx, y: 0, z: cz + 1.875, w: 4, h: 0.125, d: 0.25, tile: TL.curb, c: CURB, skip: [3] });
+    // [12/6] 左右兩邊的路緣在轉角讓給上下那兩條（不然轉角那一小塊兩條疊在一起，貼圖方向不同會閃）
+    const za = cz - 2 + (cN ? 0.25 : 0), zb = cz + 2 - (cS ? 0.25 : 0);
+    if (!open(c > 0 ? i - 1 : -1)) out.push({ x: cx - 1.875, y: 0, z: (za + zb) / 2, w: 0.25, h: 0.125, d: zb - za, tile: TL.curb, c: CURB, skip: [3] });
+    if (!open(c < G - 1 ? i + 1 : -1)) out.push({ x: cx + 1.875, y: 0, z: (za + zb) / 2, w: 0.25, h: 0.125, d: zb - za, tile: TL.curb, c: CURB, skip: [3] });
   } else if (kind === 'W' && (opt.force || !claimPending.has(i))) {
+    const start = out.length;
     const GR = [0xA9C45C, 0x97B84E, 0xB7D06A], FL = [0xFFF3B0, 0xFFD166, 0xB8A6FF], R = rng(1000 + i);
     for (let n = 0; n < 4; n++) {
       const x = x0 + 0.4 + R() * 3.2, z = z0 + 0.4 + R() * 3.2;
       for (let m = 0; m < 2; m++) {
-        const s = 0.1875 + ((R() * 2) | 0) * 0.0625, h = 0.1875 + ((R() * 4) | 0) * 0.0625;
+        const s = 0.1875 + ((R() * 2) | 0) * 0.0625, h = 0.1875 + ((R() * 4) | 0) * 0.0625 + (n * 2 + m + 1) * 0.004;   // 每叢高度差幾 mm：疊在一起時頂面不同平面
         out.push({ x: x + (R() - 0.5) * 0.4, y: 0, z: z + (R() - 0.5) * 0.4, w: s, h, d: s, tile: TL.paint, c: lin(GR[(R() * 3) | 0]), skip: [3] });
       }
     }
     for (let n = 0; n < 2; n++) {
       const x = x0 + 0.5 + R() * 3, z = z0 + 0.5 + R() * 3;
       out.push({ x, y: 0, z, w: 0.0625, h: 0.3125, d: 0.0625, tile: TL.paint, c: lin(0x7FAE4E), skip: [3] });
-      out.push({ x, y: 0.3125, z, w: 0.1875, h: 0.1875, d: 0.1875, tile: TL.paint, c: lin(FL[(R() * 3) | 0]) });
+      out.push({ x, y: 0.3125, z, w: 0.1875, h: 0.1875 + n * 0.012, d: 0.1875, tile: TL.paint, c: lin(FL[(R() * 3) | 0]) });
     }
     const m = TERR.mounds[i];
+    nudgeParts(out.slice(start), m);
     if (m) out.push({ x: (m.x0 + m.x1) / 2, y: 0, z: (m.z0 + m.z1) / 2, w: m.x1 - m.x0, h: m.h, d: m.z1 - m.z0, tiles: [TL.turfSide, TL.turfSide, TL.turfTop, -1, TL.turfSide, TL.turfSide] });
   }
 }
@@ -957,7 +974,7 @@ function rebuildFence() {
     for (const [ex, ez, dx, dz] of edges) {
       for (const k of [0, 0.75, 1.5, 2.5, 3.25, 4]) post(ex + dx * k, ez + dz * k);
       for (const [a, b] of [[0, 1.5], [2.5, 4]]) for (const ry of [0.25, 0.5]) {
-        const m = (a + b) / 2, L = b - a;
+        const m = (a + b) / 2, L = b - a - 0.18;   // 兩端縮進柱子裡（端面不跟邊界樹籬同平面）
         box(geo, { x: ex + dx * m, y: ry, z: ez + dz * m, w: dx ? L : 0.0625, h: 0.0625, d: dz ? L : 0.0625, tile: TL.paint, c: FC });
       }
     }
@@ -1136,8 +1153,9 @@ function ledge(B, y, hex) { bbox(B, { x: 0, y: y - 0.0625, z: 0, w: 3.25, h: 0.1
 // 招牌底板（深框）＋字平面（字在板前 0.005）
 function frontSign(B, text, bg, y, w, h, z0, role) {
   w = w || 3.0; h = h || 0.875; z0 = z0 == null ? 1.5 : z0;
-  bbox(B, { x: 0, y, z: z0 + 0.0625, w: w + 0.125, h: h + 0.0625, d: 0.125, tile: TL.paint, c: lin(nmul(bg, 0.55)) }, 2);
-  bsign(B, text, bg, w, h, 0, y + (h + 0.0625) / 2, z0 + 0.13, { role: role || 'front' });
+  // [12/6] 底板正面在 z0＋0.135（比樓層之間的凸邊 z0＋0.125 多 1 cm）：不會跟凸邊正面疊在同一個平面上閃爍
+  bbox(B, { x: 0, y, z: z0 + 0.0675, w: w + 0.125, h: h + 0.0625, d: 0.135, tile: TL.paint, c: lin(nmul(bg, 0.55)), skip: z0 === 1.5 ? [5] : null }, 2);   // 貼在牆上的不畫背面
+  bsign(B, text, bg, w, h, 0, y + (h + 0.0625) / 2, z0 + 0.14, { role: role || 'front' });
 }
 function crateStack(B, x, z) {
   bbox(B, { x, y: 0, z, w: 0.5, h: 0.5, d: 0.5, tile: TL.crate, mode: 'fit', skip: [3] }, 5);
@@ -1184,8 +1202,9 @@ function designShop(sh) {
     const glass = cat === 'taxSaving', ft = B.features;
     foundation(B);
     if (cat === 'tax') {
-      for (const [z0, z1, h] of [[1.625, 1.875, 0.375], [1.875, 2.125, 0.25], [2.125, 2.375, 0.125]]) bbox(B, { x: 0, y: 0, z: (z0 + z1) / 2, w: 1.5, h, d: z1 - z0, tile: TL.stone, skip: [3] }, 0);
-      B.zones.push({ x0: -0.75, x1: 0.75, z0: 1.875, z1: 2.125, h: 0.25 }, { x0: -0.75, x1: 0.75, z0: 2.125, z1: 2.375, h: 0.125 }, { x0: -0.75, x1: 0.75, z0: 1.625, z1: 1.875, h: 0.375 });
+      // 最下面一階 0.14（比路緣 0.125 高一點，頂面不同平面）
+      for (const [z0, z1, h] of [[1.625, 1.875, 0.375], [1.875, 2.125, 0.25], [2.125, 2.375, 0.14]]) bbox(B, { x: 0, y: 0, z: (z0 + z1) / 2, w: 1.5, h, d: z1 - z0, tile: TL.stone, skip: [3] }, 0);
+      B.zones.push({ x0: -0.75, x1: 0.75, z0: 1.875, z1: 2.125, h: 0.25 }, { x0: -0.75, x1: 0.75, z0: 2.125, z1: 2.375, h: 0.14 }, { x0: -0.75, x1: 0.75, z0: 1.625, z1: 1.875, h: 0.375 });
       ft.add('steps');
     }
     const winB = cat === 'food' ? TL.shopWinB_food : cat === 'education' ? TL.shopWinB_books : TL.shopWinB_goods;
@@ -1273,7 +1292,7 @@ function designShop(sh) {
       for (const x of [-0.25, 0.25]) bbox(B, { x, y: roofY + 1.0, z: zc, w: 0.25, h: 0.125, d: 0.125, tile: TL.metal, c: M }, 4);
       ft.add('wrench');
     } else if (cat === 'stock') {
-      for (const x of [-0.625, 0.625]) bbox(B, { x, y: OY, z: 1.5625, w: 0.25, h: 2.0, d: 0.125, tile: TL.stone }, 2);
+      for (const x of [-0.625, 0.625]) bbox(B, { x, y: OY, z: 1.5625, w: 0.25, h: 1.875, d: 0.125, tile: TL.stone }, 2);   // 頂在遮雨棚底下（側面不跟棚子重疊）
       [[0.5, b], [0.875, nmix(b, 0xFFFFFF, 0.3)], [1.25, nmul(b, 0.8)]].forEach(([h, col], n) => bbox(B, { x: -0.4 + n * 0.4, y: roofY, z: zc, w: 0.25, h, d: 0.25, tile: TL.paint, c: lin(col) }, 4));
       ft.add('pillars'); ft.add('bars');
     } else if (cat === 'realEstate') {
@@ -1284,22 +1303,22 @@ function designShop(sh) {
       bbox(B, { x: 0, y: roofY + 0.25, z: zc, w: 0.75, h: 0.75, d: 0.75, tile: TL.metal, c: lin(0xB8C2D3) }, 4);
       for (let f = 1; f < size; f++) {
         const y = OY + 1 + 2 * f;
-        bbox(B, { x: 0, y: y - 0.0625, z: 1.75, w: 2.5, h: 0.125, d: 0.5, tile: TL.stone }, 2);
-        for (let x = -1.25; x <= 1.2501; x += 0.25) bbox(B, { x, y: y + 0.0625, z: 1.96875, w: 0.0625, h: 0.375, d: 0.0625, tile: TL.paint, c: P }, 2);
-        for (const x of [-1.25, 1.25]) bbox(B, { x, y: y + 0.0625, z: 1.75, w: 0.0625, h: 0.375, d: 0.0625, tile: TL.paint, c: P }, 2);
+        bbox(B, { x: 0, y: y - 0.07, z: 1.75, w: 2.5, h: 0.145, d: 0.5, tile: TL.stone, skip: [5] }, 2);   // 比樓層凸邊上下各多一點（頂面、底面不同平面）；背面貼牆不畫
+        for (let x = -1.25; x <= 1.2501; x += 0.25) bbox(B, { x, y: y + 0.075, z: 1.96875, w: 0.0625, h: 0.3625, d: 0.0625, tile: TL.paint, c: P }, 2);
+        for (const x of [-1.25, 1.25]) bbox(B, { x, y: y + 0.075, z: 1.75, w: 0.0625, h: 0.3625, d: 0.0625, tile: TL.paint, c: P }, 2);
         bbox(B, { x: 0, y: y + 0.4375, z: 1.96875, w: 2.5625, h: 0.0625, d: 0.0625, tile: TL.paint, c: P }, 2);
         for (const x of [-1.25, 1.25]) bbox(B, { x, y: y + 0.4375, z: 1.75, w: 0.0625, h: 0.0625, d: 0.5, tile: TL.paint, c: P }, 2);
       }
       ft.add('roofRail'); ft.add('tank'); if (size >= 2) ft.add('balcony');
     } else if (cat === 'tax') {
-      flagOn(B, -1.59, OY, 1.59, 3.0, b);
+      flagOn(B, -1.59, OY, 1.59, 3.05, b);   // 旗桿頂比招牌頂高（頂面不同平面）
       ft.add('flagpole');
     } else if (cat === 'shopping') {
       bbox(B, { x: 1.15, y: 0, z: 1.85, w: 0.375, h: 0.5, d: 0.25, tile: TL.white, skip: [3] }, 5);
       bbox(B, { x: 1.15, y: 0.0625, z: 1.85, w: 0.25, h: 0.375, d: 0.26, tile: TL.paint, c: lin(b) }, 5);
       bprop(B, 1.15, 1.85, 0.375, 0.25);
       bbox(B, { x: 0, y: roofY, z: zc, w: 0.75, h: 0.75, d: 0.375, tile: TL.paint, c: lin(b) }, 4);
-      bbox(B, { x: 0, y: roofY + 0.6875, z: zc, w: 0.7625, h: 0.0625, d: 0.3875, tile: TL.white }, 4);
+      bbox(B, { x: 0, y: roofY + 0.6875, z: zc, w: 0.7625, h: 0.07, d: 0.3875, tile: TL.white }, 4);   // 白邊比袋子頂高一點
       for (const hx0 of [-0.2, 0.2]) for (const [dx, dy] of [[-0.0625, 0], [0, 0.0625], [0.0625, 0]]) bbox(B, { x: hx0 + dx, y: roofY + 0.75 + dy, z: zc, w: 0.0625, h: 0.0625, d: 0.0625, tile: TL.white }, 4);
       ft.add('standSign'); ft.add('bag');
     } else if (cat === 'dailyNecessities') {
@@ -1320,7 +1339,7 @@ function designShop(sh) {
       const lanY = size >= 2 ? OY + 1.4375 : OY + 1.675;
       for (const x of [-1.35, 1.35]) {
         bbox(B, { x, y: lanY + 0.375, z: 1.625, w: 0.0625, h: 0.0625, d: 0.25, tile: TL.paint, c: lin(0x3B2F2A) }, 2);
-        bbox(B, { x, y: lanY, z: 1.75, w: 0.25, h: 0.375, d: 0.25, tile: TL.paint, c: lin(0xFFD166) }, 2);
+        bbox(B, { x, y: lanY + 0.01, z: 1.75, w: 0.25, h: 0.355, d: 0.25, tile: TL.paint, c: lin(0xFFD166) }, 2);   // 燈籠身體夾在上下蓋裡面（頂、底不跟蓋子同平面）
         bbox(B, { x, y: lanY, z: 1.75, w: 0.27, h: 0.0625, d: 0.27, tile: TL.paint, c: lin(0xB5561A) }, 2);
         bbox(B, { x, y: lanY + 0.3125, z: 1.75, w: 0.27, h: 0.0625, d: 0.27, tile: TL.paint, c: lin(0xB5561A) }, 2);
       }
@@ -1342,8 +1361,9 @@ function designShop(sh) {
         ft.add('roofGarden'); ft.add('roofSign');
       }
       ft.add('flag');
-      pottedPlant(B, -1.2, 1.9); pottedPlant(B, 1.2, 1.9);
-      bprop(B, -1.2, 1.9, 0.4, 0.4); bprop(B, 1.2, 1.9, 0.4, 0.4);
+      // 門口盆栽：日用品店左邊有木箱、百貨店右邊有立牌，那一邊不放（不然疊在一起）
+      if (cat !== 'dailyNecessities') { pottedPlant(B, -1.2, 1.9); bprop(B, -1.2, 1.9, 0.4, 0.4); }
+      if (cat !== 'shopping') { pottedPlant(B, 1.2, 1.9); bprop(B, 1.2, 1.9, 0.4, 0.4); }
       ft.add('pots');
     }
   };
@@ -1357,7 +1377,7 @@ function friendRoof(B, kind, roofY, zc, OY, size, b) {
     bbox(B, { x: 0, y: roofY + 1.0, z: zc, w: 0.5625, h: 0.0625, d: 0.5625, tile: TL.paint, c: lin(0xF2C14E) }, 4);
     bbox(B, { x: 0, y: roofY + 1.0625, z: zc, w: 0.5, h: 0.5, d: 0.5, tile: TL.metal, c: lin(0xC9CED8) }, 4);
     // 招牌上下兩條霓虹燈（青、紫；規模 2 以上二樓再一條黃）
-    for (const [y, hex] of [[OY + 2.0, 0x2DE0E8], [OY + 3.0, 0x9B6BFF]].concat(size >= 2 ? [[OY + 4.6, 0xFFD166]] : [])) {
+    for (const [y, hex] of [[OY + 2.01, 0x2DE0E8], [OY + 3.01, 0x9B6BFF]].concat(size >= 2 ? [[OY + 4.6, 0xFFD166]] : [])) {   // 比遮雨棚頂、側面招牌底各高 1 cm
       bbox(B, { x: 0, y, z: 1.66, w: 3.25, h: 0.0625, d: 0.0625, tile: TL.paint, c: lin(hex) }, 2);
     }
     ft.add('mic'); ft.add('neon');
@@ -1381,7 +1401,7 @@ function friendRoof(B, kind, roofY, zc, OY, size, b) {
     bbox(B, { x: 0, y: roofY, z: zc, w: 1.75, h: 0.1875, d: 1.125, tile: TL.paint, c: lin(0x8A5A34) }, 4);
     bbox(B, { x: 0, y: roofY + 0.1875, z: zc, w: 1.5, h: 0.0625, d: 0.875, tile: TL.paint, c: lin(0x2E8B57) }, 4);
     const cols = [0xFFD166, 0x3B82C4, 0x7E57C2, 0xF28C28, 0x2B2B35, 0x2FA36B];
-    [[0, 0], [-0.0938, 0.16], [0.0938, 0.16], [-0.1875, 0.32], [0, 0.32], [0.1875, 0.32]].forEach(([dx, dz], n) => bbox(B, { x: -0.3 + dx, y: roofY + 0.25, z: zc - 0.2 + dz, w: 0.1875, h: 0.1875, d: 0.1875, tile: TL.paint, c: lin(cols[n]) }, 4));
+    [[0, 0], [-0.0938, 0.19], [0.0938, 0.19], [-0.1875, 0.38], [0, 0.38], [0.1875, 0.38]].forEach(([dx, dz], n) => bbox(B, { x: -0.3 + dx, y: roofY + 0.25, z: zc - 0.2 + dz, w: 0.1875, h: 0.1875, d: 0.1875, tile: TL.paint, c: lin(cols[n]) }, 4));
     bbox(B, { x: 0.45, y: roofY + 0.25, z: zc + 0.1, w: 0.1875, h: 0.1875, d: 0.1875, tile: TL.white }, 4);
     bbox(B, { x: 0.35, y: roofY + 0.3, z: zc + 0.3, w: 1.5, h: 0.0625, d: 0.0625, ry: 0.35, tile: TL.paint, c: lin(0xD9B07A) }, 4);
     ft.add('poolTable'); ft.add('cue');
@@ -1420,7 +1440,7 @@ function designStadium(B, sh) {
   // 大門：兩根磚柱＋橫樑＋店名招牌（朝外）
   for (const x of [-1.0625, 1.0625]) bbox(B, { x, y: 0.125, z: 3.375, w: 0.375, h: 2.375, d: 0.375, tile: TL.wallBrick, c: lin(nmix(0xFFF4E0, N, 0.3)) }, 4);
   bbox(B, { x: 0, y: 2.5, z: 3.375, w: 2.5, h: 0.25, d: 0.375, tile: TL.paint, c: navy }, 4);
-  frontSign(B, sh.name, N, 1.75, 1.875, 0.6875, 3.5);
+  frontSign(B, sh.name, N, 1.73, 1.875, 0.6875, 3.5);   // 底板頂 2.48，在橫樑（2.5）下面
   ft.add('gate');
   if (size >= 2) {
     // 兩側大看台（往外三階）＋外野後面的記分板
@@ -1445,7 +1465,7 @@ function designStadium(B, sh) {
       for (const x of [sx * 1.375, sx * 3.375]) bbox(B, { x, y: 1.25, z: 3.45, w: 0.125, h: 0.75, d: 0.125, tile: TL.metal, c: lin(0x9AA7B4) }, 7);
       bbox(B, { x: sx * 2.375, y: 2.0, z: 3.05, w: 2.375, h: 0.0625, d: 1.125, tile: TL.paint, c: navy }, 7);
     }
-    flagOn(B, -1.0625, 2.5, 3.375, 1.5, Gd); flagOn(B, 1.0625, 2.5, 3.375, 1.5, N);
+    flagOn(B, -1.0625, 2.75, 3.375, 1.25, Gd); flagOn(B, 1.0625, 2.75, 3.375, 1.25, N);   // 旗桿從橫樑頂開始（底面不跟橫樑底面同平面）
     ft.add('lightTowers'); ft.add('canopy'); ft.add('flags');
   }
 }
@@ -1496,7 +1516,7 @@ function designRide(B, sh, b, wallHex) {
     for (let k = 0; k < 24; k++) { const a = k * Math.PI / 12; box(wg, { x: Math.cos(a) * rad, y: Math.sin(a) * rad - 0.09375, z: 0, w: 0.1875, h: 0.1875, d: 0.1875, tile: TL.paint, c: lin(k % 2 ? 0xFFF6DA : b) }); }
     for (let k = 0; k < 8; k++) {
       const a = k * Math.PI / 4;
-      box(wg, { x: 0, y: 0, z: 0, w: 0.0625, h: rad, d: 0.0625, rz: a, tile: TL.paint, c: lin(0xFFF6DA) });
+      box(wg, { x: 0, y: 0, z: 0, w: 0.0625, h: rad - 0.02, d: 0.0625, rz: a, tile: TL.paint, c: lin(0xFFF6DA) });   // 輻條末端收在車廂裡
       box(wg, { x: Math.cos(a + Math.PI / 2) * rad, y: Math.sin(a + Math.PI / 2) * rad - 0.25, z: 0, w: 0.25, h: 0.25, d: 0.25, tile: TL.paint, c: Y });
     }
     box(wg, { x: 0, y: -0.125, z: 0, w: 0.25, h: 0.25, d: 0.3, tile: TL.paint, c: Y });
@@ -1539,7 +1559,7 @@ const LM_DESIGN = {
     frontSign(B, '超市', 0x3A9D5D, OY + 2.0625, 3.5, 0.875);
     for (const x of [1.2, 1.75]) {
       bbox(B, { x, y: 0.25, z: 1.87, w: 0.5, h: 0.375, d: 0.375, tile: TL.metal, mode: 'fit' }, 5);
-      bbox(B, { x, y: 0.5625, z: 1.66, w: 0.5, h: 0.0625, d: 0.0625, tile: TL.paint, c: lin(0xF28C28) }, 5);
+      bbox(B, { x, y: 0.575, z: 1.66, w: 0.54, h: 0.0625, d: 0.0625, tile: TL.paint, c: lin(0xF28C28) }, 5);   // 把手比車身寬一點、高一點
       for (const [dx, dz] of [[-0.18, -0.12], [0.18, -0.12], [-0.18, 0.12], [0.18, 0.12]]) bbox(B, { x: x + dx, y: 0, z: 1.87 + dz, w: 0.125, h: 0.25, d: 0.125, tile: TL.paint, c: lin(0x5D6D7E), skip: [3] }, 5);
     }
     bprop(B, 1.475, 1.85, 1.05, 0.4);
@@ -1595,7 +1615,7 @@ const LM_DESIGN = {
       const side = n === 0 ? TL.roofEdge : TL.wallBrick, sc = n === 0 ? RC : wallT;
       bbox(B, { x: 0, y: y0 + dy, z: 0, w: 3.5, h: 0.4375, d: hd * 2, tiles: [side, side, TL.roofTile, TL.roofEdge, TL.roofTile, TL.roofTile], cs: [sc, sc, RC, RC, RC, RC] }, 3);
     });
-    bbox(B, { x: 0.9, y: y0 + 0.875, z: -0.7, w: 0.5, h: 1.3, d: 0.5, tile: TL.wallBrick, c: lin(0xB86B3A) }, 4);
+    bbox(B, { x: 0.9, y: y0 + 0.875, z: -0.7, w: 0.5, h: 1.3, d: 0.5, tile: TL.wallBrick, c: lin(0xB86B3A), skip: [3] }, 4);
     for (const x of [-1.0, 1.0]) {
       bbox(B, { x, y: 0, z: 1.95, w: 0.5, h: 0.25, d: 0.375, tile: TL.leaf, c: lin(0x4FA35B), skip: [3] }, 5);
       bbox(B, { x: x - 0.12, y: 0.25, z: 1.95, w: 0.1875, h: 0.1875, d: 0.1875, tile: TL.paint, c: lin(0xFFD166) }, 5);

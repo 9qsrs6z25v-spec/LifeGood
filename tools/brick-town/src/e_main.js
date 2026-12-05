@@ -396,6 +396,8 @@ const hooks = {
   quality() { return renderer ? { pixelRatio: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled, antialias: !isTouch, cloudsHidden: qualityState.cloudsHidden, farHidden: qualityState.farHidden, locked: qualityState.locked, tier: qualityState.tier } : null; },
   debugCam(yaw, pitch, dist) { if (yaw != null) cam.yaw = Number(yaw); if (pitch != null) cam.pitch = Number(pitch); if (dist != null) cam.dist = Number(dist); clampCam(); if (camera) updateCamera(0, true); return hooks.getCamera(); },
   debugPauseAnims(on) { return pauseAnims(!!on); },
+  // 測試用：在頁面裡直接拿 3D 場景（找重疊閃爍的面）
+  debugScene() { return { scene, atlas: { AN, CS, AP }, names: TILE_NAMES.slice() }; },
   debugQuality(mode) {
     if (mode === 'keep') { qualityState.locked = true; quality.done = true; }
     else if (mode === 'low') { qualityState.locked = true; lowerMobile(2); }
