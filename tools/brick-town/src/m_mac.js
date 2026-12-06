@@ -139,7 +139,7 @@ function openDoor(id) {
   else if (id === 'office') macPost({ type: 'openIncome' });
   else if (id === 'home') openHome();
   else if (id === 'post') openPost();
-  else openShopCard(id);   // [第 9 版] 自己蓋的店：店家卡（改名、擴大營業）
+  else enterShop(id);   // [第 10 版] 自己蓋的店：走進去（店家卡在櫃台；保齡球館、棒球場、撞球館、KTV 裡面有小遊戲）
 }
 function openHome() {
   openSheet({ kind: 'info', title: '家', body: [para('這裡之後會用來看固定支出：房租、水電、保險、訂閱⋯⋯現在可以在左邊的「固定支出」看。')],
@@ -181,10 +181,17 @@ function openSettings() {
     h('div', { class: 'set-sec' }, h('h3', { text: '聲音' }), sw),
     h('div', { class: 'set-sec' }, h('h3', { text: '減少動態效果' }), motions),
     h('div', { class: 'set-sec' }, h('h3', { text: '視角' }), views, para('第一人稱看不到自己，地上的框和提示列照樣會出現。也可以按 V 鍵切換。', { class: 'note' })),
+    // [第 10 版] 店裡的小遊戲：不用先蓋，直接走進場館玩（不存、不改小鎮）
+    h('div', { class: 'set-sec' }, h('h3', { text: '店裡的小遊戲' }),
+      para('不用先蓋，直接走進場館玩一玩；從出口出來會回到原本的地方，小鎮不會改到。自己蓋的保齡球館、棒球場、撞球館、KTV 走進去也能玩。', { class: 'note' }),
+      h('div', { class: 'row-btns' }, [['bowling', '保齡球館'], ['stadium', '棒球場（打擊練習）'], ['billiards', '撞球館'], ['ktv', 'KTV（唱歌）']].map(([k, t]) => btn(t, { tid: 'try-' + k, onclick: () => { closeSheet(); tryVenue(k); } })))),
     para('磚頭只在這台 Mac 上算，不會上傳；蓋的店、鋪的路、圈的地也只存在這台 Mac。', { class: 'fine' }),
   ];
   openSheet({ kind: 'settings', title: '設定', body, actions: [closeBtn()], focus: 'panel' });
 }
+
+// 電腦版走進去的場館用一般名字（不寫「示範」）
+TRY_VENUES.bowling[0] = '保齡球館'; TRY_VENUES.stadium[0] = '棒球場'; TRY_VENUES.billiards[0] = '撞球館'; TRY_VENUES.ktv[0] = 'KTV';
 
 // App 收到 ready 才把資料傳進來（boot 的 DOMContentLoaded 在前面先註冊，所以先跑完）
 document.addEventListener('DOMContentLoaded', () => { setTimeout(() => macPost({ type: 'ready', ok: !!renderer }), 0); });

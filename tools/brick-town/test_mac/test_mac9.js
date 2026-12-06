@@ -69,15 +69,19 @@ const saves = page => page.evaluate(() => window.__msgs.filter(m => m.type === '
   await page.waitForTimeout(4500);
   await page.screenshot({ path: path.join(__dirname, 'mac9_stadium.png') });
 
-  // M4b 走到自己蓋的店門口按 E → 店家卡；用畫面改名 → 招牌換字、送 saveTown
+  // M4b [第 10 版] 走到自己蓋的店門口按 E → 走進店裡；櫃台按 E → 店家卡；用畫面改名 → 店裡、店外招牌換字、送 saveTown
   const shop1 = (await page.evaluate(() => brickTown.getState().shops.find(x => x.cat === 'food'))).id;
   await page.evaluate(id => brickTown.goToDoor(id), shop1);
   await page.waitForTimeout(300);
   await page.click('canvas');
   await page.keyboard.press('KeyE');
   await page.waitForTimeout(300);
+  const in4b = await page.evaluate(() => brickTown.inside());
+  await page.evaluate(() => brickTown.goInside('counter'));
+  await page.keyboard.press('KeyE');
+  await page.waitForTimeout(300);
   const card = await page.evaluate(() => { const s = document.querySelector('[data-testid=sheet]'); return s && { kind: s.dataset.kind, name: (document.querySelector('[data-testid=shop-name]') || {}).textContent }; });
-  check('M4b shop door → shop card on Mac', card && card.name === '巷口麵店', card);
+  check('M4b shop door → walks in; counter → shop card on Mac', in4b && in4b.id === shop1 && card && card.name === '巷口麵店', { in4b: in4b && in4b.id, card });
   const nSave = (await saves(page)).length;
   await page.click('[data-testid=shop-rename]');
   await page.waitForSelector('[data-testid=name-input]');
@@ -86,8 +90,11 @@ const saves = page => page.evaluate(() => window.__msgs.filter(m => m.type === '
   await page.waitForTimeout(600);
   const sv4b = await saves(page);
   const vis4b = await page.evaluate(id => brickTown.shopVisual(id), shop1);
-  check('M4b rename from the card → sign + saveTown', vis4b && vis4b.signText === '阿姨麵店' && sv4b.length === nSave + 1 && sv4b[sv4b.length - 1].town.shops.some(x => x.name === '阿姨麵店'), { sign: vis4b && vis4b.signText, n: sv4b.length - nSave });
+  const roomSigns = await page.evaluate(() => (brickTown.inside() || {}).signs || []);
+  check('M4b rename from the card → sign + saveTown', vis4b && vis4b.signText === '阿姨麵店' && roomSigns.includes('阿姨麵店') && sv4b.length === nSave + 1 && sv4b[sv4b.length - 1].town.shops.some(x => x.name === '阿姨麵店'), { sign: vis4b && vis4b.signText, roomSigns, n: sv4b.length - nSave });
   await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+  await page.evaluate(() => brickTown.leaveShop());
 
   // M5 只有位置變：10 秒內不再送（走路時 3 秒存一次太勤）
   const n5 = (await saves(page)).length;

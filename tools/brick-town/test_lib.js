@@ -2,11 +2,13 @@
 const { chromium } = require('playwright');
 const fs = require('fs'), http = require('http'), path = require('path');
 const DIR = __dirname;
-const PAGE = path.join(DIR, 'town.html');
+// MAC=1：拿電腦版組出來的 BrickTown.html 跑同一套測試（假的 App 訊息通道）
+const MAC = !!process.env.MAC;
+const PAGE = MAC ? path.join(DIR, 'mac_out', 'BrickTown.html') : path.join(DIR, 'town.html');
 const THREE_JS = path.join(DIR, 'node/node_modules/three/build/three.min.js');
 function writeHarness() {
-  fs.writeFileSync(path.join(DIR, 'harness.html'),
-    '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">' + fs.readFileSync(PAGE, 'utf8'));
+  fs.writeFileSync(path.join(DIR, 'harness.html'), MAC ? fs.readFileSync(PAGE, 'utf8')
+    : '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">' + fs.readFileSync(PAGE, 'utf8'));
 }
 function startServer() {
   writeHarness();
@@ -23,6 +25,7 @@ async function launch() {
 }
 async function open(browser, url, ctxOpts = {}, o = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, timezoneId: 'Asia/Taipei', ...ctxOpts });
+  if (MAC) await ctx.addInitScript(() => { window.__msgs = []; window.webkit = { messageHandlers: { lifegood: { postMessage: m => window.__msgs.push(JSON.parse(JSON.stringify(m))) } } }; });
   if (o.init) await ctx.addInitScript(o.init, o.initArg);
   const page = await ctx.newPage();
   const errors = [], logs = [];
@@ -51,4 +54,4 @@ function check(name, cond, detail) {
 }
 function summary() { console.log(`\n${passes} passed, ${fails} failed`); return { passes, fails, results }; }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-module.exports = { DIR, PAGE, startServer, launch, open, closeIntro, check, summary, sleep, writeHarness };
+module.exports = { DIR, PAGE, MAC, startServer, launch, open, closeIntro, check, summary, sleep, writeHarness };

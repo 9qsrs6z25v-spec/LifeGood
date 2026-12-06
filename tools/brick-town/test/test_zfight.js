@@ -38,6 +38,7 @@ const FRIENDS = ['ktv', 'bowling', 'billiards', 'stadium'];
   const town0 = show('town seed', r0);
 
   // 3) 每一種店都蓋一間：1 級 → 2 級 → 3 級，各掃一次（找空地、不夠就圈地；磚頭用測試掛勾給）
+  if (L.MAC) await page.evaluate(() => lgTown.setData({ v: 1, expenses: [], canSave: true }));   // 電腦版：App 說可以存才蓋得了
   const built = await page.evaluate(([kinds, friends]) => {
     for (const k of kinds) brickTown.debugGrant(k, 400);
     brickTown.debugGrant('friends', 400);
