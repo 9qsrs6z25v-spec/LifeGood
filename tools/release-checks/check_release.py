@@ -9,8 +9,13 @@
  3. Changelog 最上面一筆：格式、日期、build 比上一筆大；內文沒有 " \\ QI_TA 那兩個字、第三人稱代名詞、親屬稱謂、四個範例假名字、遊戲畫面不用的字
  4. Changelog.swift 去掉字串、註解後括號平衡
  5. 電腦版小鎮 HTML（有改到才查）：CSP、不連外部、沒有QI_TA 那兩個字面、自己的程式沒有 console、localStorage 不比上次多、three.js 授權在最後、電腦版覆寫層有組進去
- 6. 所有新增的行：第三人稱代名詞（QI_TA 那兩個字除外）、親屬稱謂、新的 life_*_vN 存檔鍵
+ 6. 所有新增的行：第三人稱代名詞（QI_TA 那兩個字除外）、親屬稱謂、上一次發版沒有的 life_*_vN／lifegood_*_vN 鍵、App Group（UserDefaults(suiteName:)）
+ 7. [12/7] 改到的每個 .swift：括號平衡（看得懂字串、多行字串、插值、註解）
+ 8. [12/7] 改到的 .swift 宣告的型別／全域常數，同一個 target 裡別的檔案沒有同名的（private、fileprivate 不算）
+ 9. [12/7] 只在 iOS target 的檔案新增的行不准 import AppKit；只在 Mac target 的不准 import UIKit
+--pbx-files：這版有新增檔案，project.pbxproj 可以多「加檔案」那幾種行（PBXBuildFile、PBXFileReference、清單裡的一行），但不准刪別的行
 """
+import os
 import re
 import subprocess
 import sys
@@ -47,12 +52,112 @@ def pronoun_hits(text):
     return [m.start() for m in re.finditer(HE, text) if not (m.start() > 0 and text[m.start() - 1] == QI)] + [m.start() for m in re.finditer(SHE, text)]
 
 
+# --pbx-files 時可以多的行：加一個檔案會出現的三種
+PBX_ADD = [
+    r'^\t\t[0-9A-F]{16,24} /\* [^*]+ in (Sources|Resources) \*/ = \{isa = PBXBuildFile; fileRef = [0-9A-F]{16,24} /\* [^*]+ \*/; \};$',
+    r'^\t\t[0-9A-F]{16,24} /\* [^*]+ \*/ = \{isa = PBXFileReference; lastKnownFileType = (sourcecode\.swift|text\.html); path = [^;]+; sourceTree = "<group>"; \};$',
+    r'^\t{4}[0-9A-F]{16,24} /\* [^*]+ \*/,$',
+]
+# 檔案最外層（行首）宣告的型別、全域常數；private／fileprivate 只在自己的檔案裡，不算
+DECL = r'^(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|open|final|indirect|nonisolated)\s+)*(?:struct|class|enum|protocol|actor|typealias|let|var)\s+([A-Za-z_]\w*)'
+
+
+def swift_brackets(src):
+    """括號平衡：略過註解（含巢狀 /* */）、字串、多行字串、#"raw"#；字串插值 \\( ) 裡面照程式算"""
+    pairs = {'(': ')', '[': ']', '{': '}'}
+    st, ctx, i, n = [], ['code'], 0, len(src)
+    while i < n:
+        c, top = src[i], ctx[-1]
+        if top in ('str', 'mstr'):
+            if c == '\\':
+                if i + 1 < n and src[i + 1] == '(':
+                    ctx.append('code')
+                    st.append('I')
+                    i += 2
+                    continue
+                i += 2
+                continue
+            if top == 'str' and c == '"':
+                ctx.pop()
+            elif top == 'mstr' and src.startswith('"""', i):
+                ctx.pop()
+                i += 3
+                continue
+            elif top == 'str' and c == '\n':
+                return False, f'line {src.count(chr(10), 0, i) + 1}: string not closed'
+            i += 1
+            continue
+        if src.startswith('//', i):
+            j = src.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        if src.startswith('/*', i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if src.startswith('/*', i):
+                    depth, i = depth + 1, i + 2
+                elif src.startswith('*/', i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+            continue
+        m = re.match(r'(#+)"', src[i:i + 12])
+        if m:
+            end = src.find('"' + m.group(1), i + len(m.group(0)))
+            if end < 0:
+                return False, f'line {src.count(chr(10), 0, i) + 1}: raw string not closed'
+            i = end + 1 + len(m.group(1))
+            continue
+        if src.startswith('"""', i):
+            ctx.append('mstr')
+            i += 3
+            continue
+        if c == '"':
+            ctx.append('str')
+        elif c in pairs:
+            st.append(pairs[c])
+        elif c in ')]}':
+            if not st:
+                return False, f'line {src.count(chr(10), 0, i) + 1}: extra {c}'
+            e = st.pop()
+            if e == 'I':
+                if c != ')':
+                    return False, f'line {src.count(chr(10), 0, i) + 1}: {c} inside interpolation'
+                ctx.pop()
+            elif e != c:
+                return False, f'line {src.count(chr(10), 0, i) + 1}: expected {e}, got {c}'
+        i += 1
+    if st or ctx != ['code']:
+        return False, f'end of file: {len(st)} not closed'
+    return True, ''
+
+
+def pbx_targets(pbx):
+    """target 名稱 → Sources 裡的檔名"""
+    phase_files = {}
+    for m in re.finditer(r'\t\t([0-9A-F]+) /\* Sources \*/ = \{\n\t\t\tisa = PBXSourcesBuildPhase;.*?files = \((.*?)\);', pbx, flags=re.S):
+        phase_files[m.group(1)] = set(re.findall(r'/\* (.+?) in Sources \*/', m.group(2)))
+    out = {}
+    for m in re.finditer(r'\t\t[0-9A-F]+ /\* [^*]+ \*/ = \{\n\t\t\tisa = PBXNativeTarget;(.*?)\n\t\t\};', pbx, flags=re.S):
+        body = m.group(1)
+        nm = re.search(r'\n\t\t\tname = "?([^";]+)"?;', body)
+        if not nm:
+            continue
+        files = set()
+        for pid in re.findall(r'([0-9A-F]+) /\* Sources \*/', body):
+            files |= phase_files.get(pid, set())
+        out[nm.group(1)] = files
+    return out
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         print(__doc__)
         sys.exit(2)
     base = args[0]
+    pbx_files = '--pbx-files' in args
+    args = [a for a in args if a != '--pbx-files']
     extra = set(args[args.index('--allow') + 1:]) if '--allow' in args else set()
 
     # 1. 改到的檔案
@@ -63,7 +168,11 @@ def main():
     # 2. pbxproj 只改版本號
     pdiff = [l for l in git('diff', '-U0', base, '--', PBX).splitlines() if l[:1] in '+-' and not l.startswith(('+++', '---'))]
     odd = [l for l in pdiff if not re.match(r'^[+-]\s*(CURRENT_PROJECT_VERSION|MARKETING_VERSION) = [0-9.]+;$', l)]
-    check('2 project.pbxproj: only version lines changed', not odd, odd)
+    if pbx_files:
+        odd = [l for l in odd if not (l.startswith('+') and any(re.match(p, l[1:]) for p in PBX_ADD))]
+        check('2 project.pbxproj: only version lines + added file lines (--pbx-files)', not odd, odd[:5])
+    else:
+        check('2 project.pbxproj: only version lines changed', not odd, odd)
     pbx = open(f'{ROOT}/{PBX}', encoding='utf-8').read()
     builds = set(re.findall(r'CURRENT_PROJECT_VERSION = (\d+);', pbx))
     versions = set(re.findall(r'MARKETING_VERSION = ([0-9.]+);', pbx))
@@ -143,8 +252,54 @@ def main():
     check('6 added lines: no third-person pronouns (QI-TA aside)', not pro, pro[:5])
     kin = [(f, w) for f, l in added for w in KIN if w in l]
     check('6 added lines: no kinship words', not kin, kin[:5])
-    keys = [(f, m) for f, l in added for m in re.findall(r'life_[a-z0-9_]+_v\d+', l)]
-    check('6 added lines: no new life_*_vN storage keys', not keys, keys[:5])
+    keys = sorted({(f, m) for f, l in added for m in re.findall(r'(?:lifegood|life)_[a-z0-9_]+_v\d+', l)})
+    new_keys = [(f, m) for f, m in keys if subprocess.run(['git', 'grep', '-q', '-F', m, base, '--', '.'], cwd=ROOT).returncode != 0]
+    check('6 added lines: no storage / sync keys the last release did not have', not new_keys, new_keys[:5])
+    suite = [(f, l.strip()[:80]) for f, l in added if f.endswith('.swift') and 'UserDefaults(suiteName' in l]
+    check('6 added lines: no App Group UserDefaults', not suite, suite[:5])
+
+    # 7-9. Swift
+    swift = sorted(f for f in changed if f.endswith('.swift') and os.path.exists(f'{ROOT}/{f}'))
+    bad7 = []
+    for f in swift:
+        ok, why = swift_brackets(open(f'{ROOT}/{f}', encoding='utf-8').read())
+        if not ok:
+            bad7.append((f, why))
+    check('7 changed .swift files: brackets balance', not bad7, bad7[:5])
+    targets = pbx_targets(open(f'{ROOT}/{PBX}', encoding='utf-8').read())
+    where = {}
+    for dp, dn, fn in os.walk(ROOT):
+        dn[:] = [d for d in dn if d not in ('.git', 'tools', 'node_modules', 'build', 'DerivedData')]
+        for n in fn:
+            if n.endswith('.swift'):
+                where.setdefault(n, []).append(os.path.join(dp, n))
+    decl_cache = {}
+
+    def decls_of(path):
+        if path not in decl_cache:
+            decl_cache[path] = set(re.findall(DECL, open(path, encoding='utf-8').read(), flags=re.M))
+        return decl_cache[path]
+    dups = []
+    for f in swift:
+        base_name = os.path.basename(f)
+        mine = decls_of(f'{ROOT}/{f}')
+        for t, files in targets.items():
+            if base_name not in files:
+                continue
+            for other in files:
+                if other == base_name:
+                    continue
+                for path in where.get(other, []):
+                    same = mine & decls_of(path)
+                    if same:
+                        dups.append((t, f, os.path.relpath(path, ROOT), sorted(same)[:3]))
+    check('8 changed .swift files: no type / global declared twice in one target', not dups, dups[:5])
+    ios_only = {n for n in targets.get('LifeGood', set()) if n not in targets.get('LifeGoodMac', set())}
+    mac_only = {n for n in targets.get('LifeGoodMac', set()) if n not in targets.get('LifeGood', set())}
+    plat = [(f, l.strip()) for f, l in added if f.endswith('.swift') and (
+        (os.path.basename(f) in ios_only and re.match(r'^\+\s*import\s+AppKit\b', l)) or
+        (os.path.basename(f) in mac_only and re.match(r'^\+\s*import\s+UIKit\b', l)))]
+    check('9 added imports match the platform (no AppKit in iOS-only files, no UIKit in Mac-only files)', not plat, plat[:5])
 
     print('\n' + ('ALL PASS' if not fails else f'{len(fails)} FAILED: ' + ', '.join(fails)))
     sys.exit(1 if fails else 0)

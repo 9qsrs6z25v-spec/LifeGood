@@ -17,7 +17,7 @@ lic = open(os.path.join(D, 'node/node_modules/three/LICENSE'), encoding='utf-8')
 assert '</script' not in three and '</script' not in js
 csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:"
 out = ('<!doctype html>\n<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="' + csp + '">\n'
-       '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+       '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">\n'
        '<!-- LifeGood 電腦版「磚頭小鎮」：由 scratchpad 的 town3d/src 組成（build_mac.py），不要直接改這個檔。\n'
        '     內嵌 three.js r149（MIT 授權，授權全文在檔案最後）。 -->\n'
        + head + '<script>\n' + three + '\n</script>\n<script>\n(() => {\n\'use strict\';\n' + js + '})();\n</script>\n'
