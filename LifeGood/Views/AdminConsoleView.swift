@@ -63,6 +63,8 @@ struct AdminConsoleView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var enteredPIN = ""
+    /// [v25.657] 手機的磚頭小鎮：TestFlight 版要在這裡打開才看得到設定頁的「搶先試玩」（本機、不同步；送審的審查員進不來這裡）
+    @AppStorage(PhoneTownGate.optInKey) private var phoneTownOptIn = false
     @State private var unlocked = false
     @State private var pinError = false
 
@@ -273,6 +275,7 @@ struct AdminConsoleView: View {
                         .foregroundStyle(isPremium ? .green : .red)
                 }
                 Toggle("本機開發者強制解鎖", isOn: $subscription.devOverride)
+                Toggle("本機：設定頁顯示「搶先試玩」磚頭小鎮", isOn: $phoneTownOptIn)
             } header: {
                 sectionHeader("訂閱", icon: "crown.fill", color: .green)
             } footer: {

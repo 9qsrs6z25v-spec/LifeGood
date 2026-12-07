@@ -115,12 +115,23 @@ const msgs = page => page.evaluate(() => window.__msgs.slice());
 
   // P8〔離開〕：先送一份 saveTown（含位置），最後一則是 close
   await page.evaluate(() => brickTown.teleport(5, 7));
+  await page.waitForTimeout(400);   // 傳送那一次排著的存檔先過
+  // 真的走 1.5 秒（走路時每 3 秒才存一次位置），一停就按〔離開〕：送出去的要是現在的位置，不是走路一開始存的那個
+  const start = await page.evaluate(() => brickTown.getPlayer());
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(1500);
+  await page.keyboard.up('KeyW');
+  const want = await page.evaluate(() => brickTown.getPlayer());
   const before = (await msgs(page)).length;
   await page.tap('[data-testid=btn-leave]');
   await page.waitForTimeout(200);
   const after = (await msgs(page)).slice(before);
   const last = after[after.length - 1], prev = after[after.length - 2];
-  check('P8 leave: flushes saveTown with the position, then posts close', last && last.type === 'close' && prev && prev.type === 'saveTown' && prev.town.player && Number.isFinite(prev.town.player.x), after.map(m => m.type));
+  check('P8 leave: flushes saveTown with the CURRENT position, then posts close',
+    Math.hypot(want.x - start.x, want.z - start.z) > 1 &&
+    last && last.type === 'close' && prev && prev.type === 'saveTown' && prev.town.player &&
+    Math.hypot(prev.town.player.x - want.x, prev.town.player.z - want.z) < 0.3,
+    { walked: Math.hypot(want.x - start.x, want.z - start.z), types: after.map(m => m.type), sent: prev && prev.town && prev.town.player, want: { x: want.x, z: want.z } });
 
   // P9 還不能存的時候〔離開〕只送 close
   await page.evaluate(r => lgTown.setData({ v: 1, expenses: r, canSave: false }), ROWS);

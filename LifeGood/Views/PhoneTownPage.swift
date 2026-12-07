@@ -18,8 +18,20 @@ import StoreKit
 // MARK: - 入口：只有開發版、TestFlight 看得到
 
 /// 這支 App 是不是 Xcode 裝的開發版或 TestFlight 版。第一次用到時查一次（App Store 的 AppTransaction）；查不到就當成不是。
+/// 送審時 App Review 也是 sandbox 環境、分不出跟 TestFlight 的差別：所以 TestFlight 版還要這支手機自己在管理控制台
+/// （關於連點、要密碼）打開 optInKey 才看得到入口；Xcode 開發版不用。
 final class PhoneTownGate: ObservableObject {
     static let shared = PhoneTownGate()
+    /// 管理控制台的本機開關（UserDefaults.standard；不同步、不進備份）
+    static let optInKey = "phone.town.optIn"
+
+    static var isDebugBuild: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
 
     @Published private(set) var isAvailable: Bool
 
@@ -57,23 +69,28 @@ final class PhoneTownGate: ObservableObject {
 /// 放在 SettingsView 的「靈動島今日行程／桌面小工具／Apple Watch」那一組裡（List 那一層維持 10 個子項）
 struct PhoneTownSettingsBlock: View {
     @ObservedObject private var gate = PhoneTownGate.shared
+    @AppStorage(PhoneTownGate.optInKey) private var optIn = false
     @State private var showTown = false
 
+    /// Xcode 開發版：直接看得到；TestFlight 版：還要打開管理控制台的本機開關；App Store 版：看不到
+    private var shows: Bool { gate.isAvailable && (PhoneTownGate.isDebugBuild || optIn) }
+
     var body: some View {
-        if gate.isAvailable {
+        if shows {
             Section {
                 Button {
                     showTown = true
                 } label: {
                     PhoneTownSettingsRow()
                 }
+                // 掛在這一列上（掛在整個 Section 會分到標題、內容、說明三個地方）
+                .fullScreenCover(isPresented: $showTown) {
+                    PhoneTownPage().appStores()
+                }
             } header: {
                 Text("搶先試玩")
             } footer: {
                 Text("只有 TestFlight 或 Xcode 裝的版本看得到。磚頭照變動支出換算，只在這支手機上算、只存在這支手機，跟電腦版的小鎮是分開的；畫面上只有磚頭數，沒有金額。")
-            }
-            .fullScreenCover(isPresented: $showTown) {
-                PhoneTownPage().appStores()
             }
         }
     }
@@ -158,6 +175,8 @@ struct PhoneTownPage: View {
             PhoneTownWebView(bridge: bridge)
                 // 頁面自己用 env(safe-area-inset-*) 讓開瀏海和底部（viewport-fit=cover）；鍵盤出來時照常縮（取名字要打字）
                 .ignoresSafeArea(.container)
+                // 深色模式時狀態列是白字、天空是淺藍：收起來（頁面自己用 env(safe-area-inset-top) 讓開瀏海）
+                .statusBarHidden(true)
                 .background(Color(red: 0.80, green: 0.92, blue: 1.0).ignoresSafeArea())
                 .overlay(alignment: .topLeading) { fallbackClose }
         }
@@ -198,6 +217,9 @@ struct PhoneTownPage: View {
         bridge.onOpenPage = { page in
             modeBinding.wrappedValue = AppMode.expense.rawValue
             featureBinding.wrappedValue = page.rawValue
+            // 設定頁是 MainTabView 的 isSettingsActive：appMode 本來就是「記帳」時 onChange(of: appMode) 不會跑、
+            // 關掉小鎮後還停在設定。換 routeToken，主畫面就把設定頁關掉（同小工具、交接提醒的做法）
+            DeepLinkRouter.shared.markRoute()
             close()
         }
         bridge.onClose = {
@@ -299,6 +321,8 @@ final class PhoneTownBridge: NSObject, ObservableObject, WKNavigationDelegate, W
     private var rows: [[Any]] = []
     /// 存的那份讀得懂（或還沒有）才可以存；讀不懂的不蓋掉（可能是比較新的版本存的）
     private var canSave = false
+    /// 網頁那一邊被系統收掉後重新載入過幾次（最多兩次，不會一直重來）
+    private var reloads = 0
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -414,6 +438,21 @@ final class PhoneTownBridge: NSObject, ObservableObject, WKNavigationDelegate, W
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         nil
     }
+
+    /// 網頁那一邊被系統收掉（在背景太久、記憶體不夠）：畫面變空白、頁面上的〔離開〕也不見了。
+    /// WebKit 自己的重新載入會被上面擋掉，所以先給原生的〔關閉〕，再用存著的最新那份小鎮重新載入
+    ///（不能沿用一開始放進去的那份：這次蓋的店、鋪的路會被舊的蓋掉）。重新 ready 之後原生〔關閉〕會再收起來。
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ready = false
+        needsNativeClose = true
+        reloads += 1
+        guard reloads <= 2 else { return }
+        let saved = PhoneTownStore.load()
+        canSave = saved.canSave
+        content.removeAllUserScripts()
+        content.addUserScript(WKUserScript(source: Self.seed(saved.town), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        load()
+    }
 }
 
 // MARK: - 存讀（UserDefaults.standard 的 phone.town.state；只有這支手機）
@@ -423,8 +462,9 @@ enum PhoneTownStore {
 
     /// 存的那份：讀得懂就給頁面；沒有＝空的小鎮、可以存；有但讀不懂＝空的小鎮、不准存（不蓋掉，可能是比較新的版本存的）
     static func load() -> (town: [String: Any]?, canSave: Bool) {
-        guard let raw = UserDefaults.standard.dictionary(forKey: key) else { return (nil, true) }
-        guard let town = PhoneTownSave.clean(raw) else { return (nil, false) }
+        guard let stored = UserDefaults.standard.object(forKey: key) else { return (nil, true) }
+        // 不是字典（以後的版本換了存法）、或驗不過：都當成讀不懂，不蓋掉
+        guard let raw = stored as? [String: Any], let town = PhoneTownSave.clean(raw) else { return (nil, false) }
         return (town, true)
     }
 

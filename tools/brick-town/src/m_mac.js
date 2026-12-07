@@ -81,9 +81,10 @@ store.write = function (s) {
   macPost({ type: 'saveTown', town });
   return true;
 };
-// [第 11 版] 手機〔離開〕：位置剛變也馬上送一次（不等 10 秒），再請 App 關掉這頁
+// [第 11 版] 手機〔離開〕：位置剛變也馬上送一次（不等 10 秒），再請 App 關掉這頁。
+// 用 saveNow：先把現在的位置抄進 state、清掉排著的那次存檔，再交給 store.write（直接 write 會送出幾秒前的位置）
 function macLeave() {
-  if (state && macCanSave) { macLastTown = ''; macLastAt = -1e9; store.write(state); }
+  if (state && macCanSave) { macLastTown = ''; macLastAt = -1e9; saveNow(); }
   macPost({ type: 'close' });
 }
 // App 說還不能存的時候不能蓋、不能鋪、不能圈（蓋了存不起來，下次打開就不見了）

@@ -66,6 +66,7 @@ fileprivate struct MacTownMissing: View {
 }
 
 /// 換磚頭用的最少資料：變動支出、有分類、金額大於 0；照日期、再照 id 排（網頁照這個順序累積零頭）
+/// [v25.657] 手機版 PhoneTownRows（LifeGood/Views/PhoneTownPage.swift）照抄這裡，改一邊要改另一邊
 enum MacTownRows {
     static func make(_ list: [Expense], split: MacSplitIndex) -> [[Any]] {
         let rows = list.filter { e in
@@ -252,6 +253,7 @@ final class MacTownBridge: NSObject, ObservableObject, WKNavigationDelegate, WKU
 /// [v25.653 mac9] 小鎮進度（mac.game.state.<雜湊> 裡的 "town"）：只留白名單欄位、每個值都驗範圍；有一項不對整包不收（nil）。
 /// 存之前（網頁送來）、讀出來（本機那份）都過這一關；網頁讀回去時還會照網頁的規則（地、格子、店不能疊）再整包驗一次。
 /// 沒有金額、帳的 id、人名（店名是使用者在小鎮裡自己取的字）。
+/// [v25.657] 手機版 PhoneTownSave（LifeGood/Views/PhoneTownPage.swift）照抄這裡；小鎮檔兩邊共用，改一邊要改另一邊
 enum MacTownSave {
     /// 15 種磚頭（14 類＋朋友磚頭）的 id；交通磚頭不能蓋店
     static let brickIDs: [String] = ["food", "transportation", "vehicle", "stock", "realEstate", "tax", "taxSaving",
