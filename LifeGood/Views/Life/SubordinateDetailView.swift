@@ -6106,12 +6106,13 @@ struct SubordinateItemCard: View {
         var id: String { "\(meetingId.uuidString)_\(scheduledDate?.timeIntervalSince1970 ?? -1)" }
     }
 
+    // [v25.656] 固定西曆：手機設民國曆時，卡片和分享出去的圖、文字不能印 115 年
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d (E) HH:mm"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d (E) HH:mm"; return f
     }()
     private func fmt(_ d: Date) -> String { Self.dateFmt.string(from: d) }
     private static let dateOnlyFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d (E)"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d (E)"; return f
     }()
     /// 有設定時間（非午夜 00:00）才顯示時分，否則僅顯示日期。
     private func fmtDue(_ d: Date) -> String {
@@ -6121,8 +6122,9 @@ struct SubordinateItemCard: View {
 
     // MARK: - 分享為圖片
 
+    // [v25.656] 檔名的時間也固定西曆（同 PagedImageExporter）
     private static let stampFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "yyyyMMdd_HHmm"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd_HHmm"; return f
     }()
 
     /// 把卡片內容渲染成 JPG 並開啟系統分享面板（對齊 TalentMatrixView.exportJPG 既有寫法）。
@@ -6193,8 +6195,8 @@ struct SubordinateItemCard: View {
             let live = liveTask(refSubId, snap)
             holder = live.0
             f.dereliction = live.1.isDereliction
-            // 圖片卡會畫「任務分數」那一列；文字版沒有
-            f.taskScore = isImage
+            // [v25.656] 圖片卡不再畫「任務分數」那一列（文字版本來就沒有）→ 提醒也不再提分數
+            f.taskScore = false
         case .meeting(let refSubId, let snap):
             let live = liveMeeting(refSubId, snap)
             holder = live.0
@@ -6601,7 +6603,10 @@ struct SubordinateItemCard: View {
             // [v25.591 轉組織 v1a-2] 改叫 previewLine(task:)（兼任分身照 sideRoleLink.taskId）。要退回這一件：改回 previewLine(itemId: t.id, …)
             OrgMoveReceivedPreviewLine(text: OrgMoveCardData.previewLine(task: t, holderId: subId, hidden: forExport))
             // [v25.331] 卡片補顯示任務分數：編輯頁改了分數，卡片原本完全沒地方看得到
-            field("任務分數", taskScoreText(t))
+            // [v25.656] 匯出圖片不畫分數（分數、考評不進分享圖）；畫面上照樣看得到
+            if !forExport {
+                field("任務分數", taskScoreText(t))
+            }
             if let info = cardEquipmentInfo(t.equipmentLink) {
                 field("來源機台", info.name + (info.system.isEmpty ? "" : "（\(info.system)）"))
             }

@@ -73,7 +73,7 @@ struct SubordinateEquipmentSection: View {
     }
 
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d"; return f
     }()
 
     /// [v25.593 轉組織 v2] 已轉出的人卡片唯讀為主：不給〔新增機台〕〔選取現有機台〕（不再交新的事；已經有的機台照樣點得開、改得到）。
@@ -396,7 +396,7 @@ struct EquipmentRetiredFold: View {
     }
 
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d"; return f
     }()
 }
 
@@ -493,10 +493,10 @@ struct SubordinateEquipmentTimelineSection: View {
     }
 
     private static let dateTimeFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d HH:mm"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d HH:mm"; return f
     }()
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d"; return f
     }()
     private func fmt(_ e: TimelineEntry) -> String {
         // 警報與有標階段的 PM（停機/復機）帶時間，同日順序才分得出來
@@ -1492,6 +1492,8 @@ struct EquipmentDetailCard: View {
     @State private var personTarget: EquipmentJump?
     /// [v25.650] 時間軸只看這台（不列上下游機台掛的任務／報告／會議）；這台記住、不同步
     @AppStorage("equipment.timelineOnlyThis") private var timelineOnlyThis = false
+    /// [v25.656] 右上「…」▸〔匯出圖片…〕〔匯出文字…〕→ 選項頁（EquipmentExport.swift）
+    @State private var exportRequest: SubExportRequest?
 
     /// 明確寫出初始化：本型別有 private @State，且被 OrganizationView 跨檔案建立
     init(equipmentId: UUID) {
@@ -1503,10 +1505,10 @@ struct EquipmentDetailCard: View {
     }
 
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d"; return f
     }()
     private static let dateTimeFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d HH:mm"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d HH:mm"; return f
     }()
 
     var body: some View {
@@ -1540,11 +1542,12 @@ struct EquipmentDetailCard: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("關閉") { dismiss() } }
+                // [v25.656] 右上只留兩格（iPhone SE／mini 放三顆會擠到標題）：「…」收匯出和複製，〔編輯〕照舊
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("複製") { showDuplicate = true }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("編輯") { showEditor = true }.bold()
+                    HStack(spacing: 16) {
+                        moreMenu
+                        Button("編輯") { showEditor = true }.bold()
+                    }
                 }
             }
             .sheet(isPresented: $showEditor) {
@@ -1586,7 +1589,36 @@ struct EquipmentDetailCard: View {
                 }
                 .appStores()
             }
+            // [v25.656] 匯出圖片／文字的選項頁。時間軸跟畫面同一份（exportLines，在這個檔案最後面）
+            .sheet(item: $exportRequest) { req in
+                EquipmentExportSheet(equipmentId: equipmentId, initialFormat: req.format,
+                                     startOnlyThis: timelineOnlyThis,
+                                     makeLines: { eq in exportLines(eq) })
+                    .appStores()
+            }
         }
+    }
+
+    // MARK: [v25.656] 右上「…」
+
+    /// 〔匯出圖片…〕〔匯出文字…〕／〔複製這台設備…〕（原本右上的〔複製〕收進來）
+    private var moreMenu: some View {
+        Menu {
+            // [v25.614] 選單收起來那一輪先過，下一輪才開（照 StockLedgerCard.addLater）
+            Button { DispatchQueue.main.async { exportRequest = SubExportRequest(format: .image) } } label: {
+                Label("匯出圖片…", systemImage: "photo")
+            }
+            Button { DispatchQueue.main.async { exportRequest = SubExportRequest(format: .text) } } label: {
+                Label("匯出文字…", systemImage: "text.alignleft")
+            }
+            Divider()
+            Button { DispatchQueue.main.async { showDuplicate = true } } label: {
+                Label("複製這台設備…", systemImage: "plus.square.on.square")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("更多")
     }
 
     // MARK: 標頭
@@ -2204,7 +2236,7 @@ struct AlarmResponseDisclosure: View {
     @State private var expanded = false
 
     private static let doneFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW")
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW")
         f.dateFormat = "yyyy/M/d HH:mm"; return f
     }()
 
@@ -2621,7 +2653,7 @@ struct EquipmentTaskCard: View {
     }
 
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "M/d"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "M/d"; return f
     }()
 
     // MARK: 取資料
@@ -3171,5 +3203,54 @@ struct EquipmentMultiPicker: View {
             parts.append(n)
         }
         return parts.isEmpty ? "未填系統別" : parts.joined(separator: "・")
+    }
+}
+
+// MARK: - [v25.656] 機台詳情匯出：時間軸跟畫面同一份
+//
+// 匯出（EquipmentExport.swift）的時間軸要跟畫面一模一樣：同一個 entries(_:)、同樣的排序、上下游、同一筆只列一次。
+// entries 是 private，只有同一個檔案裡的 extension 叫得到，所以在這裡轉一手。
+// 只交原始值：日期是 Date、不是畫面排好的字串（畫面的 DateFormatter 以前沒固定西曆）；
+// 明細（內容、處理措施、完成時間…）由匯出那邊用 id 回查原始資料自己組，缺失、一對一、空欄位也在那邊篩。
+// 改這裡的欄位時，EquipmentExport.swift 要一起改。
+
+/// 匯出用的一列時間軸（只有原始值）
+struct EqXLine {
+    enum Kind { case pm, alarm, task, report, meeting }
+    /// PM／警報／任務／報告／會議自己的 id（匯出那邊用來回查原始資料）
+    let id: UUID
+    let kind: Kind
+    /// 畫面排序用的日期：PM、警報＝發生時間；任務＝截止日，沒有就任務日期；報告、會議＝它自己的日期
+    let date: Date
+    /// 畫面那一列的主文字：PM 內容、警報內容、主題（主題空的已經是「未命名任務／報告／會議」）
+    let text: String
+    /// 警報才有：距離它之前最近一次 PM 幾天（跟畫面同一個算法：精確時間差）
+    let daysSincePM: Int?
+    /// PM 才有：停機／完成復機；nil＝沒標階段的舊 PM（畫面寫「PM 保養」）
+    let phase: PMPhase?
+    /// 任務／報告／會議才有：負責人名字（空的已經是「未命名部屬」）
+    let owner: String?
+    let isDone: Bool
+    /// 掛在直接上下游機台上的才有：那台的名字與方向
+    let sourceName: String?
+    let sourceDirection: EquipmentLinkDirection?
+}
+
+extension EquipmentDetailCard {
+    /// 匯出用：跟畫面同一份時間軸（全部，含上下游；範圍、期間、隱私規則由匯出那邊篩）
+    func exportLines(_ eq: ManagedEquipment) -> [EqXLine] {
+        entries(eq).map { e in
+            let k: EqXLine.Kind
+            switch e.kind {
+            case .pm: k = .pm
+            case .alarm: k = .alarm
+            case .task: k = .task
+            case .report: k = .report
+            case .meeting: k = .meeting
+            }
+            return EqXLine(id: e.id, kind: k, date: e.date, text: e.text, daysSincePM: e.daysSincePM,
+                           phase: e.phase, owner: e.owner, isDone: e.isDone,
+                           sourceName: e.sourceName, sourceDirection: e.sourceDirection)
+        }
     }
 }
