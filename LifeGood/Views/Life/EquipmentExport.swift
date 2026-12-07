@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 // MARK: - [v25.656] 機台詳情匯出（圖片＋文字）
 //
@@ -90,7 +91,7 @@ struct EquipmentExportSheet: View {
         _onlyThis = State(initialValue: startOnlyThis)
     }
 
-    // MARK: 外層（修飾器分層，每層各自型別檢查；提醒和失敗的 alert 掛在不同層）
+    // MARK: 外層（修飾器分層，每層各自型別檢查；分享前提醒和「圖片出不來」的 alert 掛在不同層）
 
     var body: some View {
         shareLayer
@@ -1364,8 +1365,9 @@ private enum EquipmentExportComposer {
         if picked.isDisjoint(with: EqXSection.standalone) {
             return (false, "警報處理回報、明細、備註要先勾「機台時間軸」")
         }
-        let any: Bool = m.has(.board) || m.noteWritten || m.timelineWritten || m.relationsWritten || m.tasksWritten
-        if !any { return (false, "這段期間沒有東西可以匯出") }
+        let writesSomething: Bool = m.has(.board) || m.noteWritten || m.timelineWritten
+            || m.relationsWritten || m.tasksWritten
+        if !writesSomething { return (false, "這段期間沒有東西可以匯出") }
         return (true, "")
     }
 
@@ -1835,7 +1837,7 @@ private struct EqXTextRow: View {
 
 // MARK: - 選項頁的小零件（照 SubordinateExportSheet.swift 的 XSheet*，那些是 private，複製一份換 EqX 前綴；全部系統色）
 
-/// 出圖失敗、部分張數出不來的說明
+/// 圖片一張都出不來、部分張數出不來的說明
 private struct EqXNote: Identifiable {
     let id = UUID()
     let title: String
