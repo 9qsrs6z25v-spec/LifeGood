@@ -1534,7 +1534,8 @@ struct EquipmentDetailCard: View {
                     }
                 } else {
                     // 機台已被刪除（例如編輯表單裡刪除）→ 自動關閉卡片
-                    Color.clear.onAppear { dismiss() }
+                    // [v25.656] 匯出選項頁開著時先不關：讓選項頁跳「這台機台已經不在了」，按〔好〕關掉之後（onDismiss）才關卡片
+                    Color.clear.onAppear { if exportRequest == nil { dismiss() } }
                 }
             }
             .background(Color(.systemGroupedBackground))
@@ -1590,7 +1591,7 @@ struct EquipmentDetailCard: View {
                 .appStores()
             }
             // [v25.656] 匯出圖片／文字的選項頁。時間軸跟畫面同一份（exportLines，在這個檔案最後面）
-            .sheet(item: $exportRequest) { req in
+            .sheet(item: $exportRequest, onDismiss: { if equipment == nil { dismiss() } }) { req in
                 EquipmentExportSheet(equipmentId: equipmentId, initialFormat: req.format,
                                      startOnlyThis: timelineOnlyThis,
                                      makeLines: { eq in exportLines(eq) })
