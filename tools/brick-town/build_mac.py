@@ -8,7 +8,8 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(D, 'mac_out', 'BrickTow
 src = lambda n: open(os.path.join(D, 'src', n), encoding='utf-8').read()
 head = src('head.html')
 head = head.replace('--font: "Noto Sans TC", ', '--font: -apple-system, ')
-lines = [l for l in head.split('\n') if 'fonts.googleapis.com' not in l and 'fonts.gstatic.com' not in l and 'data-testid="hud-badge"' not in l]
+# viewport 只留檔頭那一個（手機要 maximum-scale=1、user-scalable=no：雙指是轉鏡頭，不是放大網頁）
+lines = [l for l in head.split('\n') if 'fonts.googleapis.com' not in l and 'fonts.gstatic.com' not in l and 'data-testid="hud-badge"' not in l and 'name="viewport"' not in l]
 head = '\n'.join(lines).replace('試玩版・假資料', '')
 js = ''.join(src(n) for n in ['a_core.js', 'b_world.js', 'c_play.js', 'd_ui.js', 'f_inside.js', 'g_games.js', 'e_main.js', 'm_mac.js'])
 js = js.replace('console.info(', 'void (').replace('其他', '\\u5176\\u4ed6')

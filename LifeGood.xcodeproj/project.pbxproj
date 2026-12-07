@@ -120,6 +120,7 @@
 		A01B000001000008 /* AddExpenseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000008 /* AddExpenseView.swift */; };
 		A01B000001000009 /* ChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000009 /* ChartView.swift */; };
 		A01B00000100000D /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100000D /* SettingsView.swift */; };
+		A01B000001001695 /* PhoneTownPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001695 /* PhoneTownPage.swift */; };
 		A01B00000100001B /* Income.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001B /* Income.swift */; };
 		A01B00000100001C /* IncomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001C /* IncomeView.swift */; };
 		A01B00000100001D /* AddIncomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001D /* AddIncomeView.swift */; };
@@ -497,6 +498,7 @@
 		A01B000005000049 /* MacGameYear.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000005000049 /* MacGameYear.swift */; };
 		A01B000006000001 /* MacTownPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000006000001 /* MacTownPage.swift */; };
 		A01B000006000002 /* BrickTown.html in Resources */ = {isa = PBXBuildFile; fileRef = A01A000006000002 /* BrickTown.html */; };
+		A01B000001001696 /* BrickTown.html in Resources */ = {isa = PBXBuildFile; fileRef = A01A000006000002 /* BrickTown.html */; };
 		A01B000005000004 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A01A000005000004 /* Assets.xcassets */; };
 		A01B000005000050 /* Expense.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000002 /* Expense.swift */; };
 		A01B000005000051 /* Income.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001B /* Income.swift */; };
@@ -623,6 +625,7 @@
 		A01A000001000008 /* AddExpenseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddExpenseView.swift; sourceTree = "<group>"; };
 		A01A000001000009 /* ChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartView.swift; sourceTree = "<group>"; };
 		A01A00000100000D /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A01A000001001695 /* PhoneTownPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTownPage.swift; sourceTree = "<group>"; };
 		A01A00000100001B /* Income.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Income.swift; sourceTree = "<group>"; };
 		A01A00000100001C /* IncomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncomeView.swift; sourceTree = "<group>"; };
 		A01A00000100001D /* AddIncomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddIncomeView.swift; sourceTree = "<group>"; };
@@ -1323,6 +1326,7 @@
 				A01A00000100001C /* IncomeView.swift */,
 				A01A00000100001D /* AddIncomeView.swift */,
 				A01A00000100000D /* SettingsView.swift */,
+				A01A000001001695 /* PhoneTownPage.swift */,
 				A01A000079000038 /* AdminConsoleView.swift */,
 				A01A00000100003D /* PaywallView.swift */,
 				A01A000001000043 /* EInvoiceSetupView.swift */,
@@ -1819,6 +1823,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A01B000001001696 /* BrickTown.html in Resources */,
 				A01B00000100000B /* Preview Assets.xcassets in Resources */,
 				A01B00000100000A /* Assets.xcassets in Resources */,
 			);
@@ -1912,6 +1917,7 @@
 				A01B000001000008 /* AddExpenseView.swift in Sources */,
 				A01B000001000009 /* ChartView.swift in Sources */,
 				A01B00000100000D /* SettingsView.swift in Sources */,
+				A01B000001001695 /* PhoneTownPage.swift in Sources */,
 				A01B00000100000E /* AppMode.swift in Sources */,
 				A01B00000100000F /* FinanceModels.swift in Sources */,
 				A01B000001000010 /* FinanceStore.swift in Sources */,
@@ -2555,7 +2561,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1409;
+				CURRENT_PROJECT_VERSION = 1410;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -2576,7 +2582,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.656;
+				MARKETING_VERSION = 25.657;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -2620,7 +2626,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1409;
+				CURRENT_PROJECT_VERSION = 1410;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -2635,7 +2641,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.656;
+				MARKETING_VERSION = 25.657;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;

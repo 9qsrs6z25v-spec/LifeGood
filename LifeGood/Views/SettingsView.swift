@@ -363,6 +363,8 @@ struct SettingsView: View {
                     }
                     // [手錶 v1] 桌面小工具後面接「Apple Watch」（同一組，List 這一層子項數不變）
                     watchBlock
+                    // [v25.657 第 11 版] 搶先試玩：手機的磚頭小鎮（只有 TestFlight／Xcode 裝的看得到；同一組，List 這一層子項數不變）
+                    PhoneTownSettingsBlock()
                 }
                 disclosureBlock("資料統計", icon: "chart.bar.fill", color: .orange, isExpanded: $dataStatsExpanded) {
                     dataStatsSection
