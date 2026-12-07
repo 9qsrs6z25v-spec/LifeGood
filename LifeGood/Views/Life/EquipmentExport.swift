@@ -1042,6 +1042,8 @@ private enum EquipmentExportComposer {
         if wantDetails {
             var agenda: [EqXAgenda] = []
             for item in mt.allItems {
+                // 期間只切做完的：做完的議程看完成那一天（舊資料沒有完成時間就看這場會議的日子）；還沒做完的不管期間都列
+                if item.isCompleted && !p.keeps(item.completedAt ?? line.date) { continue }
                 let c: String = SubExportComposer.trim(item.content)
                 let itemNote: String = wantNotes ? SubExportComposer.trim(item.note) : ""
                 if !itemNote.isEmpty { hasNote = true }
