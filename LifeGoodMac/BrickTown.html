@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <!-- LifeGood 電腦版「磚頭小鎮」：由 scratchpad 的 town3d/src 組成（build_mac.py），不要直接改這個檔。
      內嵌 three.js r149（MIT 授權，授權全文在檔案最後）。 -->
 <title>磚頭小鎮</title>
@@ -358,7 +358,6 @@ details.more > .blist { margin-top: 6px; }
 .reduce-motion *, .reduce-motion *::before, .reduce-motion *::after {
   animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 </style>
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <div id="app">
   <canvas id="scene" tabindex="0" aria-label="磚頭小鎮 3D 畫面"></canvas>
   <div id="hud">
@@ -6926,8 +6925,12 @@ else boot();
 //   庫存＝照帳算出來的 − 用掉的（最少 0；刪帳讓算出來的變少時不拆店）。App 說還不能存（canSave 不是 true）時不能蓋、不能鋪、不能圈。
 // • 走到便利商店／超市／公司 → 請 App 打開原生的記帳表單；帳本按鈕 → 回到 App 的變動支出頁。
 // • 畫面上只有磚頭數，不出現金額、品項、人名；不印 console。
+// • [第 11 版] 手機 App 也用這一份：App 在頁面開始前放 window.__lgPhone = true → 文字換成手機的說法、右上多一個〔離開〕
+//   （先把小鎮進度送出去，再送 close 請 App 關掉這頁）。訊息跟電腦版一樣，只多 close 一種。
 // =====================================================================
 const MAC_RATE = 500;
+const MAC_PHONE = window.__lgPhone === true;
+const MAC_HERE = MAC_PHONE ? '這支手機' : '這台 Mac';
 const macSent = [];   // 測試用：沒有 App 的訊息通道時，送出的訊息記在這裡
 function macPost(msg) {
   try {
@@ -6996,6 +6999,11 @@ store.write = function (s) {
   macPost({ type: 'saveTown', town });
   return true;
 };
+// [第 11 版] 手機〔離開〕：位置剛變也馬上送一次（不等 10 秒），再請 App 關掉這頁
+function macLeave() {
+  if (state && macCanSave) { macLastTown = ''; macLastAt = -1e9; store.write(state); }
+  macPost({ type: 'close' });
+}
 // App 說還不能存的時候不能蓋、不能鋪、不能圈（蓋了存不起來，下次打開就不見了）
 const macDoAction = doAction;
 doAction = function (name, ...args) {
@@ -7061,11 +7069,11 @@ function openDoor(id) {
   else enterShop(id);   // [第 10 版] 自己蓋的店：走進去（店家卡在櫃台；保齡球館、棒球場、撞球館、KTV 裡面有小遊戲）
 }
 function openHome() {
-  openSheet({ kind: 'info', title: '家', body: [para('這裡之後會用來看固定支出：房租、水電、保險、訂閱⋯⋯現在可以在左邊的「固定支出」看。')],
+  openSheet({ kind: 'info', title: '家', body: [para('這裡之後會用來看固定支出：房租、水電、保險、訂閱⋯⋯' + (MAC_PHONE ? '現在可以在 App 的固定支出看。' : '現在可以在左邊的「固定支出」看。'))],
     actions: [closeBtn('知道了'), btn('打開固定支出', { tid: 'go-fixed', onclick: () => { closeSheet(); macPost({ type: 'openPage', page: 'fixed' }); } }, 'pri')], focus: 'panel' });
 }
 function openPost() {
-  openSheet({ kind: 'info', title: '郵局', body: [para('這裡之後會用來看「誰還欠我」。現在可以在左邊的變動支出下面看。')], actions: [closeBtn('知道了')], focus: 'panel' });
+  openSheet({ kind: 'info', title: '郵局', body: [para('這裡之後會用來看「誰還欠我」。' + (MAC_PHONE ? '現在可以在 App 裡點開有分帳的那一筆，按〔看誰還欠我〕。' : '現在可以在左邊的變動支出下面看。'))], actions: [closeBtn('知道了')], focus: 'panel' });
 }
 function openLedger() { macPost({ type: 'openPage', page: 'variable' }); }
 
@@ -7082,7 +7090,7 @@ function openBricks() {
   openSheet({ kind: 'bricks', title: '磚頭庫存', sub: '變動支出照金額換磚頭，每一類各自累積；別人請客的那頓換朋友磚頭', body: [h('div', { class: 'blist' }, rows)], actions: [closeBtn()], focus: 'panel' });
 }
 
-// ---------------- 設定（Mac 版：聲音、減少動態效果、視角；跟小鎮一起存在這台 Mac） ----------------
+// ---------------- 設定（Mac／手機：聲音、減少動態效果、視角；跟小鎮一起存在這台裝置） ----------------
 function openSettings() {
   const sw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(state.settings.sound), tid: 'sound-toggle' }, h('span', { class: 'tr' }), h('span', { text: state.settings.sound ? '聲音開著' : '聲音關著' }));
   sw.addEventListener('click', () => {
@@ -7099,18 +7107,28 @@ function openSettings() {
   const body = [
     h('div', { class: 'set-sec' }, h('h3', { text: '聲音' }), sw),
     h('div', { class: 'set-sec' }, h('h3', { text: '減少動態效果' }), motions),
-    h('div', { class: 'set-sec' }, h('h3', { text: '視角' }), views, para('第一人稱看不到自己，地上的框和提示列照樣會出現。也可以按 V 鍵切換。', { class: 'note' })),
+    h('div', { class: 'set-sec' }, h('h3', { text: '視角' }), views, para('第一人稱看不到自己，地上的框和提示列照樣會出現。' + (MAC_PHONE ? '' : '也可以按 V 鍵切換。'), { class: 'note' })),
     // [第 10 版] 店裡的小遊戲：不用先蓋，直接走進場館玩（不存、不改小鎮）
     h('div', { class: 'set-sec' }, h('h3', { text: '店裡的小遊戲' }),
       para('不用先蓋，直接走進場館玩一玩；從出口出來會回到原本的地方，小鎮不會改到。自己蓋的保齡球館、棒球場、撞球館、KTV 走進去也能玩。', { class: 'note' }),
       h('div', { class: 'row-btns' }, [['bowling', '保齡球館'], ['stadium', '棒球場（打擊練習）'], ['billiards', '撞球館'], ['ktv', 'KTV（唱歌）']].map(([k, t]) => btn(t, { tid: 'try-' + k, onclick: () => { closeSheet(); tryVenue(k); } })))),
-    para('磚頭只在這台 Mac 上算，不會上傳；蓋的店、鋪的路、圈的地也只存在這台 Mac。', { class: 'fine' }),
+    para('磚頭只在' + MAC_HERE + '上算，不會上傳；蓋的店、鋪的路、圈的地也只存在' + MAC_HERE + (MAC_PHONE ? '（跟電腦版的小鎮是分開的）。' : '。'), { class: 'fine' }),
   ];
   openSheet({ kind: 'settings', title: '設定', body, actions: [closeBtn()], focus: 'panel' });
 }
 
 // 電腦版走進去的場館用一般名字（不寫「示範」）
 TRY_VENUES.bowling[0] = '保齡球館'; TRY_VENUES.stadium[0] = '棒球場'; TRY_VENUES.billiards[0] = '撞球館'; TRY_VENUES.ktv[0] = 'KTV';
+
+// [第 11 版] 手機：右上按鈕最上面加〔離開〕
+if (MAC_PHONE) {
+  const col = document.querySelector('#hud-tr .hud-btns');
+  if (col) {
+    const b = h('button', { class: 'hud-btn', type: 'button', id: 'btn-leave', tid: 'btn-leave', text: '離開' });
+    b.addEventListener('click', () => macLeave());
+    col.insertBefore(b, col.firstChild);
+  }
+}
 
 // App 收到 ready 才把資料傳進來（boot 的 DOMContentLoaded 在前面先註冊，所以先跑完）
 document.addEventListener('DOMContentLoaded', () => { setTimeout(() => macPost({ type: 'ready', ok: !!renderer }), 0); });
