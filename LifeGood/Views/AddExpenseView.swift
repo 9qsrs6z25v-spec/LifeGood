@@ -326,7 +326,7 @@ struct AddExpenseView: View {
     @State private var invoiceAITask: Task<Void, Never>?
     /// 這張表單掃過發票：備註欄之後一直顯示（品項摘要、自己打的字都看得到才核對得了）
     @State private var invoiceUsed = false
-    /// onAppear 第一次跑過了：表單上面蓋過全螢幕畫面（掃發票、拍照）再收起來，onAppear 會再跑一次
+    /// onAppear 第一次跑過了：表單上面蓋過全螢幕畫面（掃發票、拍照）再收起來，onAppear 會再跑一次，那次不做
     @State private var didFirstAppear = false
     /// 是否展開所有候選地點（預設僅顯示 20 個）
     @State private var expandedSuggestions: Bool = false
@@ -1045,14 +1045,15 @@ struct AddExpenseView: View {
                                                }))
                 })))
             .onAppear {
+                // [v25.660] 整段只在第一次出現時做：表單上面蓋過全螢幕畫面（掃發票、照片區的拍照）再收起來，
+                // onAppear 會再跑一次——再跑會把 preset 的分類、金額、名稱蓋回去（使用者改過的、掃發票帶的都不見）、
+                // 編輯時重新載入那一筆（剛拍的照片不見）、把拉滿的表單縮回半屏、把「沒被動過」的基準換成改過的值
+                guard !didFirstAppear else { return }
+                didFirstAppear = true
                 loadEditing()
                 applyPreset()
                 applyLastPayment()
                 focusAmountIfRequested()
-                // [v25.660] 下面兩件只在第一次出現時做：表單上面蓋過全螢幕畫面（掃發票、拍照）再收起來，
-                // onAppear 會再跑一次——再跑會把拉滿的表單縮回半屏，也會把「沒被動過」的基準換成使用者改過的值
-                guard !didFirstAppear else { return }
-                didFirstAppear = true
                 captureInvoiceBaseline()
                 // 依進階開關決定初始 sheet 高度（須在 loadEditing 後再算，因為它可能會打開進階模式）
                 // [v25.538] 從車子帶進來要直接顯示車輛區的，也一開始就拉滿，不然度數那幾欄在半屏下面看不到
@@ -5835,7 +5836,11 @@ extension AddExpenseView {
         invoiceAITask?.cancel()
         if let scan = invoiceScan, !scan.isDuplicate {
             let f = scan.filled
-            if let a = f.amount, amountText.trimmingCharacters(in: .whitespaces) == a { amountText = "" }
+            if let a = f.amount, amountText.trimmingCharacters(in: .whitespaces) == a {
+                amountText = ""
+                // 幣別還是掃描改的台幣：放回掃之前選的
+                if selectedCurrencyCode == "NT$", let before = f.currencyBefore { selectedCurrencyCode = before }
+            }
             if let d = f.date, date == d, let base = invoiceBaseDate { date = base }
             if let c = f.category, selectedVariableCategory == c, let base = invoiceBaseCategory {
                 selectedVariableCategory = base
@@ -5857,6 +5862,9 @@ extension AddExpenseView {
         // 金額：空的（或還是上一張帶的）才填；幣別一起改回台幣，不然存檔時會乘匯率
         let amountNow = amountText.trimmingCharacters(in: .whitespaces)
         if amountNow.isEmpty || amountNow == previous?.amount {
+            // 掃之前選的幣別記著（✕ 清掉金額時放回去）；換一張時沿用第一張之前的
+            scan.filled.currencyBefore = (previous?.amount != nil && amountNow == previous?.amount)
+                ? (previous?.currencyBefore ?? selectedCurrencyCode) : selectedCurrencyCode
             amountText = String(data.total)
             selectedCurrencyCode = "NT$"
             scan.filled.amount = amountText

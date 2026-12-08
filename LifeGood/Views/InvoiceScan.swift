@@ -551,6 +551,8 @@ enum InvoiceAIRefiner {
 /// 一張發票帶進表單的值（欄位還是這個值＝使用者沒改過：AI、再掃一張可以換掉，✕ 會清回去）
 struct InvoiceFilledValues {
     var amount: String?
+    /// 填金額時把幣別改成台幣，改之前選的是哪一個（✕ 清掉金額時放回去）
+    var currencyBefore: String?
     var date: Date?
     var category: VariableCategory?
     var title: String?
