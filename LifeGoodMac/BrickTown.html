@@ -4928,6 +4928,17 @@ function makeInThemes() { return {
       ib(P, cx, 0, -hd + 0.3, 0.9, 1.6, 0.5, TL.white, 0xF7F9FA, true);
       ib(P, cx, 0.95, -hd + 0.56, 0.42, 0.12, 0.02, TL.paint, 0x2DB3C2); ib(P, cx, 0.8, -hd + 0.56, 0.12, 0.42, 0.02, TL.paint, 0x2DB3C2);
       inPlant(P, -hw + 0.5, -hd + 0.5, true);
+      // [12/9] 補擺設：視力表（北牆左邊，盆栽上面）、飲水機（西南角，候診椅旁）、門口右邊小盆栽
+      const ex = -(hw - 1.2);
+      inBoard(P, 'N', ex, 1.45, 0.62, 0.95, 0x2DB3C2, 0xFFFFFF);
+      for (let k = 0; k < 5; k++) ibw(P, 'N', ex, 2.12 - k * 0.14, -hd + 0.11, 0.36 - k * 0.06, 0.05, 0.02, TL.paint, 0x2B2F3A);
+      const wx = -hw + 0.47, wz = hd - 0.4;
+      ib(P, wx, 0, wz, 0.38, 1.0, 0.36, TL.white, 0xF4F7F8, true);
+      ib(P, wx, 1.0, wz, 0.26, 0.38, 0.26, TL.paint, 0x9FD8F0);
+      ib(P, wx + 0.21, 0.66, wz - 0.06, 0.04, 0.06, 0.06, TL.paint, 0x2DB3C2); ib(P, wx + 0.21, 0.66, wz + 0.06, 0.04, 0.06, 0.06, TL.paint, 0xF28C28);
+      inPlant(P, hw - 0.5, hd - 0.5, false);
+      // 走道鋪一條淡青色長地毯（門口地墊北邊到櫃台前；平的，不擋路）
+      inRug(P, 0, 0.3, 1.2, R.d - 2.4, 0xCDEFF2);
       P.feats.add('beds');
     } },
   social: { floor: TL.plank, floorC: 0xB08D63, wallC: 0xF6EEDC, accent: 0xB39DDB, sign: '#7E6BB5', counterC: 0x8A6A45,
@@ -4960,6 +4971,19 @@ function makeInThemes() { return {
       P.cols.push({ minx: ex - 0.4, maxx: ex + 0.4, minz: ez - 0.15, maxz: ez + 0.45 });
       for (let k = 0; k < R.size + 1; k++) inCrate(P, hw - 0.5, hd - 0.6 - k * 0.7, 0.55);
       if (R.size >= 2) inCrate(P, hw - 0.5, hd - 0.6, 0.45, 0xB88552, 0.55);
+      // [12/9] 補擺設：工作台的椅凳、吊燈、東北角放油漆罐的矮櫃、北牆左邊的時鐘
+      inStool(P, -hw + 1.25, 0.6, 0xBFA98A);
+      inHang(P, -hw + 0.55, 0, 2.05, 0.5, 0.5, 0xFFE2A8);
+      inShelf(P, hw - 0.9, -hd + 0.25, 1.0, 'S', TL.plank, 0x8A6A45, 0.9, 0.4);
+      for (let k = 0; k < 3; k++) {
+        const cx = hw - 1.25 + k * 0.33;
+        ib(P, cx, 0.9, -hd + 0.27, 0.22, 0.26, 0.22, TL.metal, 0xC8CDD6);
+        ib(P, cx, 1.03, -hd + 0.27 + 0.111, 0.16, 0.1, 0.02, TL.paint, IN_COLORS[k]);
+      }
+      const ckx = -(hw - 1.0);
+      ibw(P, 'N', ckx, 2.0, -hd + 0.03, 0.46, 0.46, 0.06, TL.plank, 0x8A6A45);
+      ibw(P, 'N', ckx, 2.04, -hd + 0.07, 0.38, 0.38, 0.02, TL.white, 0xFFFFFF);
+      ibw(P, 'N', ckx, 2.22, -hd + 0.09, 0.03, 0.14, 0.02, TL.paint, 0x2B2F3A); ibw(P, 'N', ckx + 0.075, 2.22, -hd + 0.09, 0.12, 0.03, 0.02, TL.paint, 0x2B2F3A);
       P.feats.add('workbench');
     } },
   vehicle: { floor: TL.concrete, floorC: 0xB8BCC2, wallC: 0xE6E9EE, accent: 0x5D6D7E, sign: '#5D6D7E', counterC: 0x5D6D7E,
@@ -5013,6 +5037,21 @@ function makeInThemes() { return {
       for (let k = 0; k < 2; k++) { ib(P, -2.15 + k * 0.5, 0.83, hd - 1.0, 0.3, 0.25, 0.3, TL.white, 0xFFFFFF); ib(P, -2.15 + k * 0.5, 1.08, hd - 1.0, 0.36, 0.1, 0.36, TL.paint, 0xB5703C); }
       if (R.size >= 2) { ibw(P, 'N', hw - 1.2, 0.55, -hd + 0.04, 1.2, 2.0, 0.06, TL.metal, 0xC9CED8); ibw(P, 'N', hw - 1.2, 0.55, -hd + 0.08, 0.04, 2.0, 0.02, TL.paint, 0x8A8F99); }
       inPlant(P, hw - 0.5, hd - 0.5, true);
+      // [12/9] 補擺設：北牆左邊的物件照片牆（2×2，每張一棟小房子）、沙發旁的立燈、茶几上的咖啡杯
+      const lx = -(hw - 1.25);
+      inBoard(P, 'N', lx, 1.05, 1.3, 1.1, 0x8A5A34, 0xFAF3E8);
+      for (const [px, py, sky, roof] of [[-0.3, 1.62, 0xBFE3F7, 0xB5703C], [0.3, 1.62, 0xCDEBD5, 0x4C5FC1], [-0.3, 1.18, 0xF7E3C2, 0x2FA36B], [0.3, 1.18, 0xBFE3F7, 0x8A5A34]]) {
+        ibw(P, 'N', lx + px, py, -hd + 0.11, 0.5, 0.38, 0.02, TL.paint, sky);
+        ibw(P, 'N', lx + px, py + 0.05, -hd + 0.13, 0.22, 0.16, 0.02, TL.white, 0xFFFFFF);
+        ibw(P, 'N', lx + px, py + 0.21, -hd + 0.13, 0.28, 0.07, 0.02, TL.paint, roof);
+      }
+      const fx = -hw + 0.45, fz = -1.35;
+      ib(P, fx, 0, fz, 0.3, 0.04, 0.3, TL.metal, 0x5A5F6B, true);
+      ib(P, fx, 0.04, fz, 0.05, 1.3, 0.05, TL.metal, 0x5A5F6B);
+      ib(P, fx, 1.34, fz, 0.4, 0.32, 0.4, TL.paint, 0xFFE2A8);
+      ib(P, -hw + 1.7, 0.48, 0.0, 0.09, 0.09, 0.09, TL.white, 0xFFFFFF);
+      // 走道鋪一條米色長地毯（門口地墊北邊到櫃台前；平的，不擋路）
+      inRug(P, 0, 0.3, 1.2, R.d - 2.4, 0xE9D7BC);
       P.feats.add('lobby');
     } },
   tax: { floor: TL.slab, floorC: 0xE6E8EC, wallC: 0xF7F8FA, accent: 0x8A94A6, sign: '#6E7890', counterC: 0xC8CDD6,
@@ -5023,6 +5062,20 @@ function makeInThemes() { return {
       for (const sx of [-1, 1]) for (const z of spread(R.size, -hd + 2.6, hd - 1.4)) for (let k = 0; k < 3; k++) inChair(P, sx * x - 0.55 + k * 0.55, z, 'N', 0x8A94A6);
       ib(P, hw - 0.45, 0, hd - 0.9, 0.5, 1.3, 0.8, TL.plank, 0xC8CDD6, true);
       for (let k = 0; k < 3; k++) ib(P, hw - 0.71, 0.4 + k * 0.3, hd - 0.9, 0.02, 0.22, 0.6, TL.white, IN_COLORS[k]);
+      // [12/9] 補擺設：門口左邊的抽號碼機（螢幕朝走道）、北牆右邊的公告欄、西南角盆栽
+      const tx = -1.7, tz = hd - 0.55;
+      ib(P, tx, 0, tz, 0.42, 1.25, 0.36, TL.metal, 0xC8CDD6, true);
+      ib(P, tx, 1.25, tz, 0.46, 0.08, 0.4, TL.paint, 0x6E7890);
+      ib(P, tx + 0.22, 0.85, tz, 0.02, 0.26, 0.26, TL.paint, 0x8EC5F0);
+      ib(P, tx + 0.22, 0.55, tz, 0.02, 0.04, 0.18, TL.paint, 0x2B2F3A);
+      const nx = hw - 1.2;
+      inBoard(P, 'N', nx, 1.15, 1.2, 0.85, 0x8A6A45, 0xD9BF94);
+      for (const [px, py, c] of [[-0.33, 1.55, 0xFFFFFF], [0.02, 1.5, 0xFFF3B0], [0.34, 1.56, 0xFFFFFF], [-0.15, 1.27, 0xDDEBFF], [0.25, 1.26, 0xFFFFFF]]) {
+        ibw(P, 'N', nx + px, py, -hd + 0.11, 0.24, 0.22, 0.02, TL.white, c);
+      }
+      inPlant(P, -hw + 0.5, hd - 0.5, false);
+      // 櫃台前的黃色等候線（地上的線，不擋路）
+      inRug(P, 0, -hd + 1.95, 2.2, 0.08, 0xE8B52E);
       P.feats.add('waitingSeats');
     } },
   taxSaving: { floor: TL.paver, floorC: 0xD8D2C0, wallC: 0xF2FAF5, accent: 0x7BC8A4, sign: '#4FA383', counterC: 0xC8955A, ceil: TL.glassHouse, ceilC: 0xDFF3EA,
@@ -6803,6 +6856,8 @@ const hooks = {
   quality() { return renderer ? { pixelRatio: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled, antialias: !isTouch, cloudsHidden: qualityState.cloudsHidden, farHidden: qualityState.farHidden, locked: qualityState.locked, tier: qualityState.tier } : null; },
   debugCam(yaw, pitch, dist) { if (yaw != null) cam.yaw = Number(yaw); if (pitch != null) cam.pitch = Number(pitch); if (dist != null) cam.dist = Number(dist); clampCam(); if (camera) updateCamera(0, true); return hooks.getCamera(); },
   debugPauseAnims(on) { return pauseAnims(!!on); },
+  // [12/9] 測試用：店裡的碰撞框、房間大小、櫃台前面、出口（test_reach 檢查走不走得到）
+  debugInsideCols() { return inShop ? { cols: inShop.cols.map(c => Object.assign({}, c)), room: { w: inShop.room.w, d: inShop.room.d }, counter: inShop.counter ? inShop.counter.spot.slice() : null, exit: inShop.exit.slice(), r: PLAYER_R } : null; },
   // 測試用：在頁面裡直接拿 3D 場景（找重疊閃爍的面）
   debugScene() { return { scene, atlas: { AN, CS, AP }, names: TILE_NAMES.slice() }; },
   debugQuality(mode) {
