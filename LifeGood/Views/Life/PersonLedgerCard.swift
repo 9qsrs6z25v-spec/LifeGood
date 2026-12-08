@@ -51,7 +51,7 @@ struct PersonLedgerCard: View {
         .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3)
         // [v25.658] 帳單照片看大圖（左右滑看同一張卡裡的其他照片）
         .sheet(item: $viewingPhoto) { v in
-            PhotoLightbox(urls: photoURLs, current: v.url)
+            PhotoLightbox(urls: Self.lightboxURLs(photoURLs, around: v.url), current: v.url)
                 .appStores()
         }
     }
@@ -162,6 +162,13 @@ struct PersonLedgerCard: View {
                     .buttonStyle(.borderless)
             }
         }
+    }
+
+    /// [v25.658] 看大圖最多帶 60 張、以點的那張為中心（PhotoLightbox 底下的縮圖列不是 lazy，幾百張一次載會卡）
+    private static func lightboxURLs(_ all: [URL], around u: URL, limit: Int = 60) -> [URL] {
+        guard all.count > limit, let i = all.firstIndex(of: u) else { return all }
+        let lo: Int = max(0, min(i - limit / 2, all.count - limit))
+        return Array(all[lo..<(lo + limit)])
     }
 
     /// [v25.658] 帳單照片：一排縮圖（橫向捲、用到才載入），點了看大圖

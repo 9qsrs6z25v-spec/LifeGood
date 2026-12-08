@@ -110,6 +110,7 @@ struct ExpenseSplitEditor: View {
             Section {
                 SplitEditorHeaderRow(text: ExpenseSplitText.editorHeader(draft, isFood: isFood),
                                      allTitle: ExpenseSplitText.allOnOthersTitle(draft),
+                                     allEnabled: draft.rows.contains(where: { r in !r.locked }),
                                      onTreat: { treatAll() }, onEven: { evenAll() }, onHost: { hostTapped() },
                                      onAll: { allOnOthers() })
                 SplitMeRow(label: ExpenseSplitText.meLabel(meName), value: ExpenseSplitText.meValue(draft))
@@ -130,7 +131,7 @@ struct ExpenseSplitEditor: View {
                 }
             }
             Section {
-                SplitEditorFooter(owe: ExpenseSplitText.footerOwe(draft), own: ExpenseSplitText.footerOwn(draft, isFood: isFood),
+                SplitEditorFooter(owe: ExpenseSplitText.footerOwe(draft, isFood: isFood), own: ExpenseSplitText.footerOwn(draft, isFood: isFood),
                                   over: draft.isOver ? ExpenseSplitText.overText(draft) : nil)
                 if draft.hasManual {
                     Button(ExpenseSplitText.resetEven) { resetEven() }
@@ -169,6 +170,8 @@ fileprivate struct SplitEditorHeaderRow: View {
     let text: String
     /// [v25.658]「全部算○○的」／「我沒有份」
     let allTitle: String
+    /// 名單上每一位都還過錢了：沒有能改的，按鈕灰掉
+    let allEnabled: Bool
     let onTreat: () -> Void
     let onEven: () -> Void
     /// [v25.649]〔別人請客〕
@@ -194,6 +197,7 @@ fileprivate struct SplitEditorHeaderRow: View {
                 Button(allTitle) { onAll() }
                     .buttonStyle(.borderless)
                     .font(.subheadline)
+                    .disabled(!allEnabled)
                 Text(ExpenseSplitText.allOnOthersHint)
                     .font(.caption2)
                     .foregroundStyle(.secondary)

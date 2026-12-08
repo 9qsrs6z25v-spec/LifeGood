@@ -1452,7 +1452,8 @@ struct TalentStatsView: View {
         let who: String = focus.map { f in "\(f)的名字（其他人寫成同仁1、同仁2…）" } ?? "\(members.count) 位同仁的名字"
         let what: String = sensitive.isEmpty ? "" : "和" + sensitive.joined(separator: "、")
         let noun: String = picked.count > 1 ? "這張圖（全部圖表）" : "這張圖"
-        return noun + "會寫出" + who + what + "。傳出去就收不回來了，請確認收的人適合看到。"
+        let rank: String = focus.map { f in "；\(f)那一條會寫排第幾名、比團隊平均高或低多少" } ?? ""
+        return noun + "會寫出" + who + what + rank + "。傳出去就收不回來了，請確認收的人適合看到。"
     }
 
     /// 依選擇執行匯出：focus nil＝全名；有 focus＝其他成員匿名（同一次匯出中編號一致）

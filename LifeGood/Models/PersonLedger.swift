@@ -57,6 +57,8 @@ struct PersonLedgerEntry: Identifiable, Equatable {
     let title: String
     /// 飲食＝一起吃飯；其他分類＝一起出去
     let isFood: Bool
+    /// [v25.658] 醫療（例如幫家人付醫藥費）：不算「一起出去」，照樣列在最近、照樣算我請
+    let isMedical: Bool
     let role: PersonLedgerRole
     /// 這位那份裡「要還我」的加總（已還、沒還都算）
     let oweAmount: Double
@@ -79,13 +81,14 @@ struct PersonLedgerEntry: Identifiable, Equatable {
     /// 這位那份（我請＋要還我；只是一起＝0）
     var amount: Double { oweAmount + treatAmount }
 
-    init(expenseId: UUID, date: Date, title: String, isFood: Bool, role: PersonLedgerRole,
+    init(expenseId: UUID, date: Date, title: String, isFood: Bool, isMedical: Bool = false, role: PersonLedgerRole,
          oweAmount: Double, treatAmount: Double, hasTreat: Bool, outstanding: Double, repaid: Double,
          lastRepaidDate: Date?, shareIds: [UUID], owedParts: [PersonLedgerOwedPart]) {
         self.expenseId = expenseId
         self.date = date
         self.title = title
         self.isFood = isFood
+        self.isMedical = isMedical
         self.role = role
         self.oweAmount = oweAmount
         self.treatAmount = treatAmount
@@ -315,7 +318,8 @@ enum PersonLedger {
             }
         }
         let role: PersonLedgerRole = hosted ? (isHost ? .host : .together) : (hasOwe ? .owe : (hasTreat ? .treat : .together))
-        return PersonLedgerEntry(expenseId: e.id, date: e.date, title: title, isFood: isFood, role: role,
+        return PersonLedgerEntry(expenseId: e.id, date: e.date, title: title, isFood: isFood,
+                                 isMedical: e.variableCategory == .medical, role: role,
                                  oweAmount: owe, treatAmount: treat, hasTreat: hasTreat,
                                  outstanding: outstanding, repaid: repaid, lastRepaidDate: last,
                                  shareIds: ids, owedParts: parts)
@@ -343,7 +347,8 @@ enum PersonLedger {
         for x in entries {
             if x.isFood {
                 s.mealCount += 1
-            } else {
+            } else if !x.isMedical {
+                // [v25.658] 醫療不算一起出去（幫家人付醫藥費不是出去玩）
                 s.outingCount += 1
             }
             if x.date > (s.lastDate ?? .distantPast) {

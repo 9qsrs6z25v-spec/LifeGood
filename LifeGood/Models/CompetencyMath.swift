@@ -4272,7 +4272,7 @@ struct CompMatrixAxis: Equatable {
     let diffRows: [CompMatrixDiffRow]
     /// 有畫點、沒有不一樣的人：「兩種看法一樣」；一個點都沒畫 nil（卡片不出現）
     let diffEmptyText: String?
-    /// 匯出前的確認「圖上有名字和本職學能分數，確定要分享嗎？」
+    /// 匯出前的確認「圖上有名字和本職學能、主動性分數，確定要分享嗎？」（[v25.658] 橫軸一直是主動性，一起點名）
     let exportConfirmText: String
 
     /// 「兩種看法不一樣的人」卡要不要出現（有畫點才出現）
@@ -4373,7 +4373,7 @@ extension CompetencyMath {
 
     /// ↔ mx_export_confirm：匯出前的確認（使用者自己按的分享可以有名字，但先提醒）
     static func matrixExportConfirmText(_ area: CompetencyTeamArea) -> String {
-        "圖上有名字和" + area.title + "分數，確定要分享嗎？"
+        "圖上有名字和" + area.title + "、主動性分數，確定要分享嗎？"
     }
 
     /// ↔ gap_unit：差距的單位（超過 11 級寫「分」、11 級以內寫「級」；v2 單點風險、v1b 差距清單同一個規則）

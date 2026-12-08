@@ -1089,11 +1089,14 @@ struct PerformanceExportPicker: View {
         Set(sections.flatMap { $0.scores.map(\.personId) })
     }
 
-    /// [v25.658]「這張圖會寫出 3 位同仁的名字和評分加總（評分者寫成評分者 A／B／C）。傳出去就收不回來了，請確認收的人適合看到。」
+    /// [v25.658]「匯出的圖會寫出 3 位同仁的名字、評分加總和綜合分數（主動性與潛力的平均），還有每一票給的名次（評分者寫成評分者 A／B／C）。…」
+    /// 人多會分成好幾張，所以寫「匯出的圖」
     private var confirmMessage: String {
         let n: Int = selection.isEmpty ? totalCount : selection.intersection(allIds).count
-        let raters: String = showRaterNames ? "，還有誰給了第幾名（評分者的名字）" : "（評分者寫成評分者 A／B／C）"
-        return "這張圖會寫出 \(n) 位同仁的名字和評分加總" + raters + "。傳出去就收不回來了，請確認收的人適合看到。"
+        let raters: String = showRaterNames
+            ? "，還有每一票給的名次、評分者和還沒送出的人的名字"
+            : "，還有每一票給的名次（評分者寫成評分者 A／B／C）"
+        return "匯出的圖會寫出 \(n) 位同仁的名字、評分加總和綜合分數（主動性與潛力的平均）" + raters + "。傳出去就收不回來了，請確認收的人適合看到。"
     }
 
     var body: some View {

@@ -2115,7 +2115,7 @@ struct AddExpenseView: View {
         let cards = creditCardMilestones
         if expenseType == .variable && splitHostedNow {
             // [v25.649] 別人請客：不用選付款（選了也會在存檔時改回不指定）
-            Text("別人請客：這頓不用選付款")
+            Text(selectedVariableCategory == .food ? "別人請客：這頓不用選付款" : "別人請客：這筆不用選付款")
         } else {
             paymentMenuChoices(banks: banks, cards: cards, facts: facts)
         }

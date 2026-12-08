@@ -859,9 +859,16 @@ enum ExpenseSplitMath {
     static func resolve(edited: ExpenseSplitDraft?, loaded: ExpenseSplit?, names: [String], family: Set<String>,
                         total: Double) -> ExpenseSplitDraft {
         var base: ExpenseSplitDraft = edited
-            ?? ExpenseSplitDraft(total: total, rows: loaded.map { s in rows(from: s) } ?? [])
+            ?? ExpenseSplitDraft(total: loaded?.baseAmount ?? total, rows: loaded.map { s in rows(from: s) } ?? [])
+        // [v25.658] 按過〔全部算○○的〕／〔我沒有份〕的那筆（還能改的都是手改的我請、我那份 0）：金額改了照新金額再分一次，
+        // 不然手改的金額不會跟著變（手改的那幾列平分時不動），我那份就不再是 0
+        let free: [ExpenseSplitDraftRow] = base.rows.filter { r in !r.locked }
+        let wasAllOnOthers: Bool = !free.isEmpty && abs(base.meAmount) < 1
+            && free.allSatisfy { r in r.isManual && r.role == SplitShare.roleTreat }
+        let totalChanged: Bool = abs(base.total - total) >= 0.5
         base.total = total
-        return synced(base, names: names, family: family)
+        let out: ExpenseSplitDraft = synced(base, names: names, family: family)
+        return (wasAllOnOthers && totalChanged) ? allOnOthers(out) : out
     }
 
     /// 改一個人的金額：標手改、重新平分其他人（還過錢的不能改）
@@ -910,7 +917,8 @@ enum ExpenseSplitMath {
         let lockedSum: Double = out.rows.filter { r in r.locked }.reduce(0) { $0 + $1.amount }
         let free: [Int] = out.rows.indices.filter { i in !out.rows[i].locked }
         guard !free.isEmpty else { return d }
-        let left: Double = max(0, (out.total - lockedSum).rounded(.down))
+        // 不取整：外幣換算的小數也分出去（零頭連小數都給第一位），我那份才會剛好是 0
+        let left: Double = max(0, out.total - lockedSum)
         // 不叫 each（Swift 5.9 起是參數包的關鍵字，後面接運算容易被誤讀）
         let perPerson: Double = (left / Double(free.count)).rounded(.down)
         let remainder: Double = left - perPerson * Double(free.count)
@@ -1352,16 +1360,17 @@ enum ExpenseSplitText {
     }
 
     /// 段尾第一行：「要還你 2 人・NT$750」／全部我請「全部我請客」
-    static func footerOwe(_ d: ExpenseSplitDraft) -> String {
+    static func footerOwe(_ d: ExpenseSplitDraft, isFood: Bool = true) -> String {
         if let h = d.hostRow { return "\(h.name) 請客，沒有人要還你" }
-        return d.owedCount > 0 ? "要還你 \(d.owedCount) 人・\(ntd(d.owedTotal))" : "全部我請客"
+        return d.owedCount > 0 ? "要還你 \(d.owedCount) 人・\(ntd(d.owedTotal))" : (isFood ? "全部我請客" : "整筆都是我請")
     }
 
     /// 段尾第二行：「記帳只算你 NT$750（自己 NT$375＋請客 NT$375）；刷卡、扣款照 NT$1,500」
     static func footerOwn(_ d: ExpenseSplitDraft, isFood: Bool = true) -> String {
         if d.isHosted { return (isFood ? "這頓" : "這筆") + "你沒付錢：記帳算你 \(ntd(0))；付款方式會改成不指定，不算進刷卡、扣款" }
         var s = "記帳只算你 \(ntd(d.ownAmount))"
-        if d.treatTotal >= 0.5 && d.owedCount > 0 {
+        // [v25.658] 我那份 0（〔全部算○○的〕）也拆開寫，看得出整筆都是我請
+        if d.treatTotal >= 0.5 && (d.owedCount > 0 || abs(d.meAmount) < 0.5) {
             s += "（自己 \(ntd(d.meAmount))＋請客 \(ntd(d.treatTotal))）"
         }
         return s + "；刷卡、扣款照 \(ntd(d.total))"
@@ -1399,7 +1408,8 @@ enum ExpenseSplitText {
         let treat = split.treatTotal
         let own: Double = owed > 0 ? max(0, amount - owed) : amount
         var s = word + "算你的 \(ntd(own))"
-        if treat >= 0.5 && owed > 0 {
+        // [v25.658] 我那份 0（〔全部算○○的〕）也拆開寫：「（自己 NT$0＋請客 NT$318,568）」
+        if treat >= 0.5 && (owed > 0 || abs(amount - assigned) < 0.5) {
             s += "（自己 \(ntd(amount - assigned))＋請客 \(ntd(treat))）"
         }
         return s
