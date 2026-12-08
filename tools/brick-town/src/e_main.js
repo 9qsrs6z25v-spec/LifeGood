@@ -403,6 +403,8 @@ const hooks = {
   quality() { return renderer ? { pixelRatio: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled, antialias: !isTouch, cloudsHidden: qualityState.cloudsHidden, farHidden: qualityState.farHidden, locked: qualityState.locked, tier: qualityState.tier } : null; },
   debugCam(yaw, pitch, dist) { if (yaw != null) cam.yaw = Number(yaw); if (pitch != null) cam.pitch = Number(pitch); if (dist != null) cam.dist = Number(dist); clampCam(); if (camera) updateCamera(0, true); return hooks.getCamera(); },
   debugPauseAnims(on) { return pauseAnims(!!on); },
+  // [12/9] 測試用：店裡的碰撞框、房間大小、櫃台前面、出口（test_reach 檢查走不走得到）
+  debugInsideCols() { return inShop ? { cols: inShop.cols.map(c => Object.assign({}, c)), room: { w: inShop.room.w, d: inShop.room.d }, counter: inShop.counter ? inShop.counter.spot.slice() : null, exit: inShop.exit.slice(), r: PLAYER_R } : null; },
   // 測試用：在頁面裡直接拿 3D 場景（找重疊閃爍的面）
   debugScene() { return { scene, atlas: { AN, CS, AP }, names: TILE_NAMES.slice() }; },
   debugQuality(mode) {
