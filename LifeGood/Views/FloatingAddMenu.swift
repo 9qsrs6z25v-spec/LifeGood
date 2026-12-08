@@ -59,6 +59,10 @@ struct FabDestinationSheet: View {
             AddSubItemSheet(kind: kind)
         case .tripStop(let planId, let insertAt):
             TripStopEditorSheet(planId: planId, editing: nil, insertAt: insertAt)
+                // 行程頁沒開著，沒有人幫新的站算路線（行程頁只在畫面上時才算）：收起來後補算一次
+                .onDisappear {
+                    Task { @MainActor in await TripRouteRefresher.refresh(planId: planId, life: AppStores.life) }
+                }
         case .tripExpense(let planId, let stopId):
             // 跟旅遊行程頁某一站的〔記一筆〕一樣：帶好行程、站別
             AddExpenseView(expenseType: .variable,
@@ -85,8 +89,8 @@ struct QuickAddContext {
         var ctx = QuickAddContext()
         if let trip = currentTrip(life, now: now, cal: cal) {
             ctx.tripPlanId = trip.id
-            ctx.tripInsertAt = insertIndex(trip, now: now)
-            ctx.tripCurrentStopId = trip.currentStopId
+            ctx.tripInsertAt = insertIndex(trip, now: now, cal: cal)
+            ctx.tripCurrentStopId = openStopIndexToday(trip, now: now, cal: cal).map { trip.stops[$0].id }
         }
         ctx.atWork = canAssign(life)
             && !life.hidesMeetings(on: now)
@@ -144,7 +148,11 @@ struct QuickAddContext {
             let expandFrom = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: from)) ?? from
             for sub in life.activeSubordinates {
                 for meeting in sub.meetings {
-                    for occ in meeting.expandedOccurrences(from: expandFrom, horizon: to) where !occ.isCancelled {
+                    // 有結束日的週期會議，展開會一路走到結束日（最多 1200 步）：只要看到這個時段，
+                    // 拿一份把結束日縮到時段結尾的拷貝去展開（時段裡的場次一樣，不改到資料）
+                    var bounded = meeting
+                    if let end = bounded.rule?.endDate, end > to { bounded.rule?.endDate = to }
+                    for occ in bounded.expandedOccurrences(from: expandFrom, horizon: to) where !occ.isCancelled {
                         if overlaps(occ.date, minutes: meeting.durationMinutes) { return true }
                     }
                 }
@@ -173,22 +181,62 @@ struct QuickAddContext {
             .max { $0.startDate < $1.startDate }
     }
 
-    /// 新增的站插在哪裡：
-    ///   ① 現在人在某一站（打過卡、還沒離開）→ 那一站後面
-    ///   ② 有打卡離開過的站 → 最後離開的那一站後面
-    ///   ③ 照時間軸，還沒到的第一站前面（第一站都還沒到就不動它，加在最後）
-    ///   ④ 都不是 → 加在最後
-    static func insertIndex(_ plan: TripPlan, now: Date) -> Int? {
-        if let cur = plan.currentStopId, let i = plan.stops.firstIndex(where: { $0.id == cur }) {
-            return i + 1
+    /// 新增的站插在哪裡（只信今天的打卡：前幾天忘了打離開、後來不打卡了，都不該把新的站拉回那一天）：
+    ///   ① 今天打卡到了、還沒離開的那一站（好幾站都這樣取最晚到的）→ 那一站後面
+    ///   ② 否則取這兩個比較後面的：今天最後打卡離開的那一站後面、照時間軸還沒到的第一站前面
+    ///      （第一站都還沒到、或每一站的時間都過了＝加在最後）
+    static func insertIndex(_ plan: TripPlan, now: Date, cal: Calendar) -> Int? {
+        let count = plan.stops.count
+        guard count > 0 else { return nil }
+        if let open = openStopIndexToday(plan, now: now, cal: cal) {
+            return open + 1 >= count ? nil : open + 1
         }
-        if let i = plan.stops.lastIndex(where: { $0.actualDeparture != nil }) {
-            return i + 1
+        var afterDeparted = 0
+        var lastOut: Date?
+        for (i, stop) in plan.stops.enumerated() {
+            guard let out = stop.actualDeparture, cal.isDate(out, inSameDayAs: now) else { continue }
+            if lastOut == nil || out >= (lastOut ?? out) {
+                lastOut = out
+                afterDeparted = i + 1
+            }
         }
+        var beforeNext = count
         if let next = plan.timeline.first(where: { $0.arrival > now }), next.index > 0 {
-            return next.index
+            beforeNext = next.index
         }
-        return nil
+        let idx = max(afterDeparted, beforeNext)
+        return idx >= count ? nil : idx
+    }
+
+    /// 今天打卡到了、還沒打卡離開的那一站（好幾站都這樣：取最晚到的那一站）
+    static func openStopIndexToday(_ plan: TripPlan, now: Date, cal: Calendar) -> Int? {
+        var best: (index: Int, at: Date)?
+        for (i, stop) in plan.stops.enumerated() {
+            guard let arrived = stop.actualArrival, stop.actualDeparture == nil,
+                  cal.isDate(arrived, inSameDayAs: now) else { continue }
+            if best == nil || arrived >= (best?.at ?? arrived) { best = (i, arrived) }
+        }
+        return best?.index
+    }
+}
+
+// MARK: - 從浮動按鈕加了站之後補算路線
+
+/// 行程頁只在畫面上時才補算路線（TripPlanView 的 .task）；從浮動按鈕加的站，行程頁沒開著，
+/// 新的站和下一站的交通時間會一直是 0／舊的，手錶、今天的時間軸都照錯的時間排。
+/// 編輯頁收起來後補算一次；寫回前比對站的順序、交通方式（跟 TripPlanView.recalculate 同一套守門，
+/// 算的期間又改了行程就不寫回），只把算好的路段搬到現在那一份上（不蓋掉別的改動）。
+enum TripRouteRefresher {
+    @MainActor
+    static func refresh(planId: UUID, life: LifeStore) async {
+        guard var p = life.tripPlan(id: planId), p.stops.count >= 2 else { return }
+        let changed = await TripRouter.fillMissingLegs(&p)
+        guard changed, var live = life.tripPlan(id: planId),
+              live.stops.map(\.id) == p.stops.map(\.id),
+              live.stops.map(\.legModeOverride) == p.stops.map(\.legModeOverride),
+              live.travelMode == p.travelMode else { return }
+        live.adoptLegs(from: p)
+        life.upsertTripPlan(live)
     }
 }
 
@@ -259,15 +307,23 @@ struct FloatingActionButtonView: View {
     @State private var fabDragOffset: CGSize = .zero
     /// 按住打開選單之後放開手指，按鈕本身的「點一下」也會觸發一次：那一下不算（選單留著）
     @State private var openedByHold = false
+    /// 手指正按在按鈕上。新的一次按下會把上一次留下的 openedByHold 作廢：
+    /// 按住後手指滑到選單上才放開，放開的那一下不會來，不作廢的話會吃掉下一次點 ╳
+    @GestureState private var pressing = false
     /// 按住那一刻排好的選單
     @State private var menuGroups: [[FabMenuItem]] = []
     /// 收起時按鈕的寬度：拖曳的左右邊界、打開時按鈕維持同寬（不會一打開就縮到另一邊）
     @State private var closedWidth: CGFloat = 110
     @State private var showPremiumAlert = false
     @State private var showHint = false
-    /// 「點一下記支出；按住有更多」的提示只出現一次（只存這支手機，不上 iCloud）
+    /// 「點一下記支出；按住有更多」的提示：真的露出 2 秒（或按過這顆）才算看過。只存這支手機，不上 iCloud
     @AppStorage("fab_hold_hint_shown") private var holdHintShown = false
+    /// VoiceOver：選單打開後焦點放到「記一筆收入」
+    @AccessibilityFocusState private var focusedItem: String?
+    /// 選單一顆大約多高（跟著字級變大）：決定選單放按鈕上面還是下面
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 46
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     init(destination: Binding<FabDestination?>) {
         _destination = destination
@@ -288,7 +344,10 @@ struct FloatingActionButtonView: View {
             let liveY = clamp(fabOffset.height + fabDragOffset.height, topLimit, 0)
             let onLeft = liveX < leftLimit / 2
             let fabTop = geo.size.height - bottomPad - fabHeight + liveY
-            let below = menuGoesBelow(fabTop: fabTop, fabHeight: fabHeight, height: geo.size.height)
+            let menuSpot = MenuSpot(fabTop: fabTop, fabHeight: fabHeight, height: menuHeight,
+                                    screenHeight: geo.size.height, bottomReserve: bottomPad)
+            let hintSpot = MenuSpot(fabTop: fabTop, fabHeight: fabHeight, height: 64,
+                                    screenHeight: geo.size.height, bottomReserve: bottomPad)
 
             ZStack {
                 if showQuickAdd {
@@ -303,7 +362,8 @@ struct FloatingActionButtonView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        fabStack(onLeft: onLeft, below: below)
+                        fabStack(onLeft: onLeft, menuSpot: menuSpot, hintSpot: hintSpot,
+                                 width: max(120, geo.size.width - 2 * hPad))
                             .offset(x: liveX, y: liveY)
                             .gesture(dragGesture(leftLimit: leftLimit, topLimit: topLimit))
                             .padding(.trailing, hPad)
@@ -315,6 +375,13 @@ struct FloatingActionButtonView: View {
         .ignoresSafeArea(.keyboard)
         .premiumLockAlert(isPresented: $showPremiumAlert)
         .task { await showHoldHintOnce() }
+        // 別處開了畫面（小工具、記帳台的新增收入）、App 退到背景：選單收起來
+        .onChange(of: destination != nil) { _, opened in
+            if opened { closeMenu() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { closeMenu() }
+        }
     }
 
     // MARK: 拖曳（移動位置、放開吸左右邊）
@@ -324,7 +391,7 @@ struct FloatingActionButtonView: View {
             .onChanged { v in
                 // 選單開著（通常是剛按住打開、手指還在抖）不算拖曳：不收選單、不移動
                 guard !showQuickAdd else { return }
-                hideHint()
+                hideHint(seen: true)
                 fabDragOffset = v.translation
             }
             .onEnded { v in
@@ -345,23 +412,27 @@ struct FloatingActionButtonView: View {
 
     // MARK: 按鈕＋選單
     //
-    // 選單、提示用 overlay 掛在按鈕上：不佔版面，打開時按鈕不會被擠動；
-    // 按鈕在左邊就靠左對齊、在右邊就靠右對齊；被拖到上面、上面放不下時改放在按鈕下面。
+    // 選單、提示用 overlay 掛在按鈕上：不佔版面，打開時按鈕不會被擠動。
+    // 按鈕在左邊就靠左對齊、在右邊就靠右對齊；寬度最多到螢幕兩邊各留 20pt，字太大會自己縮小。
+    // 上下位置由 MenuSpot 算：上面放得下放上面，不然放下面，都放不下就夾在螢幕上緣和分頁列之間。
 
-    private func fabStack(onLeft: Bool, below: Bool) -> some View {
+    private func fabStack(onLeft: Bool, menuSpot: MenuSpot, hintSpot: MenuSpot, width: CGFloat) -> some View {
         mainButton
-            .overlay(alignment: overlayAlignment(onLeft: onLeft, below: below)) {
+            .overlay(alignment: onLeft ? .topLeading : .topTrailing) {
                 if showQuickAdd {
-                    menuList(onLeft: onLeft, below: below)
-                        .fixedSize()
-                        .offset(y: below ? 64 : -64)
-                        .transition(menuTransition(below: below))
+                    menuList(onLeft: onLeft, below: menuSpot.below)
+                        .frame(width: width, alignment: onLeft ? .leading : .trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .offset(y: menuSpot.offsetY)
+                        .transition(menuTransition(below: menuSpot.below))
                 } else if showHint {
                     hintBubble
-                        .frame(width: 220, alignment: onLeft ? .leading : .trailing)
+                        .frame(width: min(240, width), alignment: onLeft ? .leading : .trailing)
                         .fixedSize(horizontal: false, vertical: true)
-                        .offset(y: below ? 64 : -64)
+                        .offset(y: hintSpot.offsetY)
                         .transition(.opacity)
+                        // 提示只是看的：不擋底下的點擊，也不會變成拖曳按鈕的把手
+                        .allowsHitTesting(false)
                 }
             }
     }
@@ -396,11 +467,15 @@ struct FloatingActionButtonView: View {
                 if !showQuickAdd, abs(w - closedWidth) > 0.5 { closedWidth = w }
             }
         }
-        // 按住 0.4 秒（手指沒移動超過 10pt）打開選單；移動超過就是拖曳，照舊移動按鈕
+        // 按住半秒（跟系統的長按一樣；手指沒移動超過 10pt）打開選單；移動超過就是拖曳，照舊移動按鈕
         .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.4, maximumDistance: 10)
+            LongPressGesture(minimumDuration: 0.5, maximumDistance: 10)
+                .updating($pressing) { value, state, _ in state = value }
                 .onEnded { _ in openMenuByHold() }
         )
+        .onChange(of: pressing) { _, down in
+            if down { openedByHold = false }
+        }
         .accessibilityLabel(showQuickAdd ? "收起選單" : "記支出")
         .accessibilityHint(showQuickAdd ? "" : "按住可以記收入等更多項目")
         // VoiceOver、切換控制沒辦法「按住」：給一個動作打開選單
@@ -415,6 +490,9 @@ struct FloatingActionButtonView: View {
                 menuButton(item)
             }
         }
+        .accessibilityElement(children: .contain)
+        // VoiceOver 兩指劃 Z：收起選單
+        .accessibilityAction(.escape) { closeMenu() }
     }
 
     private func menuButton(_ item: FabMenuItem) -> some View {
@@ -425,6 +503,7 @@ struct FloatingActionButtonView: View {
                 Image(systemName: item.icon)
                 Text(item.title)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 if item.locked {
                     Image(systemName: "lock.fill")
                         .font(.caption2)
@@ -439,6 +518,7 @@ struct FloatingActionButtonView: View {
             .shadow(color: (item.colors.last ?? Color.green).opacity(0.45), radius: 10, y: 5)
         }
         .accessibilityLabel(item.locked ? item.title + "，訂閱功能" : item.title)
+        .accessibilityFocused($focusedItem, equals: item.id)
     }
 
     private var hintBubble: some View {
@@ -455,7 +535,7 @@ struct FloatingActionButtonView: View {
     // MARK: 動作
 
     private func tapMain() {
-        hideHint()
+        hideHint(seen: true)
         if openedByHold {
             // 按住打開選單、放開手指的那一下：選單留著
             openedByHold = false
@@ -476,18 +556,20 @@ struct FloatingActionButtonView: View {
 
     private func openMenu() {
         guard !showQuickAdd else { return }
-        hideHint()
+        hideHint(seen: true)
         // 情境在按下去的這一刻才算（上班時間、今天的旅遊）
         let ctx = QuickAddContext.resolve(life: AppStores.life)
         menuGroups = FabMenuItem.groups(for: ctx, premium: SubscriptionManager.shared.isPremium)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         withAnimation(menuAnimation) { showQuickAdd = true }
-        // VoiceOver：選單出來了，讓焦點重新找
-        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        if UIAccessibility.isVoiceOverRunning {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focusedItem = "income" }
+        }
     }
 
     private func closeMenu() {
         openedByHold = false
+        focusedItem = nil
         guard showQuickAdd else { return }
         withAnimation(menuAnimation) { showQuickAdd = false }
     }
@@ -504,39 +586,81 @@ struct FloatingActionButtonView: View {
     }
 
     // MARK: 一次性的提示
+    //
+    // 開 App 的前兩秒有開場畫面，接著常常是「本次更新」：等畫面上沒有東西蓋著
+    // （連續兩次檢查都清空）才出來；露出 2 秒、中間沒被蓋住才算看過。這次沒等到就下次打開 App 再試。
 
     private func showHoldHintOnce() async {
         guard !holdHintShown else { return }
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        guard !Task.isCancelled, !holdHintShown, !showQuickAdd else { return }
-        holdHintShown = true
+        var clearStreak = 0
+        for _ in 0..<120 {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if Task.isCancelled || holdHintShown { return }
+            clearStreak = hintCanShow() ? clearStreak + 1 : 0
+            if clearStreak >= 2 { break }
+        }
+        guard clearStreak >= 2 else { return }
         withAnimation(.easeInOut(duration: 0.25)) { showHint = true }
-        try? await Task.sleep(nanoseconds: 6_000_000_000)
-        hideHint()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        if Task.isCancelled { return }
+        if showHint && hintCanShow() { holdHintShown = true }
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        hideHint(seen: false)
     }
 
-    private func hideHint() {
+    private func hintCanShow() -> Bool {
+        destination == nil && !showQuickAdd && Self.screenIsClear()
+    }
+
+    /// App 在前景、最上面沒有 sheet／全螢幕畫面蓋著
+    @MainActor
+    private static func screenIsClear() -> Bool {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene, ws.activationState == .foregroundActive else { continue }
+            return ws.keyWindow?.rootViewController?.presentedViewController == nil
+        }
+        return false
+    }
+
+    /// seen：使用者動了這顆按鈕（點、按住、拖）＝看過了
+    private func hideHint(seen: Bool) {
         guard showHint else { return }
+        if seen { holdHintShown = true }
         withAnimation(.easeInOut(duration: 0.25)) { showHint = false }
     }
 
     // MARK: 版面小工具
 
-    /// 按鈕被拖到上面、上面放不下整份選單時，改放在按鈕下面（下面空間比較大才換）
-    private func menuGoesBelow(fabTop: CGFloat, fabHeight: CGFloat, height: CGFloat) -> Bool {
+    /// 整份選單大約多高
+    private var menuHeight: CGFloat {
         let count = CGFloat(max(1, menuGroups.reduce(0) { $0 + $1.count }))
-        let need = count * 46 + (count - 1) * 10 + 12
-        let roomAbove = fabTop
-        let roomBelow = height - (fabTop + fabHeight)
-        return roomAbove < need && roomBelow > roomAbove
+        return count * rowHeight + (count - 1) * 10
     }
 
-    private func overlayAlignment(onLeft: Bool, below: Bool) -> Alignment {
-        switch (onLeft, below) {
-        case (true, true): return .topLeading
-        case (true, false): return .bottomLeading
-        case (false, true): return .topTrailing
-        case (false, false): return .bottomTrailing
+    /// 選單（或提示）放哪：上面放得下放上面，不然下面，都放不下就夾在螢幕上緣和分頁列上緣之間
+    /// （這時可能蓋到按鈕；點外面一樣收起來）。分頁列畫在按鈕這一層上面，被蓋到的那幾顆按不到，所以不能放進去
+    private struct MenuSpot {
+        /// 選單上緣相對按鈕上緣
+        let offsetY: CGFloat
+        /// 選單在按鈕下面
+        let below: Bool
+
+        init(fabTop: CGFloat, fabHeight: CGFloat, height: CGFloat, screenHeight: CGFloat, bottomReserve: CGFloat) {
+            let gap: CGFloat = 12
+            let usableTop: CGFloat = 8
+            // 按鈕最低只到這裡（再下面是分頁列）
+            let usableBottom = screenHeight - bottomReserve
+            let fabBottom = fabTop + fabHeight
+            let top: CGFloat
+            if fabTop - gap - height >= usableTop {
+                top = fabTop - gap - height
+            } else if fabBottom + gap + height <= usableBottom {
+                top = fabBottom + gap
+            } else {
+                top = max(usableTop, min(fabTop - gap - height, usableBottom - height))
+            }
+            offsetY = top - fabTop
+            below = top > fabTop
         }
     }
 
