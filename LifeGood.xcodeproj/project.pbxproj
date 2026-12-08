@@ -122,6 +122,7 @@
 		A01B00000100000D /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100000D /* SettingsView.swift */; };
 		A01B000001001695 /* PhoneTownPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001695 /* PhoneTownPage.swift */; };
 		A01B000001001697 /* FloatingAddMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001697 /* FloatingAddMenu.swift */; };
+		A01B000001001699 /* InvoiceScan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001699 /* InvoiceScan.swift */; };
 		A01B00000100001B /* Income.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001B /* Income.swift */; };
 		A01B00000100001C /* IncomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001C /* IncomeView.swift */; };
 		A01B00000100001D /* AddIncomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001D /* AddIncomeView.swift */; };
@@ -354,6 +355,7 @@
 		A01B00000100003C /* FeatureGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100003C /* FeatureGate.swift */; };
 		A01B00000100003D /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100003D /* PaywallView.swift */; };
 		A01B00000100003E /* EInvoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100003E /* EInvoice.swift */; };
+		A01B000001001698 /* EInvoiceQR.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001698 /* EInvoiceQR.swift */; };
 		A01B00000100003F /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100003F /* KeychainHelper.swift */; };
 		A01B000001001800 /* CardVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001800 /* CardVault.swift */; };
 		A01B000001000225 /* VehicleChargeAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000225 /* VehicleChargeAnalytics.swift */; };
@@ -628,6 +630,7 @@
 		A01A00000100000D /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A01A000001001695 /* PhoneTownPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTownPage.swift; sourceTree = "<group>"; };
 		A01A000001001697 /* FloatingAddMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingAddMenu.swift; sourceTree = "<group>"; };
+		A01A000001001699 /* InvoiceScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvoiceScan.swift; sourceTree = "<group>"; };
 		A01A00000100001B /* Income.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Income.swift; sourceTree = "<group>"; };
 		A01A00000100001C /* IncomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncomeView.swift; sourceTree = "<group>"; };
 		A01A00000100001D /* AddIncomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddIncomeView.swift; sourceTree = "<group>"; };
@@ -915,6 +918,7 @@
 		A01A00000100003C /* FeatureGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureGate.swift; sourceTree = "<group>"; };
 		A01A00000100003D /* PaywallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallView.swift; sourceTree = "<group>"; };
 		A01A00000100003E /* EInvoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EInvoice.swift; sourceTree = "<group>"; };
+		A01A000001001698 /* EInvoiceQR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EInvoiceQR.swift; sourceTree = "<group>"; };
 		A01A00000100003F /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		A01A000001001800 /* CardVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardVault.swift; sourceTree = "<group>"; };
 		A01A000001000225 /* VehicleChargeAnalytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleChargeAnalytics.swift; sourceTree = "<group>"; };
@@ -1256,6 +1260,7 @@
 				A01A00000100003B /* SubscriptionManager.swift */,
 				A01A00000100003C /* FeatureGate.swift */,
 				A01A00000100003E /* EInvoice.swift */,
+				A01A000001001698 /* EInvoiceQR.swift */,
 				A01A00000100003F /* KeychainHelper.swift */,
 				A01A000001001800 /* CardVault.swift */,
 				A01A000001000225 /* VehicleChargeAnalytics.swift */,
@@ -1330,6 +1335,7 @@
 				A01A00000100000D /* SettingsView.swift */,
 				A01A000001001695 /* PhoneTownPage.swift */,
 				A01A000001001697 /* FloatingAddMenu.swift */,
+				A01A000001001699 /* InvoiceScan.swift */,
 				A01A000079000038 /* AdminConsoleView.swift */,
 				A01A00000100003D /* PaywallView.swift */,
 				A01A000001000043 /* EInvoiceSetupView.swift */,
@@ -1922,6 +1928,7 @@
 				A01B00000100000D /* SettingsView.swift in Sources */,
 				A01B000001001695 /* PhoneTownPage.swift in Sources */,
 				A01B000001001697 /* FloatingAddMenu.swift in Sources */,
+				A01B000001001699 /* InvoiceScan.swift in Sources */,
 				A01B00000100000E /* AppMode.swift in Sources */,
 				A01B00000100000F /* FinanceModels.swift in Sources */,
 				A01B000001000010 /* FinanceStore.swift in Sources */,
@@ -2112,6 +2119,7 @@
 				A01B00000100003C /* FeatureGate.swift in Sources */,
 				A01B00000100003D /* PaywallView.swift in Sources */,
 				A01B00000100003E /* EInvoice.swift in Sources */,
+				A01B000001001698 /* EInvoiceQR.swift in Sources */,
 				A01B00000100003F /* KeychainHelper.swift in Sources */,
 				A01B000001001800 /* CardVault.swift in Sources */,
 				A01B000001000225 /* VehicleChargeAnalytics.swift in Sources */,
@@ -2565,7 +2573,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1412;
+				CURRENT_PROJECT_VERSION = 1413;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -2586,7 +2594,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.659;
+				MARKETING_VERSION = 25.660;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -2630,7 +2638,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1412;
+				CURRENT_PROJECT_VERSION = 1413;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -2645,7 +2653,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.659;
+				MARKETING_VERSION = 25.660;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
