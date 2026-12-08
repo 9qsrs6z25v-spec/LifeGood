@@ -201,8 +201,18 @@ struct PersonLedgerSubject: Equatable {
 }
 
 /// 往來卡要的全部（畫面只拿這個；@State 放一份）
+/// [v25.658] 往來那幾筆記帳的帳單照片（只有檔名；卡片自己用 Expense.photoURL 組路徑）。不改任何資料、不複製檔案
+struct PersonLedgerPhoto: Equatable, Identifiable {
+    /// 照片檔名（每張都不一樣：expenseId_photoId.jpg）
+    let fileName: String
+    let expenseId: UUID
+    var id: String { fileName }
+}
+
 struct PersonLedgerSnapshot: Equatable {
     var entries: [PersonLedgerEntry] = []
+    /// [v25.658] 這幾筆記帳的帳單照片（新到舊；PDF 不放）
+    var photos: [PersonLedgerPhoto] = []
     var summary = PersonLedgerSummary()
     /// 同名提醒（沒有同名＝nil）
     var sameNameText: String? = nil
@@ -396,6 +406,25 @@ enum PersonLedger {
         sameNameHits(keys: keys, candidates: candidates(life: life, exclude: exclude))
     }
 
+    /// [v25.658] 往來那幾筆的帳單照片：照列的順序（新到舊）、每筆照它自己的順序；PDF 不放（縮圖列只放照片）
+    static func photos(_ list: [PersonLedgerEntry], expenses: [Expense]) -> [PersonLedgerPhoto] {
+        var byId: [UUID: Expense] = [:]
+        for e in expenses where !e.photoFileNames.isEmpty {
+            byId[e.id] = e
+        }
+        guard !byId.isEmpty else { return [] }
+        var out: [PersonLedgerPhoto] = []
+        var seen = Set<String>()
+        for x in list {
+            guard let e = byId[x.expenseId] else { continue }
+            for name in e.photoFileNames where !name.lowercased().hasSuffix(".pdf") {
+                guard seen.insert(name).inserted else { continue }
+                out.append(PersonLedgerPhoto(fileName: name, expenseId: e.id))
+            }
+        }
+        return out
+    }
+
     /// 名片詳情頁的往來卡（.task(id:) 裡叫；只讀）
     static func cardSnapshot(card: BusinessCard, life: LifeStore, expenses: [Expense],
                              index: ExpenseSplitIndex) -> PersonLedgerSnapshot {
@@ -415,6 +444,7 @@ enum PersonLedger {
         guard !list.isEmpty else { return snap }
         snap.entries = list
         snap.summary = summary(list)
+        snap.photos = photos(list, expenses: expenses)
         let exclude = PersonLedgerExclude(cardId: card.id, orgPersonId: person?.id,
                                           subordinateId: person?.linkedSubordinateId)
         let hits = sameNameHits(keys: keys, life: life, exclude: exclude)
@@ -440,6 +470,7 @@ enum PersonLedger {
         guard !list.isEmpty else { return snap }
         snap.entries = list
         snap.summary = summary(list)
+        snap.photos = photos(list, expenses: expenses)
         let hits = sameNameHits(keys: keys, life: life, exclude: subject.exclude)
         snap.sameNameText = PersonLedgerText.sameName(names: displayNames(primary: subject.primary, extra: subject.extra),
                                                       hits: hits)
@@ -464,6 +495,8 @@ enum PersonLedgerText {
     static let selfCard = "這是你自己的名片"
     static let owedSection = "還欠我"
     static let recentSection = "最近"
+    /// [v25.658]「帳單照片 3」
+    static func photosTitle(_ n: Int) -> String { "帳單照片 \(n)" }
     static let together = "一起"
     /// 「最近」先列幾筆
     static let recentLimit = 5

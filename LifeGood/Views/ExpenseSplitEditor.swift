@@ -13,6 +13,8 @@ struct ExpenseSplitEditor: View {
     let meName: String
     /// 已還的人那一列右邊的字（share.id → 「已還 11/22・國泰世華 ✓」）
     let paidInfo: [UUID: String]
+    /// [v25.658] 飲食＝「這頓」，其他分類＝「這筆」
+    let isFood: Bool
     let onDone: (ExpenseSplitDraft) -> Void
 
     @State private var draft: ExpenseSplitDraft
@@ -22,10 +24,11 @@ struct ExpenseSplitEditor: View {
     @State private var hostBlocked = false
     @Environment(\.dismiss) private var dismiss
 
-    init(meName: String, initial: ExpenseSplitDraft, paidInfo: [UUID: String],
+    init(meName: String, initial: ExpenseSplitDraft, paidInfo: [UUID: String], isFood: Bool = true,
          onDone: @escaping (ExpenseSplitDraft) -> Void) {
         self.meName = meName
         self.paidInfo = paidInfo
+        self.isFood = isFood
         self.onDone = onDone
         _draft = State(initialValue: initial)
     }
@@ -70,6 +73,11 @@ struct ExpenseSplitEditor: View {
         draft = ExpenseSplitMath.evenOwe(draft)
     }
 
+    /// [v25.658]〔全部算○○的〕／〔我沒有份〕
+    private func allOnOthers() {
+        draft = ExpenseSplitMath.allOnOthers(draft)
+    }
+
     private func resetEven() {
         draft = ExpenseSplitMath.resetManual(draft)
     }
@@ -100,8 +108,10 @@ struct ExpenseSplitEditor: View {
         let hidden = hiddenCount
         return List {
             Section {
-                SplitEditorHeaderRow(text: ExpenseSplitText.editorHeader(draft),
-                                     onTreat: { treatAll() }, onEven: { evenAll() }, onHost: { hostTapped() })
+                SplitEditorHeaderRow(text: ExpenseSplitText.editorHeader(draft, isFood: isFood),
+                                     allTitle: ExpenseSplitText.allOnOthersTitle(draft),
+                                     onTreat: { treatAll() }, onEven: { evenAll() }, onHost: { hostTapped() },
+                                     onAll: { allOnOthers() })
                 SplitMeRow(label: ExpenseSplitText.meLabel(meName), value: ExpenseSplitText.meValue(draft))
                 if draft.isHosted {
                     // [v25.649] 別人請客：每列只標「請客／一起吃」，點一下換成這位請客
@@ -120,7 +130,7 @@ struct ExpenseSplitEditor: View {
                 }
             }
             Section {
-                SplitEditorFooter(owe: ExpenseSplitText.footerOwe(draft), own: ExpenseSplitText.footerOwn(draft),
+                SplitEditorFooter(owe: ExpenseSplitText.footerOwe(draft), own: ExpenseSplitText.footerOwn(draft, isFood: isFood),
                                   over: draft.isOver ? ExpenseSplitText.overText(draft) : nil)
                 if draft.hasManual {
                     Button(ExpenseSplitText.resetEven) { resetEven() }
@@ -157,10 +167,14 @@ struct ExpenseSplitEditor: View {
 /// 最上面：「這頓 NT$1,500・4 人」＋〔我請客〕〔大家平分〕（同一列兩顆按鈕：一定 .borderless，不然點整列兩顆都觸發）
 fileprivate struct SplitEditorHeaderRow: View {
     let text: String
+    /// [v25.658]「全部算○○的」／「我沒有份」
+    let allTitle: String
     let onTreat: () -> Void
     let onEven: () -> Void
     /// [v25.649]〔別人請客〕
     let onHost: () -> Void
+    /// [v25.658] 幫忙付的：我那份 0、整筆都是我請
+    let onAll: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -175,6 +189,16 @@ fileprivate struct SplitEditorHeaderRow: View {
                 Spacer(minLength: 0)
             }
             .font(.subheadline)
+            // 第二行：按鈕＋小字說明（同一列兩顆按鈕一定 .borderless；這一行只有一顆）
+            VStack(alignment: .leading, spacing: 2) {
+                Button(allTitle) { onAll() }
+                    .buttonStyle(.borderless)
+                    .font(.subheadline)
+                Text(ExpenseSplitText.allOnOthersHint)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, 2)
     }

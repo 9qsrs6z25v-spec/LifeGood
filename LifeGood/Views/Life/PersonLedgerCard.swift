@@ -23,6 +23,8 @@ struct PersonLedgerCard: View {
     @State private var expanded = true
     /// 「最近」看全部（卡內展開，不另開頁）
     @State private var showAll = false
+    /// [v25.658] 點帳單照片縮圖：整組帶進去看（照 FoodMapView 的 PhotoLightbox）
+    @State private var viewingPhoto: IdentifiableURL? = nil
 
     init(snapshot: PersonLedgerSnapshot, onOpenExpense: @escaping (UUID) -> Void, onRepay: @escaping (UUID, UUID) -> Void) {
         self.snapshot = snapshot
@@ -47,6 +49,11 @@ struct PersonLedgerCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(cardBorder)
         .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3)
+        // [v25.658] 帳單照片看大圖（左右滑看同一張卡裡的其他照片）
+        .sheet(item: $viewingPhoto) { v in
+            PhotoLightbox(urls: photoURLs, current: v.url)
+                .appStores()
+        }
     }
 
     // MARK: 收合那一行的字（沒有金額）
@@ -85,6 +92,10 @@ struct PersonLedgerCard: View {
             }
             if !snapshot.entries.isEmpty {
                 AnyView(recentBlock)
+            }
+            // [v25.658] 往來那幾筆的帳單照片（只在 App 裡；這張卡不會進任何匯出）
+            if !snapshot.photos.isEmpty {
+                AnyView(photoBlock)
             }
             AnyView(footBlock)
         }
@@ -149,6 +160,25 @@ struct PersonLedgerCard: View {
                 Button(moreTitle) { showAll.toggle() }
                     .font(.footnote)
                     .buttonStyle(.borderless)
+            }
+        }
+    }
+
+    /// [v25.658] 帳單照片：一排縮圖（橫向捲、用到才載入），點了看大圖
+    private var photoURLs: [URL] {
+        snapshot.photos.map { p in Expense.photoURL(for: p.fileName) }
+    }
+
+    private var photoBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PersonLedgerSectionTitle(text: PersonLedgerText.photosTitle(snapshot.photos.count))
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 8) {
+                    ForEach(snapshot.photos) { p in
+                        PersonLedgerPhotoThumb(url: Expense.photoURL(for: p.fileName),
+                                               onTap: { u in viewingPhoto = IdentifiableURL(url: u) })
+                    }
+                }
             }
         }
     }
@@ -236,6 +266,22 @@ fileprivate struct PersonLedgerSelfRow: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal)
             .padding(.vertical, 12)
+    }
+}
+
+/// [v25.658] 帳單照片的一張縮圖（點了看大圖）
+fileprivate struct PersonLedgerPhotoThumb: View {
+    let url: URL
+    let onTap: (URL) -> Void
+
+    var body: some View {
+        Button {
+            onTap(url)
+        } label: {
+            AsyncThumbnailView(url: url, size: CGSize(width: 76, height: 76))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("帳單照片")
     }
 }
 

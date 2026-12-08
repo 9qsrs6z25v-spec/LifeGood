@@ -902,6 +902,26 @@ enum ExpenseSplitMath {
         return rebalanced(out)
     }
 
+    /// [v25.658]〔全部算○○的〕／〔我沒有份〕：幫忙付的（例如幫家人付醫藥費）——我那份算 0，整筆平分給名單上的人、都是我請。
+    /// 用手改金額（isManual）存，分帳的資料格式不變；零頭給第一位。還過錢的人不動（金額照舊，剩下的才分）；
+    /// 別人請客的那頓會回到我請（請客的人也變成我請）
+    static func allOnOthers(_ d: ExpenseSplitDraft) -> ExpenseSplitDraft {
+        var out = d
+        let lockedSum: Double = out.rows.filter { r in r.locked }.reduce(0) { $0 + $1.amount }
+        let free: [Int] = out.rows.indices.filter { i in !out.rows[i].locked }
+        guard !free.isEmpty else { return d }
+        let left: Double = max(0, (out.total - lockedSum).rounded(.down))
+        // 不叫 each（Swift 5.9 起是參數包的關鍵字，後面接運算容易被誤讀）
+        let perPerson: Double = (left / Double(free.count)).rounded(.down)
+        let remainder: Double = left - perPerson * Double(free.count)
+        for (k, i) in free.enumerated() {
+            out.rows[i].role = SplitShare.roleTreat
+            out.rows[i].amount = k == 0 ? perPerson + remainder : perPerson
+            out.rows[i].isManual = true
+        }
+        return out
+    }
+
     /// 〔大家平分〕：全部改成要還我、清掉手改、重新平分（還過錢的不動）
     static func evenOwe(_ d: ExpenseSplitDraft) -> ExpenseSplitDraft {
         var out = d
@@ -1222,6 +1242,8 @@ enum ExpenseSplitText {
     static let togetherTag = "一起吃"
     static let hostBlocked = "有人已經還過錢了；要改成別人請客，先到分帳那裡按〔改成還沒還〕"
     static let evenAll = "大家平分"
+    /// [v25.658] 幫忙付的：我那份 0、整筆算名單上的人（我請）
+    static let allOnOthersHint = "幫忙付的（例如幫家人付醫藥費）：我那份算 0，整筆都是我請"
     static let resetEven = "重新平分"
     static let manualTag = "手改"
     static let roleOweTitle = "要還我"
@@ -1303,9 +1325,19 @@ enum ExpenseSplitText {
         return d.owedCount > 0 ? "\(d.owedCount) 人要還我・\(ntd(d.owedTotal))" : treatAll
     }
 
-    /// 編輯器最上面：「這頓 NT$1,500・4 人」（人數含我）
-    static func editorHeader(_ d: ExpenseSplitDraft) -> String {
-        "這頓 \(ntd(d.total))・\(d.rows.count + 1) 人"
+    /// 編輯器最上面：「這頓 NT$1,500・4 人」（人數含我）；[v25.658] 不是飲食寫「這筆」
+    static func editorHeader(_ d: ExpenseSplitDraft, isFood: Bool = true) -> String {
+        (isFood ? "這頓" : "這筆") + " \(ntd(d.total))・\(d.rows.count + 1) 人"
+    }
+
+    /// [v25.658] 按鈕字：還能改的只有一位＝「全部算○○的」；好幾位＝「我沒有份」
+    static func allOnOthersTitle(_ d: ExpenseSplitDraft) -> String {
+        let free: [ExpenseSplitDraftRow] = d.rows.filter { r in !r.locked }
+        if free.count == 1, let only = free.first {
+            let n = only.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !n.isEmpty { return "全部算\(n)的" }
+        }
+        return "我沒有份"
     }
 
     /// 「我（張家瑋）」；profile 沒名字＝「我」
@@ -1326,8 +1358,8 @@ enum ExpenseSplitText {
     }
 
     /// 段尾第二行：「記帳只算你 NT$750（自己 NT$375＋請客 NT$375）；刷卡、扣款照 NT$1,500」
-    static func footerOwn(_ d: ExpenseSplitDraft) -> String {
-        if d.isHosted { return "這頓你沒付錢：記帳算你 \(ntd(0))；付款方式會改成不指定，不算進刷卡、扣款" }
+    static func footerOwn(_ d: ExpenseSplitDraft, isFood: Bool = true) -> String {
+        if d.isHosted { return (isFood ? "這頓" : "這筆") + "你沒付錢：記帳算你 \(ntd(0))；付款方式會改成不指定，不算進刷卡、扣款" }
         var s = "記帳只算你 \(ntd(d.ownAmount))"
         if d.treatTotal >= 0.5 && d.owedCount > 0 {
             s += "（自己 \(ntd(d.meAmount))＋請客 \(ntd(d.treatTotal))）"
@@ -1358,14 +1390,15 @@ enum ExpenseSplitText {
     }
 
     /// 詳情卡最後一行：「這頓算你的 NT$750（自己 NT$375＋請客 NT$375）」
-    static func detailOwn(_ split: ExpenseSplit, amount: Double) -> String {
-        if let h = split.hostShare { return "這頓 \(h.name) 請客：記帳算你 \(ntd(0))" }
+    static func detailOwn(_ split: ExpenseSplit, amount: Double, isFood: Bool = true) -> String {
+        let word: String = isFood ? "這頓" : "這筆"
+        if let h = split.hostShare { return word + " \(h.name) 請客：記帳算你 \(ntd(0))" }
         let live = split.liveShares
         let assigned: Double = live.reduce(0) { $0 + $1.amount }
         let owed = split.owedTotal
         let treat = split.treatTotal
         let own: Double = owed > 0 ? max(0, amount - owed) : amount
-        var s = "這頓算你的 \(ntd(own))"
+        var s = word + "算你的 \(ntd(own))"
         if treat >= 0.5 && owed > 0 {
             s += "（自己 \(ntd(amount - assigned))＋請客 \(ntd(treat))）"
         }

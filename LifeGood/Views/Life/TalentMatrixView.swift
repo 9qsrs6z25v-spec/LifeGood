@@ -489,15 +489,15 @@ struct TalentMatrixView: View {
         compPerson = TalentCompPersonRequest(id: m.id, name: n.isEmpty ? "這位同仁" : n)
     }
 
-    /// 工具列〔匯出 JPG〕：縱軸是潛力跟以前一樣直接匯出；是職能先問
+    /// 工具列〔匯出 JPG〕：一律先問（[v25.658] 方案二：縱軸是潛力也有名字和分數，分享前要點名；以前潛力是直接匯出）
     @MainActor
     private func requestExport(_ ctx: AxisContext) {
-        if ctx.comp == nil {
-            exportJPG()
-        } else {
-            confirmCompExport = true
-        }
+        confirmCompExport = true
     }
+
+    /// [v25.658] 縱軸是潛力時的提醒（職能照 CompMatrixAxis.exportConfirmText）
+    static let potentialExportConfirmText = "圖上有名字和潛力、主動性分數，確定要分享嗎？"
+
 
     /// 中線旁的字「能獨立（50）」（線本身就是原本那條 RuleMark(y: ctx.yMid)；這條只放字）
     private func compMidRule(_ c: CompMatrixAxis) -> some ChartContent {
@@ -605,7 +605,7 @@ struct TalentMatrixView: View {
             .sheet(item: $shareItem) { item in ShareSheet(items: [item.url]).appStores() }
             // [v25.603 v3]〔看職能〕sheet＋縱軸是職能時匯出前先問（按〔分享〕後下一輪才匯出）
             .modifier(TalentCompMatrixSheets(compPerson: $compPerson, confirmExport: $confirmCompExport,
-                                             confirmText: ctx.comp?.exportConfirmText ?? "",
+                                             confirmText: ctx.comp?.exportConfirmText ?? Self.potentialExportConfirmText,
                                              onExport: { Task { @MainActor in exportJPG() } }))
             // [v25.603 v3] 換縱軸先收起明細卡（同部門篩選）
             .onChange(of: yAxis) { _, _ in
@@ -1230,6 +1230,15 @@ struct TalentStatsView: View {
     @State private var shareItem: MatrixShareURL?
     /// [v25.327] 匯出前的「顯示名字」選擇（chartId nil＝全部圖表）
     @State private var pendingExport: PendingStatExport?
+    /// [v25.658] 方案二：選好名字之後、真的匯出之前先問（點名圖上有誰的名字、哪幾種分數；掛在選名字那一頁上）
+    @State private var statConfirm: PendingStatConfirm?
+
+    struct PendingStatConfirm: Identifiable {
+        let id = UUID()
+        let pending: PendingStatExport
+        let focus: String?
+        let message: String
+    }
 
     struct PendingStatExport: Identifiable {
         let id = UUID()
@@ -1406,15 +1415,49 @@ struct TalentStatsView: View {
                         Button("取消") { pendingExport = nil }
                     }
                 }
+                // [v25.658] 方案二：分享前一定問；〔分享〕之後下一個 runloop 才關這頁、出圖
+                .alert("要分享部屬統計嗎？", isPresented: statConfirmShown, presenting: statConfirm) { c in
+                    Button("取消", role: .cancel) { }
+                    Button("分享") { DispatchQueue.main.async { runExport(c.pending, focus: c.focus) } }
+                } message: { c in
+                    Text(c.message)
+                }
             }
             .presentationDetents([.medium, .large])
             .appStores()
         }
     }
 
+    /// [v25.658] 選好名字：先問（圖上有誰的名字、哪幾種分數），按〔分享〕才 runExport
+    private func performExport(_ pending: PendingStatExport, focus: String?) {
+        statConfirm = PendingStatConfirm(pending: pending, focus: focus, message: statConfirmMessage(pending, focus: focus))
+    }
+
+    private var statConfirmShown: Binding<Bool> {
+        Binding(get: { statConfirm != nil }, set: { if !$0 { statConfirm = nil } })
+    }
+
+    /// 「這張圖會寫出 5 位同仁的名字和總分、扣分紀錄。傳出去就收不回來了，請確認收的人適合看到。」
+    /// 只顯示某一位時寫那一位的名字（其他人是同仁1、同仁2…）；任務完成數、報告完成數不算分數、不點名
+    private func statConfirmMessage(_ pending: PendingStatExport, focus: String?) -> String {
+        let picked: [StatChart]
+        if let chartId = pending.chartId, let c = charts.first(where: { $0.id == chartId }) {
+            picked = [c]
+        } else {
+            picked = charts
+        }
+        let plain: Set<String> = ["任務完成數", "報告完成數"]
+        let sensitive: [String] = picked.map { c in c.title.components(separatedBy: "（").first ?? c.title }
+            .filter { t in !plain.contains(t) }
+        let who: String = focus.map { f in "\(f)的名字（其他人寫成同仁1、同仁2…）" } ?? "\(members.count) 位同仁的名字"
+        let what: String = sensitive.isEmpty ? "" : "和" + sensitive.joined(separator: "、")
+        let noun: String = picked.count > 1 ? "這張圖（全部圖表）" : "這張圖"
+        return noun + "會寫出" + who + what + "。傳出去就收不回來了，請確認收的人適合看到。"
+    }
+
     /// 依選擇執行匯出：focus nil＝全名；有 focus＝其他成員匿名（同一次匯出中編號一致）
     @MainActor
-    private func performExport(_ pending: PendingStatExport, focus: String?) {
+    private func runExport(_ pending: PendingStatExport, focus: String?) {
         pendingExport = nil
         if let chartId = pending.chartId, let c = charts.first(where: { $0.id == chartId }) {
             exportChart(maskedChart(c, focus: focus), highlight: focus)

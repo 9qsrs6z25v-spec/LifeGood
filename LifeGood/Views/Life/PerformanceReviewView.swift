@@ -1071,6 +1071,8 @@ struct PerformanceExportPicker: View {
     /// [v25.375] 記住上次的選擇，但每次匯出前還是會看到這個開關。
     /// 預設關閉：不小心把姓名帶出去造成的傷害，遠大於少帶出去要重匯一次的麻煩。
     @AppStorage("perf_export_show_raters") private var showRaterNames = false
+    /// [v25.658] 方案二：〔匯出〕先問（圖上有誰的名字和評分加總），按〔分享〕才出圖
+    @State private var confirmShare = false
 
     init(sections: [PerformanceGradeSection], selection: Binding<Set<UUID>>,
          onExport: @escaping () -> Void) {
@@ -1085,6 +1087,13 @@ struct PerformanceExportPicker: View {
 
     private var allIds: Set<UUID> {
         Set(sections.flatMap { $0.scores.map(\.personId) })
+    }
+
+    /// [v25.658]「這張圖會寫出 3 位同仁的名字和評分加總（評分者寫成評分者 A／B／C）。傳出去就收不回來了，請確認收的人適合看到。」
+    private var confirmMessage: String {
+        let n: Int = selection.isEmpty ? totalCount : selection.intersection(allIds).count
+        let raters: String = showRaterNames ? "，還有誰給了第幾名（評分者的名字）" : "（評分者寫成評分者 A／B／C）"
+        return "這張圖會寫出 \(n) 位同仁的名字和評分加總" + raters + "。傳出去就收不回來了，請確認收的人適合看到。"
     }
 
     var body: some View {
@@ -1145,9 +1154,16 @@ struct PerformanceExportPicker: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("匯出") { onExport() }
+                    Button("匯出") { confirmShare = true }
                         .bold().foregroundStyle(.green)
                 }
+            }
+            // [v25.658] 方案二：分享前一定問；〔分享〕之後下一個 runloop 才出圖（等 alert 收完）
+            .alert("要分享評分加總嗎？", isPresented: $confirmShare) {
+                Button("取消", role: .cancel) { }
+                Button("分享") { DispatchQueue.main.async { onExport() } }
+            } message: {
+                Text(confirmMessage)
             }
         }
     }

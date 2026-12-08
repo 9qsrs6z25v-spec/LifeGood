@@ -2221,6 +2221,8 @@ enum SubExportComposer {
         var dereliction = false
         /// 出圖時任務卡會畫「任務分數」
         var taskScore = false
+        /// [v25.658] 出圖時任務卡的狀態列會寫「逾期 N 天」（方案二：分享前要點名）
+        var overdue = false
         /// 考評紀錄（優缺點、成就、改善、缺失、Miss）
         var evaluation = false
         /// 名稱像一對一的會議，而且有議程
@@ -2234,6 +2236,7 @@ enum SubExportComposer {
         var extra: [String] = []
         if f.leaveReason { extra.append("請假事由") }
         if f.dereliction { extra.append("缺失") }
+        if f.overdue { extra.append("逾期") }
         if f.taskScore { extra.append("任務分數") }
         if f.evaluation { extra.append("考評紀錄") }
         if f.oneOnOne { extra.append("一對一會議的議程") }

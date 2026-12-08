@@ -315,6 +315,8 @@ struct SettingsView: View {
     @StateObject private var remoteAdmin = RemoteAdminManager.shared
     @State private var aboutTapCount = 0
     @State private var showAdminConsole = false
+    /// [v25.658] 搶先試玩的磚頭小鎮：全螢幕掛在根層 List（掛在清單裡那一列，List 重建時會把開著的小鎮收掉）
+    @State private var showPhoneTown = false
 
     var body: some View {
         NavigationStack {
@@ -364,7 +366,7 @@ struct SettingsView: View {
                     // [手錶 v1] 桌面小工具後面接「Apple Watch」（同一組，List 這一層子項數不變）
                     watchBlock
                     // [v25.657 第 11 版] 搶先試玩：手機的磚頭小鎮（只有 TestFlight／Xcode 裝的看得到；同一組，List 這一層子項數不變）
-                    PhoneTownSettingsBlock()
+                    PhoneTownSettingsBlock(onOpen: { showPhoneTown = true })
                 }
                 disclosureBlock("資料統計", icon: "chart.bar.fill", color: .orange, isExpanded: $dataStatsExpanded) {
                     dataStatsSection
@@ -420,6 +422,11 @@ struct SettingsView: View {
             // 隱藏管理控制台
             .sheet(isPresented: $showAdminConsole) {
                 AdminConsoleView()
+                    .appStores()
+            }
+            // [v25.658] 搶先試玩：手機的磚頭小鎮
+            .fullScreenCover(isPresented: $showPhoneTown) {
+                PhoneTownPage()
                     .appStores()
             }
             // [v25.429] 匯出 JSON：先選範圍

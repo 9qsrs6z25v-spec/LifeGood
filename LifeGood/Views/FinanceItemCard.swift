@@ -679,7 +679,7 @@ fileprivate struct SplitDetailSection: View {
                                onRepay: { onRepay(s.id) }, onUndo: { onUndo(s.id) })
             }
             Divider().padding(.leading, 14)
-            Text(ExpenseSplitText.detailOwn(split, amount: expense.amount))
+            Text(ExpenseSplitText.detailOwn(split, amount: expense.amount, isFood: (expense.variableCategory ?? .other) == .food))
                 .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).padding(.vertical, 10)

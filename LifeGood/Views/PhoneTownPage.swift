@@ -65,12 +65,17 @@ final class PhoneTownGate: ObservableObject {
     }
 }
 
-/// 設定頁「搶先試玩」那一塊：看得到才畫；點了全螢幕打開小鎮。
-/// 放在 SettingsView 的「靈動島今日行程／桌面小工具／Apple Watch」那一組裡（List 那一層維持 10 個子項）
+/// 設定頁「搶先試玩」那一塊：看得到才畫；點了請設定頁打開全螢幕的小鎮。
+/// 放在 SettingsView 的「靈動島今日行程／桌面小工具／Apple Watch」那一組裡（List 那一層維持 10 個子項）。
+/// [v25.658] 全螢幕改掛在 SettingsView 根層（掛在清單裡這一列，List 重建時會把開著的小鎮收掉；在小鎮裡記一筆帳就會重建）
 struct PhoneTownSettingsBlock: View {
+    let onOpen: () -> Void
     @ObservedObject private var gate = PhoneTownGate.shared
     @AppStorage(PhoneTownGate.optInKey) private var optIn = false
-    @State private var showTown = false
+
+    init(onOpen: @escaping () -> Void) {
+        self.onOpen = onOpen
+    }
 
     /// Xcode 開發版：直接看得到；TestFlight 版：還要打開管理控制台的本機開關；App Store 版：看不到
     private var shows: Bool { gate.isAvailable && (PhoneTownGate.isDebugBuild || optIn) }
@@ -79,13 +84,9 @@ struct PhoneTownSettingsBlock: View {
         if shows {
             Section {
                 Button {
-                    showTown = true
+                    onOpen()
                 } label: {
                     PhoneTownSettingsRow()
-                }
-                // 掛在這一列上（掛在整個 Section 會分到標題、內容、說明三個地方）
-                .fullScreenCover(isPresented: $showTown) {
-                    PhoneTownPage().appStores()
                 }
             } header: {
                 Text("搶先試玩")

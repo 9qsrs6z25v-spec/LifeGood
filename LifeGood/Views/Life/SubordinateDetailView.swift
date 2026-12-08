@@ -6197,6 +6197,8 @@ struct SubordinateItemCard: View {
             f.dereliction = live.1.isDereliction
             // [v25.656] 圖片卡不再畫「任務分數」那一列（文字版本來就沒有）→ 提醒也不再提分數
             f.taskScore = false
+            // [v25.658] 方案二：圖片卡的狀態列會寫「逾期 N 天」（算法同 taskStatusRow）→ 提醒要點名；文字版沒有寫狀態
+            f.overdue = isImage && taskOverdue(live.1)
         case .meeting(let refSubId, let snap):
             let live = liveMeeting(refSubId, snap)
             holder = live.0
@@ -6873,6 +6875,17 @@ struct SubordinateItemCard: View {
             return (c > 0 ? "+\(c)" : "\(c)") + " 分（自訂）"
         }
         return "+\(ScoreWeights.actTask) 分（預設）"
+    }
+
+    /// [v25.658] 狀態列會不會寫「逾期 N 天」（跟 taskStatusRow 同一個算法：沒完成、有截止日、截止日那天已經過了）
+    private func taskOverdue(_ t: SubordinateTask) -> Bool {
+        guard !t.isCompleted, let due = t.dueDate else { return false }
+        let days = Calendar.current.dateComponents(
+            [.day],
+            from: Calendar.current.startOfDay(for: due),
+            to: Calendar.current.startOfDay(for: Date())
+        ).day ?? 0
+        return days > 0
     }
 
     private func taskStatusRow(_ t: SubordinateTask) -> some View {

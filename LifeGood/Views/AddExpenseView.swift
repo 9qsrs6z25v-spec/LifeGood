@@ -1023,6 +1023,7 @@ struct AddExpenseView: View {
                 pickerContent: { k in AnyView(peoplePickerContent(k)) },
                 editorContent: {
                     AnyView(ExpenseSplitEditor(meName: splitMeName, initial: currentSplit, paidInfo: splitPaidInfo,
+                                               isFood: selectedVariableCategory == .food,
                                                onDone: { d in
                                                    splitDraft = d
                                                    if d.isHosted { clearPaymentForHosted() }
