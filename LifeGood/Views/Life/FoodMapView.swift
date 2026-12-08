@@ -194,9 +194,10 @@ struct FoodMapView: View {
                     .padding(.horizontal, 10)
 
                 bottomOverlay(count: aggs.count)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
+                    // [v25.663] Apple 地圖左下角的「法律資訊」不能被蓋住（地圖的使用規定）：卡片底下留 34pt
+                    .padding(.bottom, 34)
 
                 if aggs.isEmpty {
                     emptyOverlay
@@ -314,67 +315,16 @@ struct FoodMapView: View {
 
     // MARK: - 下層 overlay：清單按鈕 + 照片開關
 
+    /// [v25.663] 跟旅遊地圖同一張卡片（MapBottomDock，在 TravelMapView.swift）：三格等寬，小手機也一次看得到
     private func bottomOverlay(count: Int) -> some View {
-        HStack {
-            Button {
-                showListSheet = true
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "list.bullet.rectangle")
-                    Text("餐廳清單")
-                        .font(.caption.weight(.semibold))
-                    Text("\(count)")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.green)
-                        .clipShape(Capsule())
-                }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(.ultraThinMaterial)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-            }
-            .buttonStyle(.plain)
-
-            // 美食相簿（對齊 TravelMapView.bottomOverlay 旅遊相簿按鈕）
-            Button {
-                showAlbumSheet = true
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "photo.stack")
-                    Text("美食相簿")
-                        .font(.caption.weight(.semibold))
-                }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(.ultraThinMaterial)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-            }
-            .buttonStyle(.plain)
-            .padding(.leading, 8)
-
-            Spacer()
-
-            Button {
-                photoOnly.toggle()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: photoOnly ? "photo.fill" : "photo")
-                    Text("照片")
-                        .font(.caption.weight(.semibold))
-                    // 開關指示
-                    Image(systemName: photoOnly ? "checkmark.circle.fill" : "circle")
-                        .font(.caption2)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(photoOnly ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.ultraThinMaterial))
-                .foregroundStyle(photoOnly ? .white : .primary)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-            }
-            .buttonStyle(.plain)
-        }
+        MapBottomDock(accent: Color(red: 1.00, green: 0.55, blue: 0.18), items: [
+            MapDockItem(id: "list", icon: "list.bullet.rectangle", title: "餐廳清單",
+                        badge: "\(count)", voiceOver: "餐廳清單，\(count) 家") { showListSheet = true },
+            MapDockItem(id: "album", icon: "photo.stack", title: "美食相簿") { showAlbumSheet = true },
+            // 這一格是篩選開關不是入口：開著時整格上色
+            MapDockItem(id: "photo", icon: photoOnly ? "photo.fill" : "photo", title: "只看有照片",
+                        toggleOn: photoOnly, voiceOver: "只看有照片的餐廳") { photoOnly.toggle() },
+        ])
     }
 
     // MARK: - 空狀態 overlay（雙層脈衝光環 + 橘色漸層底圓）
@@ -461,7 +411,7 @@ struct FoodMapView: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.primary.opacity(0.75))
                 Text(isPhotoFilter
-                     ? "關閉右上角「照片」開關可查看全部餐廳"
+                     ? "關閉下方的「只看有照片」可查看全部餐廳"
                      : "在「變動支出」分類選「飲食」\n並選擇店家後，這裡會顯示地圖")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

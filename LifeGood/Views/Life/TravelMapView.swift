@@ -153,9 +153,10 @@ struct TravelMapView: View {
                     .padding(.horizontal, 10)
 
                 bottomOverlay(count: spots.count)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
+                    // [v25.663] Apple 地圖左下角的「法律資訊」不能被蓋住（地圖的使用規定）：卡片底下留 34pt
+                    .padding(.bottom, 34)
 
                 if spots.isEmpty {
                     emptyOverlay
@@ -307,78 +308,26 @@ struct TravelMapView: View {
         }
     }
 
-    // MARK: - 下層 overlay：清單 + 相簿 + 規劃（可橫捲）+ 照片開關
+    // MARK: - 下層：清單、相簿、規劃、只看有照片（一張卡片四格）
+    //
+    // [v25.663] 使用者：這排排版不好，小畫面手機更看不出有按鈕。原本是可以橫捲的膠囊列（v25.416），
+    // 第三顆〔旅遊規劃〕被捲到外面、只露出一個字，又被釘在右邊的〔有照片〕蓋住。
+    // 改成一張卡片裡四格等寬（圖示在上、字在下）：最窄的手機也一次看得到四顆，不用捲。
 
     private func bottomOverlay(count: Int) -> some View {
-        HStack(spacing: 8) {
-            // [v25.416] 三顆進入按鈕改成可橫捲。
-            //
-            // 原本是 HStack + Spacer 硬擠：v25.399 加入「旅遊規劃」變成四顆之後
-            // 一行放不下，每顆膠囊裡的字就各自換行（「地點／清單」「有照／片」），
-            // 看起來像版面壞掉。改成捲軸之後字一定是一行，放不下就捲，
-            // 兩側用共用的 scrollEdgeFade 淡出，看起來是捲進去而不是被切掉。
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    Button { showListSheet = true } label: {
-                        pillLabel(icon: "list.bullet.rectangle", text: "地點清單", badge: "\(count)")
-                    }
-                    .buttonStyle(.plain)
-
-                    Button { showAlbumSheet = true } label: {
-                        pillLabel(icon: "photo.stack", text: "旅遊相簿", badge: nil)
-                    }
-                    .buttonStyle(.plain)
-
-                    // [v25.399] 這頁其他按鈕看的是「去過」的地方，這顆看的是「要去」的地方
-                    Button { showPlanSheet = true } label: {
-                        pillLabel(icon: "map", text: "旅遊規劃",
-                                  badge: lifeStore.tripPlans.isEmpty
-                                      ? nil : "\(lifeStore.tripPlans.count)")
-                    }
-                    .buttonStyle(.plain)
-                }
-                // 膠囊有陰影，留一點空間免得被捲軸裁掉
-                .padding(.vertical, 2)
-            }
-            .scrollEdgeFade()
-
-            // 「有照片」是篩選開關不是入口，固定釘在右邊，不跟著捲走
-            Button { photoOnly.toggle() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: photoOnly ? "photo.fill" : "photo")
-                    Text("有照片").font(.caption.weight(.semibold)).lineLimit(1)
-                    Image(systemName: photoOnly ? "checkmark.circle.fill" : "circle").font(.caption2)
-                }
-                .fixedSize()
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(photoOnly ? AnyShapeStyle(accent) : AnyShapeStyle(.ultraThinMaterial))
-                .foregroundStyle(photoOnly ? .white : .primary)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func pillLabel(icon: String, text: String, badge: String?) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-            // 不准換行：擠不下時要靠捲軸解決，不是把字折成兩行
-            Text(text).font(.caption.weight(.semibold)).lineLimit(1)
-            if let badge {
-                Text(badge)
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(accent)
-                    .clipShape(Capsule())
-            }
-        }
-        .fixedSize()
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.ultraThinMaterial)
-        .clipShape(Capsule())
-        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+        MapBottomDock(accent: accent, items: [
+            MapDockItem(id: "list", icon: "list.bullet.rectangle", title: "地點清單",
+                        badge: "\(count)", voiceOver: "地點清單，\(count) 個地點") { showListSheet = true },
+            MapDockItem(id: "album", icon: "photo.stack", title: "旅遊相簿") { showAlbumSheet = true },
+            // [v25.399] 這頁其他按鈕看的是「去過」的地方，這顆看的是「要去」的地方
+            MapDockItem(id: "plan", icon: "map", title: "旅遊規劃",
+                        badge: lifeStore.tripPlans.isEmpty ? nil : "\(lifeStore.tripPlans.count)",
+                        voiceOver: lifeStore.tripPlans.isEmpty
+                            ? "旅遊規劃" : "旅遊規劃，\(lifeStore.tripPlans.count) 份行程") { showPlanSheet = true },
+            // 這一格是篩選開關不是入口：開著時整格上色
+            MapDockItem(id: "photo", icon: photoOnly ? "photo.fill" : "photo", title: "只看有照片",
+                        toggleOn: photoOnly, voiceOver: "只看有照片的地點") { photoOnly.toggle() },
+        ])
     }
 
     // MARK: - 空狀態（雙層脈衝光環 + 漸層底圓，photoOnly 篩選中另用灰階提示不做脈衝）
@@ -448,7 +397,7 @@ struct TravelMapView: View {
             Text(isPhotoFilter ? "目前沒有附照片的地點" : "還沒有旅遊足跡")
                 .font(.headline)
             Text(isPhotoFilter
-                 ? "關閉右上角「有照片」開關可查看全部地點"
+                 ? "關閉下方的「只看有照片」可查看全部地點"
                  : "在「娛樂」變動支出記錄時選擇地點（並可附照片），\n這裡就會標出你去過的地方。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -514,7 +463,7 @@ struct TravelMapView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             if photoOnly {
-                Text("關閉右上角「有照片」開關可查看全部地點")
+                Text("關閉下方的「只看有照片」可查看全部地點")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
@@ -1039,4 +988,73 @@ struct TravelSpotDetailSheet: View {
 
 private func photoThumb(url: URL, width: CGFloat, height: CGFloat) -> some View {
     AsyncThumbnailView(url: url, size: CGSize(width: width, height: height))
+}
+
+
+// MARK: - [v25.663] 地圖頁下面那一排（旅遊地圖、美食地圖共用）
+//
+// 一張卡片裡幾格等寬：圖示在上、字在下，字放不下自己縮小（不換行、不捲）。
+// 開關（只看有照片）開著時整格上色；入口的數字標在圖示右上角。
+
+struct MapDockItem: Identifiable {
+    let id: String
+    let icon: String
+    let title: String
+    var badge: String? = nil
+    /// 開關的那一格：nil＝不是開關；true／false＝開著／關著（開著時整格上色）
+    var toggleOn: Bool? = nil
+    /// VoiceOver 唸的（沒給就唸 title）
+    var voiceOver: String? = nil
+    let action: () -> Void
+}
+
+struct MapBottomDock: View {
+    let accent: Color
+    let items: [MapDockItem]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items) { item in
+                Button(action: item.action) {
+                    cell(item)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.voiceOver ?? item.title)
+                .accessibilityAddTraits(item.toggleOn == true ? .isSelected : [])
+            }
+        }
+        .padding(6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+    }
+
+    private func cell(_ item: MapDockItem) -> some View {
+        let on = item.toggleOn == true
+        return VStack(spacing: 3) {
+            Image(systemName: item.icon)
+                .font(.system(size: 19, weight: .semibold))
+                .frame(height: 24)
+                .overlay(alignment: .topTrailing) {
+                    if let badge = item.badge {
+                        Text(badge)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(accent, in: Capsule())
+                            .fixedSize()
+                            .offset(x: 16, y: -6)
+                    }
+                }
+            Text(item.title)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .foregroundStyle(on ? Color.white : Color.primary)
+        .frame(maxWidth: .infinity, minHeight: 50)
+        .background(on ? AnyShapeStyle(accent) : AnyShapeStyle(Color.clear),
+                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .contentShape(Rectangle())
+    }
 }
