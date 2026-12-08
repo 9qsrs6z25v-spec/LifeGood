@@ -317,7 +317,10 @@ struct FloatingActionButtonView: View {
     @Binding var destination: FabDestination?
 
     @State private var showQuickAdd = false
-    @State private var fabOffset: CGSize = .zero
+    /// [v25.662] 停在哪裡：靠左／靠右、上下比例（0＝最低、1＝最高；小於 0＝沒拖過，用預設高度）。
+    /// 拖完放開就記下來，下次打開 App 還在那裡（只存這支手機 UserDefaults，不上 iCloud）
+    @State private var posOnLeft: Bool
+    @State private var posYRatio: Double
     @State private var fabDragOffset: CGSize = .zero
     /// 按住打開選單之後放開手指，按鈕本身的「點一下」也會觸發一次：那一下不算（選單留著）
     @State private var openedByHold = false
@@ -347,7 +350,15 @@ struct FloatingActionButtonView: View {
 
     init(destination: Binding<FabDestination?>) {
         _destination = destination
+        let defaults = UserDefaults.standard
+        _posOnLeft = State(initialValue: defaults.bool(forKey: Self.posLeftKey))
+        _posYRatio = State(initialValue: defaults.object(forKey: Self.posYKey) as? Double ?? -1)
     }
+
+    private static let posLeftKey = "fab_pos_left"
+    private static let posYKey = "fab_pos_y_ratio"
+    /// 沒拖過的預設高度：按鈕中心在可用高度的 56%（使用者圈的位置：右邊、大約一半再低一點，不要貼著分頁列）
+    private static let defaultCenterRatio: CGFloat = 0.56
 
     var body: some View {
         GeometryReader { geo in
@@ -360,8 +371,10 @@ struct FloatingActionButtonView: View {
             let leftLimit = -(geo.size.width - Self.fabSize - 2 * hPad)
             let topLimit = -(geo.size.height - fabHeight - bottomPad - topMargin)
 
-            let liveX = clamp(fabOffset.width + fabDragOffset.width, leftLimit, 0)
-            let liveY = clamp(fabOffset.height + fabDragOffset.height, topLimit, 0)
+            let rest = restOffset(height: geo.size.height, leftLimit: leftLimit, topLimit: topLimit,
+                                  fabHeight: fabHeight, bottomPad: bottomPad)
+            let liveX = clamp(rest.width + fabDragOffset.width, leftLimit, 0)
+            let liveY = clamp(rest.height + fabDragOffset.height, topLimit, 0)
             let onLeft = liveX < leftLimit / 2
             let fabTop = geo.size.height - bottomPad - fabHeight + liveY
             let menuSpot = MenuSpot(fabTop: fabTop, fabHeight: fabHeight, height: menuHeight,
@@ -385,7 +398,7 @@ struct FloatingActionButtonView: View {
                         fabStack(onLeft: onLeft, menuSpot: menuSpot, hintSpot: hintSpot,
                                  width: max(120, geo.size.width - 2 * hPad))
                             .offset(x: liveX, y: liveY)
-                            .gesture(dragGesture(leftLimit: leftLimit, topLimit: topLimit))
+                            .gesture(dragGesture(rest: rest, leftLimit: leftLimit, topLimit: topLimit))
                             .padding(.trailing, hPad)
                             .padding(.bottom, bottomPad)
                     }
@@ -406,7 +419,24 @@ struct FloatingActionButtonView: View {
 
     // MARK: 拖曳（移動位置、放開吸左右邊）
 
-    private func dragGesture(leftLimit: CGFloat, topLimit: CGFloat) -> some Gesture {
+    /// 停著的位置（offset 相對於右下角的自然錨點）：靠左或靠右；上下照記下來的比例
+    private func restOffset(height: CGFloat, leftLimit: CGFloat, topLimit: CGFloat,
+                            fabHeight: CGFloat, bottomPad: CGFloat) -> CGSize {
+        let range = max(0, -topLimit)
+        var ratio: CGFloat
+        if posYRatio >= 0 {
+            ratio = CGFloat(posYRatio)
+        } else {
+            // 沒拖過：按鈕中心放在可用高度的 56%
+            let lowestTop = height - bottomPad - fabHeight
+            let wantTop = height * Self.defaultCenterRatio - fabHeight / 2
+            ratio = range > 0 ? (lowestTop - wantTop) / range : 0
+        }
+        ratio = clamp(ratio, 0, 1)
+        return CGSize(width: posOnLeft ? leftLimit : 0, height: -ratio * range)
+    }
+
+    private func dragGesture(rest: CGSize, leftLimit: CGFloat, topLimit: CGFloat) -> some Gesture {
         DragGesture()
             .onChanged { v in
                 // 選單開著（通常是剛按住打開、手指還在抖）不算拖曳：不收選單、不移動
@@ -419,14 +449,19 @@ struct FloatingActionButtonView: View {
                     fabDragOffset = .zero
                     return
                 }
-                let finalX = clamp(fabOffset.width + v.translation.width, leftLimit, 0)
-                let finalY = clamp(fabOffset.height + v.translation.height, topLimit, 0)
-                // 水平吸邊：靠近哪邊就吸過去
-                let snappedX: CGFloat = finalX < (leftLimit / 2) ? leftLimit : 0
+                let finalX = clamp(rest.width + v.translation.width, leftLimit, 0)
+                let finalY = clamp(rest.height + v.translation.height, topLimit, 0)
+                // 水平吸邊：靠近哪邊就吸過去；上下記成比例（換手機大小、轉橫也放得對）
+                let snappedLeft = finalX < (leftLimit / 2)
+                let range = -topLimit
+                let ratio = range > 0 ? Double(-finalY / range) : 0
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.72)) {
-                    fabOffset = CGSize(width: snappedX, height: finalY)
+                    posOnLeft = snappedLeft
+                    posYRatio = ratio
                     fabDragOffset = .zero
                 }
+                UserDefaults.standard.set(snappedLeft, forKey: Self.posLeftKey)
+                UserDefaults.standard.set(ratio, forKey: Self.posYKey)
             }
     }
 
