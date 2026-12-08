@@ -322,8 +322,12 @@ struct AddExpenseView: View {
     /// 打開表單那一刻的日期、分類：之後還是這個值＝沒被動過，發票才可以改
     @State private var invoiceBaseDate: Date?
     @State private var invoiceBaseCategory: VariableCategory?
-    /// AI 判斷中的那一個（又掃一張、關掉表單時取消）
+    /// AI 判斷中的那一個（又掃一張、按 ✕ 時取消；表單上蓋全螢幕畫面時不取消，回來照樣套）
     @State private var invoiceAITask: Task<Void, Never>?
+    /// 這張表單掃過發票：備註欄之後一直顯示（品項摘要、自己打的字都看得到才核對得了）
+    @State private var invoiceUsed = false
+    /// onAppear 第一次跑過了：表單上面蓋過全螢幕畫面（掃發票、拍照）再收起來，onAppear 會再跑一次
+    @State private var didFirstAppear = false
     /// 是否展開所有候選地點（預設僅顯示 20 個）
     @State private var expandedSuggestions: Bool = false
     @State private var completerDebounceTask: Task<Void, Never>?
@@ -1044,8 +1048,12 @@ struct AddExpenseView: View {
                 loadEditing()
                 applyPreset()
                 applyLastPayment()
-                captureInvoiceBaseline()
                 focusAmountIfRequested()
+                // [v25.660] 下面兩件只在第一次出現時做：表單上面蓋過全螢幕畫面（掃發票、拍照）再收起來，
+                // onAppear 會再跑一次——再跑會把拉滿的表單縮回半屏，也會把「沒被動過」的基準換成使用者改過的值
+                guard !didFirstAppear else { return }
+                didFirstAppear = true
+                captureInvoiceBaseline()
                 // 依進階開關決定初始 sheet 高度（須在 loadEditing 後再算，因為它可能會打開進階模式）
                 // [v25.538] 從車子帶進來要直接顯示車輛區的，也一開始就拉滿，不然度數那幾欄在半屏下面看不到
                 if expenseType == .variable {
@@ -1082,10 +1090,8 @@ struct AddExpenseView: View {
             // 上述多個連結欄位若各自掛一條 .onChange 會讓 body 型別檢查逾時；
             // 改為合併成單一「連結欄位簽章」字串，任一欄位變動即觸發自動命名。
             .onChange(of: autoTitleSignature) { _, _ in applyAutoTitleIfLinked(); restampRealEstatePlace() }
-            .onDisappear {
-                completerDebounceTask?.cancel()
-                invoiceAITask?.cancel()
-            }
+            // [v25.660] 掃發票的 AI 不在這裡取消：上面蓋全螢幕畫面（再掃一次、拍照）也會走到這裡，取消了就一直轉圈
+            .onDisappear { completerDebounceTask?.cancel() }
             // [v25.563] 改固定支出金額時問「從今天起／全部都改」（D9）；選了才真的存
             .modifier(AmountFromDialog(ask: $amountAsk, onPick: pickAmountFrom))
             .modifier(TaxDuplicateDialog(ask: $taxDupAsk, onPick: pickTaxDuplicate))
@@ -1350,7 +1356,7 @@ struct AddExpenseView: View {
             // 換機或關掉之後，提示列會指向一張沒有那個欄位的表單。
             // 承諾只跟「這筆有掛站別」有關，不該綁在一顆全域開關上。
             // [v25.660] 掃了發票也顯示（品項摘要寫在這裡，看不到就核對不了）
-            if expenseType == .fixed || advancedMode || linkedTripStopId != nil || invoiceScan != nil {
+            if expenseType == .fixed || advancedMode || linkedTripStopId != nil || invoiceScan != nil || invoiceUsed {
                 TextField(notePrompt, text: $note, axis: .vertical).lineLimit(3)
             }
         } header: {
@@ -4299,7 +4305,7 @@ struct AddExpenseView: View {
             }
         }
 
-        // [v25.660] 掃發票帶入的這筆：備註補一行「電子發票 AB12345678」（再掃同一張、之後載具同步都認得出來）
+        // [v25.660] 掃發票帶入的這筆：備註補一行「電子發票 AB12345678」（再掃同一張時認得出來）
         if expenseType == .variable && !isEditing, let scan = invoiceScan, !scan.isDuplicate {
             note = EInvoiceQR.noteAdding(invNum: scan.data.invNum, to: note)
         }
@@ -4387,9 +4393,12 @@ struct AddExpenseView: View {
         // [v25.564] 新增的變動支出：記住這次的付款方式（下次新增帶入）
         if expenseType == .variable && !isEditing { rememberPayment() }
         if isEditing { store.update(expense) } else { store.add(expense) }
-        // [v25.660] 記住這家店（賣方統編）這次記成什麼名字、分類，下次掃同一家直接帶（只存這支手機，不上 iCloud）
-        if expenseType == .variable && !isEditing, let scan = invoiceScan, !scan.isDuplicate {
-            InvoiceSellerMemory.remember(sellerId: scan.data.sellerId, title: trimmedTitle,
+        // [v25.660] 記住這家店（賣方統編）這次記成什麼名字、分類，下次掃同一家直接帶（只存這支手機，不上 iCloud）。
+        // AI 給的名稱不當成店名記；連了資產、或不是掃描能帶的分類（汽車、房地產……）整筆不記
+        if expenseType == .variable && !isEditing, let scan = invoiceScan, !scan.isDuplicate,
+           selectedAssetLink == .none, EInvoiceQR.scanCategories.contains(selectedVariableCategory) {
+            let nameFromAI = scan.aiTitle != nil && trimmedTitle == scan.aiTitle
+            InvoiceSellerMemory.remember(sellerId: scan.data.sellerId, title: nameFromAI ? "" : trimmedTitle,
                                          category: selectedVariableCategory)
         }
         // [v25.626] 表單裡移除的「打開時就有」的照片：照片區只拿掉不刪檔（取消時那筆還指著它），存好了才刪，不留孤兒檔。
@@ -5779,10 +5788,10 @@ struct TaxDuplicateDialog: ViewModifier {
 //
 // 只填空的欄位、不存檔（按「新增」才算）；付款不碰（打開表單時已經帶好上一筆的付款方式）。
 // 「沒被動過」的判斷：還是打開表單那一刻的值、或還是上一張發票帶進來的值（再掃一張可以換掉）。
-// AI 回來時只改還是掃描時樣子的欄位，使用者改過的不動。
+// AI 回來時只改還是掃描時樣子的欄位，使用者改過的不動。✕ 把發票帶進來、還沒被改過的欄位清回去。
 
 extension AddExpenseView {
-    /// 打開表單那一刻的日期、分類（preset 帶進來的也算在內）
+    /// 打開表單那一刻的日期、分類（preset 帶進來的也算在內；只在第一次 onAppear 記）
     private func captureInvoiceBaseline() {
         invoiceBaseDate = date
         invoiceBaseCategory = selectedVariableCategory
@@ -5790,80 +5799,112 @@ extension AddExpenseView {
 
     /// 掃到一張：記過的先提醒（按〔照樣帶入〕才填），沒記過就填空的欄位
     private func applyInvoiceScan(_ data: EInvoiceQRData) {
+        invoiceUsed = true
+        let duplicate = invoiceAlreadyRecorded(data.invNum)
+        // 已經帶入一張（還掛著），又掃到記過的：表單先不動，存檔還是算前一張；按〔照樣帶入〕才換
+        if duplicate, let current = invoiceScan, !current.isDuplicate {
+            if current.data.invNum != data.invNum { invoiceScan?.pendingDuplicate = data }
+            return
+        }
         invoiceAITask?.cancel()
-        let previous = invoiceScan
+        let previous: InvoiceFilledValues? = (invoiceScan?.isDuplicate == false) ? invoiceScan?.filled : nil
         var scan = InvoiceScanState(data: data, run: UUID())
-        scan.isDuplicate = invoiceAlreadyRecorded(data.invNum)
+        scan.isDuplicate = duplicate
         invoiceScan = scan
         // 帶進來的東西多（備註、提示列），拉成全螢幕才看得到
         sheetDetent = .large
-        guard !scan.isDuplicate else { return }
+        guard !duplicate else { return }
         fillFromInvoice(previous: previous)
     }
 
     private func applyInvoiceAnyway() {
-        guard var scan = invoiceScan, scan.isDuplicate else { return }
-        scan.isDuplicate = false
-        invoiceScan = scan
-        fillFromInvoice(previous: nil)
+        guard let current = invoiceScan else { return }
+        if let pending = current.pendingDuplicate {
+            // 換成剛剛掃的那一張：前一張帶進來、還沒被改過的欄位換掉
+            invoiceAITask?.cancel()
+            invoiceScan = InvoiceScanState(data: pending, run: UUID())
+            fillFromInvoice(previous: current.filled)
+        } else if current.isDuplicate {
+            invoiceScan?.isDuplicate = false
+            fillFromInvoice(previous: nil)
+        }
     }
 
-    /// ✕：不要這張發票（已經填進去的值留著；存檔時不補發票號碼、不記這家店）
+    /// ✕：不要這張發票。它帶進來、還沒被改過的欄位清回去（自己改過的留著）；存檔時不補發票號碼、不記這家店
     private func detachInvoice() {
         invoiceAITask?.cancel()
+        if let scan = invoiceScan, !scan.isDuplicate {
+            let f = scan.filled
+            if let a = f.amount, amountText.trimmingCharacters(in: .whitespaces) == a { amountText = "" }
+            if let d = f.date, date == d, let base = invoiceBaseDate { date = base }
+            if let c = f.category, selectedVariableCategory == c, let base = invoiceBaseCategory {
+                selectedVariableCategory = base
+            }
+            if let t = f.title, title.trimmingCharacters(in: .whitespaces) == t {
+                if showsInlinePlacePicker { suppressNextCompleterUpdate = true }
+                title = ""
+            }
+            if let n = f.note, note.trimmingCharacters(in: .whitespacesAndNewlines) == n { note = "" }
+        }
         invoiceScan = nil
     }
 
-    private func fillFromInvoice(previous: InvoiceScanState?) {
+    private func fillFromInvoice(previous: InvoiceFilledValues?) {
         guard var scan = invoiceScan else { return }
         let data = scan.data
         let memory = InvoiceSellerMemory.lookup(data.sellerId)
 
         // 金額：空的（或還是上一張帶的）才填；幣別一起改回台幣，不然存檔時會乘匯率
         let amountNow = amountText.trimmingCharacters(in: .whitespaces)
-        if amountNow.isEmpty || amountNow == previous?.filledAmount {
+        if amountNow.isEmpty || amountNow == previous?.amount {
             amountText = String(data.total)
             selectedCurrencyCode = "NT$"
-            scan.filledAmount = amountText
+            scan.filled.amount = amountText
         } else if Double(amountNow) != Double(data.total) || selectedCurrencyCode != "NT$" {
             scan.amountConflict = data.total
         }
 
-        // 日期：沒動過才改；發票是今天的就維持現在
+        // 日期：沒動過才改；發票就是打開表單那一天的，維持打開時的時間
         let dateUntouched = preset?.date == nil
-            && (date == invoiceBaseDate || date == previous?.filledDate)
+            && (date == invoiceBaseDate || date == previous?.date)
         if dateUntouched {
-            let target = Calendar.current.isDateInToday(data.invDate) ? (invoiceBaseDate ?? date) : data.invDate
+            let base = invoiceBaseDate ?? date
+            let target = Calendar.current.isDate(data.invDate, inSameDayAs: base) ? base : data.invDate
             if date != target { date = target }
-            if target != invoiceBaseDate { scan.filledDate = target }
+            if target != base { scan.filled.date = target }
         }
 
         // 分類：沒動過才改——這家店上次記的分類，不然拿品名對「自動分類規則」
         let categoryUntouched = preset?.variableCategory == nil && selectedAssetLink == .none
-            && (selectedVariableCategory == invoiceBaseCategory || selectedVariableCategory == previous?.filledCategory)
-        if categoryUntouched, let cat = invoiceLocalCategory(data, memory: memory) {
-            if selectedVariableCategory != cat { selectedVariableCategory = cat }
-            scan.filledCategory = cat
+            && (selectedVariableCategory == invoiceBaseCategory || selectedVariableCategory == previous?.category)
+        if categoryUntouched {
+            if let cat = invoiceLocalCategory(data, memory: memory) {
+                if selectedVariableCategory != cat { selectedVariableCategory = cat }
+                scan.filled.category = cat
+            } else if let prev = previous?.category, selectedVariableCategory == prev, let base = invoiceBaseCategory {
+                // 前一張帶的分類不屬於這一張：放回打開表單時的分類（AI 回來還可以改）
+                selectedVariableCategory = base
+            }
         }
 
         // 名稱：空的（或還是上一張帶的）才換成這家店上次記的名字
         let titleNow = title.trimmingCharacters(in: .whitespaces)
-        if titleNow.isEmpty || titleNow == previous?.filledTitle {
+        if titleNow.isEmpty || titleNow == previous?.title {
             let next = memory?.title ?? ""
             if next != titleNow {
                 // 名稱欄同時是地點欄（飲食等）時，這是我們改的：別去搜尋、別清掉選好的地點
                 if showsInlinePlacePicker { suppressNextCompleterUpdate = true }
                 title = next
             }
-            scan.filledTitle = next.isEmpty ? nil : next
+            scan.filled.title = next.isEmpty ? nil : next
         }
 
         // 備註：空的（或還是上一張帶的）才寫品項摘要
         let summary = EInvoiceQR.itemSummary(data.items, itemsTotal: data.itemsTotal)
         let noteNow = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if noteNow.isEmpty || noteNow == previous?.filledNote {
+        if noteNow.isEmpty || noteNow == previous?.note {
             if note != summary { note = summary }
-            scan.filledNote = summary.isEmpty ? nil : summary
+            scan.filled.note = summary.isEmpty ? nil : summary
         }
 
         invoiceScan = scan
@@ -5895,10 +5936,10 @@ extension AddExpenseView {
         var said: [String] = []
         if let cat = suggestion.category {
             let untouched = preset?.variableCategory == nil && selectedAssetLink == .none
-                && selectedVariableCategory == (scan.filledCategory ?? invoiceBaseCategory)
+                && selectedVariableCategory == (scan.filled.category ?? invoiceBaseCategory)
             if untouched {
                 if selectedVariableCategory != cat { selectedVariableCategory = cat }
-                scan.filledCategory = cat
+                scan.filled.category = cat
             }
             said.append(cat.rawValue)
         }
@@ -5907,7 +5948,8 @@ extension AddExpenseView {
             if title.trimmingCharacters(in: .whitespaces).isEmpty {
                 if showsInlinePlacePicker { suppressNextCompleterUpdate = true }
                 title = t
-                scan.filledTitle = t
+                scan.filled.title = t
+                scan.aiTitle = t
             }
             said.append(t)
         }
@@ -5956,12 +5998,13 @@ extension AddExpenseView {
 
     /// 結果列「從發票帶入：…」：只列現在還是發票帶進來那個值的欄位
     private func invoiceFilledFields(_ scan: InvoiceScanState) -> [String] {
+        let f = scan.filled
         var out: [String] = []
-        if let a = scan.filledAmount, amountText.trimmingCharacters(in: .whitespaces) == a { out.append("金額") }
-        if let d = scan.filledDate, date == d { out.append("日期") }
-        if let c = scan.filledCategory, selectedVariableCategory == c { out.append("分類") }
-        if let t = scan.filledTitle, title.trimmingCharacters(in: .whitespaces) == t { out.append("名稱") }
-        if let n = scan.filledNote, note.trimmingCharacters(in: .whitespacesAndNewlines) == n { out.append("備註") }
+        if let a = f.amount, amountText.trimmingCharacters(in: .whitespaces) == a { out.append("金額") }
+        if let d = f.date, date == d { out.append("日期") }
+        if let c = f.category, selectedVariableCategory == c { out.append("分類") }
+        if let t = f.title, title.trimmingCharacters(in: .whitespaces) == t { out.append("名稱") }
+        if let n = f.note, note.trimmingCharacters(in: .whitespacesAndNewlines) == n { out.append("備註") }
         return out
     }
 }

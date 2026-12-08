@@ -78,7 +78,13 @@ enum EInvoiceQR {
 
         var tail = String(decoding: b[headerLength...], as: UTF8.self)
         if let right, isRight(right) {
-            tail += String(right.dropFirst(2))
+            // 右邊：去掉開頭的「*」（沒有品項時整個都是 *）和空白；兩邊接起來的地方剛好一個「:」
+            var body = String(right.drop(while: { $0 == "*" })).trimmingCharacters(in: .whitespaces)
+            if body.hasPrefix(":") { body.removeFirst() }
+            if !body.isEmpty {
+                let head = tail.hasSuffix(":") ? String(tail.dropLast()) : tail
+                tail = head + ":" + body
+            }
         }
         var fields = tail.components(separatedBy: ":")
         if fields.first == "" { fields.removeFirst() }
@@ -86,11 +92,15 @@ enum EInvoiceQR {
         var items: [EInvoiceQRItem] = []
         var itemsTotal: Int?
         if fields.count >= 4 {
+            // 兩個 QR Code 一共記了幾項：讀到這麼多就停（後面可能是補充說明，不是品項）
+            let inQR = Int(fields[1].trimmingCharacters(in: .whitespaces))
+            let limit = inQR.map { min(50, max(0, $0)) } ?? 50
             itemsTotal = Int(fields[2].trimmingCharacters(in: .whitespaces))
             let encoding = fields[3].trimmingCharacters(in: .whitespaces)
             let rest = Array(fields.dropFirst(4))
             var i = 0
-            while i + 2 < rest.count {
+            var read = 0
+            while i + 2 < rest.count && read < limit {
                 // 數量、單價要是正常的數字（nan、inf、1e300 這種不收，後面轉整數才不會出事）
                 guard let q = Double(rest[i + 1].trimmingCharacters(in: .whitespaces)),
                       let p = Double(rest[i + 2].trimmingCharacters(in: .whitespaces)),
@@ -99,7 +109,7 @@ enum EInvoiceQR {
                     items.append(EInvoiceQRItem(name: name, quantity: q, unitPrice: p))
                 }
                 i += 3
-                if items.count >= 50 { break }
+                read += 1
             }
         }
         return EInvoiceQRData(invNum: invNum, invDate: invDate, total: total,
@@ -125,12 +135,17 @@ enum EInvoiceQR {
         return date
     }
 
-    /// 品名：Base64 的先解開；有亂碼（U+FFFD）、控制字元、空白的不要；最多 30 個字
+    /// 品名：Base64 的先解開；Big5 的轉回原本的位元組再解；有亂碼（U+FFFD）、控制字元、空白的不要；最多 30 個字
     static func decodeName(_ raw: String, encoding: String) -> String? {
         var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if encoding == "2" {
             guard let data = Data(base64Encoded: name),
                   let decoded = String(data: data, encoding: .utf8) else { return nil }
+            name = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if encoding == "0", let bytes = name.data(using: .isoLatin1), bytes.contains(where: { $0 >= 0x80 }) {
+            // Big5：系統不知道是 Big5，多半把位元組當 Latin-1 解成亂碼。轉回原本的位元組再用 Big5 解，解不開就不要
+            //（本來就是正常中文的轉不回 Latin-1，照原樣；純英數的照原樣）
+            guard let decoded = String(data: bytes, encoding: big5) else { return nil }
             name = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard !name.isEmpty,
@@ -158,16 +173,24 @@ enum EInvoiceQR {
         return parse(left: left, right: payloads.first(where: isRight))
     }
 
-    /// 左邊已經寫了全部品項（「這個 QR Code 記了幾項」等於「總共幾項」，0 項也算）：不用等右邊
+    /// 左邊自己就寫完了兩個 QR Code 要記的品項（「二維條碼記了幾項」是左右合計；0 項也算）：不用等右邊
     static func leftHasAllItems(_ left: String) -> Bool {
         guard isLeft(left) else { return false }
         let b = Array(left.utf8)
         var fields = String(decoding: b[headerLength...], as: UTF8.self).components(separatedBy: ":")
         if fields.first == "" { fields.removeFirst() }
-        guard fields.count >= 3,
-              let inQR = Int(fields[1].trimmingCharacters(in: .whitespaces)),
-              let all = Int(fields[2].trimmingCharacters(in: .whitespaces)) else { return false }
-        return inQR >= all
+        guard fields.count >= 4, let inQR = Int(fields[1].trimmingCharacters(in: .whitespaces)) else { return false }
+        // 左邊實際寫了幾組「品名:數量:單價」
+        let rest = Array(fields.dropFirst(4))
+        var i = 0
+        var read = 0
+        while i + 2 < rest.count,
+              Double(rest[i + 1].trimmingCharacters(in: .whitespaces)) != nil,
+              Double(rest[i + 2].trimmingCharacters(in: .whitespaces)) != nil {
+            read += 1
+            i += 3
+        }
+        return read >= inQR
     }
 
     /// 掃發票能直接帶的分類：汽車、股票、房地產、稅費、節稅要連資產或選細項，不自動帶；其他也不帶（等於沒判斷出來）
@@ -187,6 +210,9 @@ enum EInvoiceQR {
         if trimmed.contains(tag) { return note }
         return trimmed + "\n" + tag
     }
+
+    private static let big5 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+        CFStringEncoding(CFStringEncodings.big5.rawValue)))
 
     private static func isUpper(_ c: UInt8) -> Bool { c >= 65 && c <= 90 }
     private static func isDigit(_ c: UInt8) -> Bool { c >= 48 && c <= 57 }

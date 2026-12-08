@@ -15,13 +15,15 @@ import ImageIO
 //   ① 金額旁邊〔掃描電子發票〕→ 即時掃描（VisionKit DataScannerViewController，只認 QR Code）；
 //      不支援即時掃描的裝置（例：較舊的 iPad、Mac）直接選照片，用 Vision 找照片裡的 QR Code。
 //   ② EInvoiceQR.parse 讀出發票號碼、日期、含稅總計、賣方統編、品項（隨機碼、買方統編讀完就丟）。
-//   ③ 記過的發票（備註裡有「電子發票 AB12345678」、或載具匯入過）先提醒，按〔照樣帶入〕才填。
+//   ③ 記過的發票（備註裡有「電子發票 AB12345678」、或載具匯入過）先提醒，按〔照樣帶入〕才填；
+//      已經帶入一張、又掃到記過的：表單先不動（存檔還是算前一張），按〔照樣帶入〕才換。
 //   ④ 只填空的欄位：金額、日期（沒動過才改）、分類（沒動過才改：這家店上次記的 → 品名對自動分類規則）、
 //      名稱（這家店上次記的名字）、備註（品項摘要）。付款不碰：打開表單時已經帶好上一筆的付款方式。
 //   ⑤ 有接 AI（跟「說一句」同一個條件：選好服務、填好金鑰、訂閱）：只送品名、數量、單價、總金額，
 //      請 AI 判斷分類和簡短名稱；回來時只改「還是剛才掃描填的」欄位，使用者改過的不動。
-//   ⑥ 按「新增」存檔時，備註補一行「電子發票 AB12345678」（再掃一次、之後載具同步都認得出來），
-//      並記住「這家店（賣方統編）→ 名稱、分類」（只存這支手機，不上 iCloud）。
+//   ⑥ 按「新增」存檔時，備註補一行「電子發票 AB12345678」（再掃同一張時認得出來），
+//      並記住「這家店（賣方統編）→ 名稱、分類」（只存這支手機，不上 iCloud；AI 給的名稱不當成店名記）。
+//   ✕：不要這張發票——它帶進來、還沒被改過的欄位清回去。
 //
 // 隱私：QR Code 內容只在記憶體裡，不 print、不寫 log、不存檔；不拍照存檔；
 //      送 AI 的內容不含發票號碼、隨機碼、統編、日期、位置、人名、卡片。
@@ -229,7 +231,11 @@ struct InvoiceScannerScreen: View {
                 Spacer()
                 HStack(spacing: 12) {
                     scannerButton("取消", icon: "xmark") { onCancel() }
-                    scannerButton("從相簿選照片", icon: "photo.on.rectangle") { onPickPhoto() }
+                    scannerButton("從相簿選照片", icon: "photo.on.rectangle") {
+                        // 關畫面的動畫期間「只用左邊」的 2 秒剛好到，也不要再帶進表單
+                        finished = true
+                        onPickPhoto()
+                    }
                     if left != nil && !finished {
                         scannerButton("只用左邊這個", icon: "checkmark") { finish() }
                     }
@@ -249,7 +255,10 @@ struct InvoiceScannerScreen: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    private func onCancel() { dismiss() }
+    private func onCancel() {
+        finished = true
+        dismiss()
+    }
 
     private var statusText: String {
         if unreadable { return "這個 QR Code 讀不出金額，換一張發票試試" }
@@ -316,7 +325,9 @@ struct InvoiceQRScannerView: UIViewControllerRepresentable {
             isGuidanceEnabled: true,
             isHighlightingEnabled: true)
         scanner.delegate = context.coordinator
-        return InvoiceScannerHost(scanner: scanner)
+        let coordinator = context.coordinator
+        // 開不了相機（startScanning 丟錯）：不要留一片黑畫面，收起來說明
+        return InvoiceScannerHost(scanner: scanner, onStartFailed: { coordinator.onUnavailable() })
     }
 
     func updateUIViewController(_ host: InvoiceScannerHost, context: Context) {
@@ -363,9 +374,11 @@ struct InvoiceQRScannerView: UIViewControllerRepresentable {
 
 final class InvoiceScannerHost: UIViewController {
     let scanner: DataScannerViewController
+    private let onStartFailed: () -> Void
 
-    init(scanner: DataScannerViewController) {
+    init(scanner: DataScannerViewController, onStartFailed: @escaping () -> Void) {
         self.scanner = scanner
+        self.onStartFailed = onStartFailed
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -383,7 +396,12 @@ final class InvoiceScannerHost: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        try? scanner.startScanning()
+        guard !scanner.isScanning else { return }
+        do {
+            try scanner.startScanning()
+        } catch {
+            onStartFailed()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -449,8 +467,9 @@ enum InvoiceSellerMemory {
         guard sellerId.count == 8, sellerId != "00000000" else { return }
         var all = load()
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        all[sellerId] = Entry(title: t == category.rawValue ? "" : String(t.prefix(40)),
-                              category: category.rawValue, at: Date())
+        // 這次沒有店名（空白、只是分類名、或 AI 給的）：留著之前記的店名
+        let name = (t.isEmpty || t == category.rawValue) ? (all[sellerId]?.title ?? "") : String(t.prefix(40))
+        all[sellerId] = Entry(title: name, category: category.rawValue, at: Date())
         if all.count > limit {
             let keep = all.sorted { $0.value.at > $1.value.at }.prefix(limit)
             all = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
@@ -529,18 +548,26 @@ enum InvoiceAIRefiner {
 
 // MARK: 這一張掃了什麼（給表單、結果列看）
 
+/// 一張發票帶進表單的值（欄位還是這個值＝使用者沒改過：AI、再掃一張可以換掉，✕ 會清回去）
+struct InvoiceFilledValues {
+    var amount: String?
+    var date: Date?
+    var category: VariableCategory?
+    var title: String?
+    var note: String?
+}
+
 struct InvoiceScanState {
     let data: EInvoiceQRData
-    /// 這一次掃描的代號：AI 回來時對不上（又掃了一張、或取消了）就不套
+    /// 這一次掃描的代號：AI 回來時對不上（又掃了一張、按了 ✕）就不套
     let run: UUID
-    /// 記過了：先不填，等使用者按〔照樣帶入〕
+    /// 這一張記過了：沒有帶入，等使用者按〔照樣帶入〕
     var isDuplicate = false
-    // 這次掃描填進去的值（欄位還是這個值＝還沒被使用者改過，可以被 AI、再掃一次換掉）
-    var filledAmount: String?
-    var filledDate: Date?
-    var filledCategory: VariableCategory?
-    var filledTitle: String?
-    var filledNote: String?
+    /// 已經帶入一張之後又掃到記過的：表單先不動（存檔還是算前一張），按〔照樣帶入〕才換成這一張
+    var pendingDuplicate: EInvoiceQRData?
+    var filled = InvoiceFilledValues()
+    /// AI 給的名稱：存檔時不把它當成這家店的店名記住
+    var aiTitle: String?
     /// 表單已經有不一樣的金額：發票上的金額（沒有改，請核對）
     var amountConflict: Int?
     var ai: AIState = .off
@@ -555,6 +582,11 @@ struct InvoiceScanState {
     init(data: EInvoiceQRData, run: UUID) {
         self.data = data
         self.run = run
+    }
+
+    /// 要提醒「記過了」的發票號碼
+    var duplicateInvNum: String? {
+        isDuplicate ? data.invNum : pendingDuplicate?.invNum
     }
 
     /// 「電子發票 AB-12345678・12/8・3 項」
@@ -599,14 +631,17 @@ struct InvoiceScanResultRow: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("不要這張發票")
             }
-            if scan.isDuplicate {
-                Text("這張發票（" + scan.data.invNum + "）已經記過了，沒有帶入。")
+            if let dup = scan.duplicateInvNum {
+                Text(scan.isDuplicate
+                     ? "這張發票（" + dup + "）已經記過了，沒有帶入。"
+                     : "剛剛掃的發票（" + dup + "）已經記過了，沒有帶入；下面還是前一張。")
                     .font(.footnote)
                     .foregroundStyle(.orange)
                 Button("照樣帶入", action: onApplyAnyway)
                     .font(.footnote.weight(.semibold))
                     .buttonStyle(.borderless)
-            } else {
+            }
+            if !scan.isDuplicate {
                 if !filledFields.isEmpty {
                     Text("從發票帶入：" + filledFields.joined(separator: "、") + "，請核對")
                         .font(.footnote)
@@ -636,7 +671,7 @@ struct InvoiceScanResultRow: View {
         case .working:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
-                Text("AI 判斷中…（只送品名和總金額）")
+                Text("AI 判斷中…（只送品名、數量、單價和總金額）")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
