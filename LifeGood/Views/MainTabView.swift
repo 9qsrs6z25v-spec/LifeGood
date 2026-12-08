@@ -475,8 +475,9 @@ struct MainTabView: View {
         return list
     }
 
-    @State private var showAddIncome = false
-    @State private var showAddExpense = false
+    /// [v25.659] 浮動按鈕開的那一頁（記支出、記收入、部屬事項、旅遊站點……一次只會有一個）。
+    /// 小工具的「新增收入」也走這一個（MainTabWidgetRoutes）
+    @State private var fabDestination: FabDestination?
 
     // MARK: - 語音 AI 記帳
     @StateObject private var aiSettings = AISettingsStore.shared
@@ -606,8 +607,7 @@ struct MainTabView: View {
                 aiToastView(toast)
             }
         }
-        .sheet(isPresented: $showAddIncome) { AddIncomeView().appStores() }
-        .sheet(isPresented: $showAddExpense) { AddExpenseView(expenseType: .variable).appStores() }
+        .sheet(item: $fabDestination) { FabDestinationSheet(destination: $0).appStores() }
         .sheet(isPresented: $showPaywall) {
             PaywallView()
                 .environmentObject(subscription)
@@ -640,8 +640,7 @@ struct MainTabView: View {
         // [v2 小工具] 從小工具／控制項點進來：關掉設定頁、開新增支出（預填分類／車子、數字鍵盤跳出）。
         // 收在一個修飾器裡，這一串只多一個（v25.531 型別檢查逾時的教訓）
         .modifier(MainTabWidgetRoutes(isSettingsActive: $isSettingsActive,
-                                      showAddExpense: $showAddExpense,
-                                      showAddIncome: $showAddIncome,
+                                      fabDestination: $fabDestination,
                                       finance: financeStore))
     }
 
@@ -1408,7 +1407,7 @@ struct MainTabView: View {
     @ViewBuilder
     private var floatingActionButton: some View {
         if showFloatingAddButton {
-            FloatingActionButtonView(showAddIncome: $showAddIncome, showAddExpense: $showAddExpense)
+            FloatingActionButtonView(destination: $fabDestination)
         }
     }
 
@@ -1543,177 +1542,13 @@ struct MainTabView: View {
         .environmentObject(EInvoiceSyncManager.shared)
 }
 
-// MARK: - 浮動新增按鈕（獨立 View）
-//
-// 拖曳手勢的 onChanged 幾乎每個像素都會觸發一次；若拖曳狀態仍留在 MainTabView 自己的
-// @State 上，即使把 UI 拆成 computed var（如原本的 floatingActionButton／fabStack），
-// SwiftUI 仍會把整個 MainTabView.body 視為同一棵樹重新求值——連帶重算 topSubFeatureBar、
-// bottomTabBar 等整個分頁殼層，在使用者拖曳「+」按鈕時造成明顯畫面閃爍／掉幀。
-// 拆成獨立的 View struct、把拖曳相關 @State 收在這個 struct 內部，才能讓 SwiftUI 的
-// diffing 把它當成獨立子樹：拖曳只會重繪這個按鈕本身，不影響上層畫面。
-private struct FloatingActionButtonView: View {
-    @Binding var showAddIncome: Bool
-    @Binding var showAddExpense: Bool
-
-    @State private var showQuickAdd = false
-    @State private var fabOffset: CGSize = .zero
-    @State private var fabDragOffset: CGSize = .zero
-
-    var body: some View {
-        GeometryReader { geo in
-            // 基本佈局常數
-            let fabWidth: CGFloat = 130   // 顯示「新增收支」時的膠囊寬度（用於拖曳邊界）
-            let fabHeight: CGFloat = 52
-            let hPad: CGFloat = 20         // 距左/右邊距
-            let bottomPad: CGFloat = 80    // 距下緣（避開底部 Tab Bar）
-            let topMargin: CGFloat = 120   // 不可拖至此線以上（避開頂部子功能列）
-
-            // 拖曳上下界（offset 相對於 bottom-right 自然錨點）
-            let leftLimit  = -(geo.size.width  - fabWidth  - 2 * hPad)
-            let topLimit   = -(geo.size.height - fabHeight - bottomPad - topMargin)
-
-            let liveX = clamp(fabOffset.width  + fabDragOffset.width,  leftLimit, 0)
-            let liveY = clamp(fabOffset.height + fabDragOffset.height, topLimit,  0)
-
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    fabStack
-                        .offset(x: liveX, y: liveY)
-                        .gesture(
-                            DragGesture()
-                                .onChanged { v in
-                                    if showQuickAdd { showQuickAdd = false } // 拖曳時自動收起選單
-                                    fabDragOffset = v.translation
-                                }
-                                .onEnded { v in
-                                    let finalX = clamp(fabOffset.width  + v.translation.width,  leftLimit, 0)
-                                    let finalY = clamp(fabOffset.height + v.translation.height, topLimit,  0)
-                                    // 水平吸邊：靠近哪邊就吸過去
-                                    let snappedX: CGFloat = finalX < (leftLimit / 2) ? leftLimit : 0
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.72)) {
-                                        fabOffset = CGSize(width: snappedX, height: finalY)
-                                        fabDragOffset = .zero
-                                    }
-                                }
-                        )
-                        .padding(.trailing, hPad)
-                        .padding(.bottom, bottomPad)
-                }
-            }
-        }
-        .ignoresSafeArea(.keyboard)
-    }
-
-    // UI美化：彈出選單加粗字重 + 更大內距 + 強化彩色陰影；主 FAB 雙層 shadow 加綠色光暈；
-    //         transition 改用 asymmetric scale(anchor:.bottom) 讓選單從 FAB 方向彈出/縮回
-    /// FAB + 彈出選單，獨立出來方便閱讀
-    private var fabStack: some View {
-        ZStack(alignment: .bottom) {
-            if showQuickAdd {
-                VStack(spacing: 10) {
-                    Button {
-                        showQuickAdd = false
-                        showAddIncome = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus.circle.fill")
-                            Text("新增收入")
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 18).padding(.vertical, 12)
-                        // [v4] 純色 → 漸層底 + 頂部 glass shine 高光 + 細邊框，對齊全 App 漸層按鈕規格
-                        .background(fabGradientBackground(
-                            colors: [Color(red: 0.16, green: 0.74, blue: 0.50), Color(red: 0.07, green: 0.50, blue: 0.38)]
-                        ))
-                        .foregroundStyle(.white)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.75))
-                        .shadow(color: .green.opacity(0.45), radius: 10, y: 5)
-                    }
-
-                    Button {
-                        showQuickAdd = false
-                        showAddExpense = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "minus.circle.fill")
-                            Text("新增支出")
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 18).padding(.vertical, 12)
-                        .background(fabGradientBackground(
-                            colors: [Color(red: 0.98, green: 0.38, blue: 0.38), Color(red: 0.76, green: 0.14, blue: 0.18)]
-                        ))
-                        .foregroundStyle(.white)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.75))
-                        .shadow(color: .red.opacity(0.45), radius: 10, y: 5)
-                    }
-                }
-                .transition(.asymmetric(
-                    insertion: .scale(scale: 0.82, anchor: .bottom).combined(with: .opacity),
-                    removal: .scale(scale: 0.82, anchor: .bottom).combined(with: .opacity)
-                ))
-                .padding(.bottom, 64)
-            }
-
-            Button {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { showQuickAdd.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: showQuickAdd ? "xmark" : "plus")
-                        .font(.title3.weight(.bold))
-                        .rotationEffect(.degrees(showQuickAdd ? 45 : 0))
-                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: showQuickAdd)
-                    if !showQuickAdd {
-                        Text("新增收支")
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, showQuickAdd ? 0 : 14)
-                .frame(minWidth: 52, minHeight: 52)
-                .background(fabGradientBackground(
-                    colors: showQuickAdd
-                        ? [Color(.systemGray), Color(.systemGray2)]
-                        : [Color(red: 0.16, green: 0.74, blue: 0.50), Color(red: 0.07, green: 0.50, blue: 0.38)]
-                ))
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.75))
-                // 深色基礎陰影 + 綠色光暈（展開時光暈消隱）
-                .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
-                .shadow(color: showQuickAdd ? .clear : Color.green.opacity(0.38), radius: 14, y: 6)
-            }
-        }
-    }
-
-    // [v4] 主 FAB／彈出選單三顆按鈕共用：漸層底 + 頂部 glass shine 白色高光，
-    //      對齊 chartHeroCard／全 App 英雄卡片 glass shine 統一規格
-    private func fabGradientBackground(colors: [Color]) -> some View {
-        ZStack {
-            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-            LinearGradient(colors: [.white.opacity(0.18), .clear], startPoint: .top, endPoint: .center)
-        }
-    }
-
-    private func clamp(_ value: CGFloat, _ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
-        min(upper, max(lower, value))
-    }
-}
+// MARK: - 浮動記帳按鈕：v25.659 搬到 FloatingAddMenu.swift（點一下記支出、按住跳選單）
 
 // MARK: - [v2 小工具] 從小工具點進來
 
 /// 收 DeepLinkRouter 的兩件事（WidgetLink.apply 發的）：
 ///   • routeToken 換了：停在設定頁也要能跳過去 → 關掉設定頁（judge §3.4-4）
-///   • pendingAddExpense：先關掉 FAB 開的新增收入／支出（同一個 View 上一次只能有一個 sheet），
+///   • pendingAddExpense：先關掉浮動按鈕開的那一頁（同一個 View 上一次只能有一個 sheet），
 ///     0.35 秒後開 AddExpenseView——分類或車子帶好（車子跟從車子頁記一樣，AddVehicleView.makeVariablePreset），
 ///     金額欄自動聚焦、數字鍵盤跳出（focusAmountOnAppear）。都是使用者按儲存才算，這裡不寫資料。
 /// 冷啟動時網址可能比 MainTabView 先到（控制項的交接在 LifeGoodApp.init 就登記了），所以 initial: true。
@@ -1723,17 +1558,16 @@ private struct FloatingActionButtonView: View {
 ///      留給設定頁（onDeepLinkSettingsCurrency）取走後展開那一塊。這個網址不換 routeToken，所以不會先被關掉
 private struct MainTabWidgetRoutes: ViewModifier {
     @Binding var isSettingsActive: Bool
-    @Binding var showAddExpense: Bool
-    @Binding var showAddIncome: Bool
+    /// [v25.659] 浮動按鈕開的那一頁（以前是新增收入／新增支出兩個開關）
+    @Binding var fabDestination: FabDestination?
     let finance: FinanceStore
     @ObservedObject private var deepLink = DeepLinkRouter.shared
     @State private var request: WidgetAddExpenseRequest?
 
-    init(isSettingsActive: Binding<Bool>, showAddExpense: Binding<Bool>,
-         showAddIncome: Binding<Bool>, finance: FinanceStore) {
+    init(isSettingsActive: Binding<Bool>, fabDestination: Binding<FabDestination?>,
+         finance: FinanceStore) {
         _isSettingsActive = isSettingsActive
-        _showAddExpense = showAddExpense
-        _showAddIncome = showAddIncome
+        _fabDestination = fabDestination
         self.finance = finance
     }
 
@@ -1756,13 +1590,12 @@ private struct MainTabWidgetRoutes: ViewModifier {
             .appStores()
     }
 
-    /// FAB 開著的新增收入／支出要先收掉（收的動畫約 0.35 秒，多等一點才開，不然新的 sheet 會被吃掉）；
+    /// 浮動按鈕開著的那一頁要先收掉（收的動畫約 0.35 秒，多等一點才開，不然新的 sheet 會被吃掉）；
     /// 本來就沒開的只等一下下（冷啟動從按下到能打數字要在 1 秒內，judge §2.4）
     private func takeAddRequest() {
         guard let r = deepLink.takeAddExpense() else { return }
-        let wasShowing = showAddExpense || showAddIncome
-        showAddExpense = false
-        showAddIncome = false
+        let wasShowing = fabDestination != nil
+        fabDestination = nil
         let delay: UInt64 = wasShowing ? 600_000_000 : 150_000_000
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: delay)
@@ -1782,18 +1615,17 @@ private struct MainTabWidgetRoutes: ViewModifier {
     }
 
     /// [v3] 記帳台「新增收入」：已經切到收支「收入」頁（AppNavigation.goToIncome），這裡開 AddIncomeView。
-    /// 開著的新增收入／支出（FAB 的、小工具的）先收掉，延遲照 takeAddRequest（有開著 0.6 秒、沒有 0.15 秒）。
+    /// 開著的那一頁（浮動按鈕的、小工具的）先收掉，延遲照 takeAddRequest（有開著 0.6 秒、沒有 0.15 秒）。
     /// AddIncomeView 沒有自動聚焦的參數，這版不做（主控定案 10）
     private func takeAddIncome() {
         guard deepLink.takeAddIncome() else { return }
-        let wasShowing = showAddExpense || showAddIncome || request != nil
-        showAddExpense = false
-        showAddIncome = false
+        let wasShowing = fabDestination != nil || request != nil
+        fabDestination = nil
         request = nil
         let delay: UInt64 = wasShowing ? 600_000_000 : 150_000_000
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: delay)
-            showAddIncome = true
+            fabDestination = .income
         }
     }
 
