@@ -2931,7 +2931,7 @@ struct CloudSharingSheet: UIViewControllerRepresentable {
 /// AnyView 的代價是「這一塊沒辦法做結構化比對，更新時整塊重算」——
 /// 對一頁點進去才看得到、而且幾乎不會即時變動的設定來說，這個代價是零。
 struct AdvancedSettingsView: View {
-    /// 首頁浮動「記支出」按鈕顯示開關（與 MainTabView 共用同一 key；預設顯示）
+    /// 首頁浮動 💰 記帳按鈕顯示開關（與 MainTabView 共用同一 key；預設顯示）
     @AppStorage("show_floating_add_button") private var showFloatingAddButton = true
 
     private let extra: AnyView
@@ -2946,7 +2946,7 @@ struct AdvancedSettingsView: View {
                 Toggle(isOn: $showFloatingAddButton) {
                     advancedRow(icon: "plus.circle.fill", color: .green,
                                 title: "浮動記帳按鈕",
-                                note: "右下角的「＋ 記支出」，按住有更多選項")
+                                note: "右下角的 💰：點一下記支出，按住有更多選項")
                 }
                 NavigationLink {
                     QuickPickSettingsView()
@@ -2958,7 +2958,7 @@ struct AdvancedSettingsView: View {
             } header: {
                 Text("介面")
             } footer: {
-                Text("點一下記支出；按住再放開可以記收入，上班時間還有新增部屬任務、報告、會議，出遊期間還有新增旅遊站點。關閉後不再顯示浮動按鈕；仍可從收入頁與各總覽頁的 ＋ 新增收支。")
+                Text("點一下 💰 記支出；按住不放（一碰會輕震，外圈白線畫滿再震一下）可以記收入，上班時間還有新增部屬任務、報告、會議，出遊期間還有新增旅遊站點。關閉後不再顯示浮動按鈕；仍可從收入頁與各總覽頁的 ＋ 新增收支。")
             }
             Section {
                 NavigationLink {

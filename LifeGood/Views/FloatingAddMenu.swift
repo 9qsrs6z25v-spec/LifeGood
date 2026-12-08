@@ -327,11 +327,15 @@ struct FloatingActionButtonView: View {
     /// 按住那一刻排好的選單
     @State private var menuGroups: [[FabMenuItem]] = []
     /// 收起時按鈕的寬度：拖曳的左右邊界、打開時按鈕維持同寬（不會一打開就縮到另一邊）
-    @State private var closedWidth: CGFloat = 110
+    /// [v25.661] 按鈕是圓形的 💰（使用者：只顯示一個 💰 就好），收起、打開都是這個大小
+    private static let fabSize: CGFloat = 52
+    /// 按著不放時外圈白線畫到哪（0→1，半秒畫滿就跳選單）
+    @State private var holdProgress: CGFloat = 0
     @State private var showPremiumAlert = false
     @State private var showHint = false
-    /// 「點一下記支出；按住有更多」的提示：真的露出 2 秒（或按過這顆）才算看過。只存這支手機，不上 iCloud
-    @AppStorage("fab_hold_hint_shown") private var holdHintShown = false
+    /// 「點一下記支出；按住有更多」的提示：真的露出 2 秒（或按過這顆）才算看過。只存這支手機，不上 iCloud。
+    /// [v25.661] 按鈕換成只有 💰、沒有字，換一個 key 讓提示再出現一次
+    @AppStorage("fab_hint_icon_shown") private var holdHintShown = false
     /// VoiceOver：選單打開後焦點放到「記一筆收入」
     @AccessibilityFocusState private var focusedItem: String?
     /// 選單一顆的字大約多高（跟著字級變大；再加上下各 12pt 的內距）：只用來決定選單放按鈕上面還是下面
@@ -353,7 +357,7 @@ struct FloatingActionButtonView: View {
             let topMargin: CGFloat = 120   // 不可拖至此線以上（避開頂部子功能列）
 
             // 拖曳上下界（offset 相對於 bottom-right 自然錨點）
-            let leftLimit = -(geo.size.width - closedWidth - 2 * hPad)
+            let leftLimit = -(geo.size.width - Self.fabSize - 2 * hPad)
             let topLimit = -(geo.size.height - fabHeight - bottomPad - topMargin)
 
             let liveX = clamp(fabOffset.width + fabDragOffset.width, leftLimit, 0)
@@ -475,31 +479,30 @@ struct FloatingActionButtonView: View {
         Button {
             tapMain()
         } label: {
-            HStack(spacing: 6) {
-                // 打開時是「╳」：點了是收起來，不是記一筆
-                Image(systemName: showQuickAdd ? "xmark" : "plus")
-                    .font(.title3.weight(.bold))
-                if !showQuickAdd {
-                    Text("記支出")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+            ZStack {
+                if showQuickAdd {
+                    // 打開時是「╳」：點了是收起來，不是記一筆
+                    Image(systemName: "xmark")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                } else {
+                    // [v25.661] 只放一個 💰（不寫字，比較不會擋到畫面）
+                    Text("💰")
+                        .font(.system(size: 26))
                 }
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .frame(minWidth: showQuickAdd ? closedWidth : 52, minHeight: 52)
+            .frame(width: Self.fabSize, height: Self.fabSize)
             .background(fabGradientBackground(colors: showQuickAdd ? FabPalette.closed : FabPalette.green))
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.75))
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.75))
+            // 按著不放：外圈一圈白線慢慢畫滿（半秒），看得出「按著還會有東西」
+            .overlay(holdRing)
+            // 按下去縮一點點（放開彈回）
+            .scaleEffect(pressing && !reduceMotion ? 0.92 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: pressing)
             // 深色基礎陰影 + 綠色光暈（展開時光暈消隱）
             .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
             .shadow(color: showQuickAdd ? .clear : Color.green.opacity(0.38), radius: 14, y: 6)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { w in
-                if !showQuickAdd, abs(w - closedWidth) > 0.5 { closedWidth = w }
-            }
         }
         // 按住半秒（跟系統的長按一樣；手指沒移動超過 10pt）打開選單；移動超過就是拖曳，照舊移動按鈕
         .simultaneousGesture(
@@ -508,12 +511,35 @@ struct FloatingActionButtonView: View {
                 .onEnded { _ in openMenuByHold() }
         )
         .onChange(of: pressing) { _, down in
-            if down { openedByHold = false }
+            if down {
+                openedByHold = false
+                // [v25.661] 手指一碰到就輕震一下：讓人感覺到這顆有反應，按著不放滿半秒會再震一下、跳選單
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                if !reduceMotion && !showQuickAdd {
+                    withAnimation(.linear(duration: 0.5)) { holdProgress = 1 }
+                }
+            } else {
+                // 放開、滑走、或已經跳出選單：白線馬上收掉（不要倒著畫回去）
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { holdProgress = 0 }
+            }
         }
         .accessibilityLabel(showQuickAdd ? "收起選單" : "記支出")
         .accessibilityHint(showQuickAdd ? "" : "按住可以記收入等更多項目")
         // VoiceOver、切換控制沒辦法「按住」：給一個動作打開選單
         .accessibilityAction(named: "更多記錄選項") { openMenu() }
+    }
+
+    /// 按著不放時外圈的白線（點一下、拖曳時一下就收掉）
+    private var holdRing: some View {
+        Circle()
+            .trim(from: 0, to: holdProgress)
+            .stroke(Color.white.opacity(0.95), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            .rotationEffect(.degrees(-90))
+            .padding(2.5)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private func menuList(onLeft: Bool, below: Bool) -> some View {
@@ -556,7 +582,7 @@ struct FloatingActionButtonView: View {
     }
 
     private var hintBubble: some View {
-        Text("點一下記支出；按住可以記收入等更多項目")
+        Text("點一下 💰 記支出；按住不放（會震一下）可以記收入等更多項目")
             .font(.footnote.weight(.medium))
             .multilineTextAlignment(.leading)
             .padding(.horizontal, 12).padding(.vertical, 8)
