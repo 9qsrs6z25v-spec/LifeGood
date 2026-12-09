@@ -3,6 +3,8 @@
 // • 站到球道前面（保齡球）、本壘板旁邊（打擊練習）按空白鍵開始；Esc 或「不玩了」回到店裡走路。
 // • 只是玩：不給磚頭、不改存檔、不留分數紀錄、不跟誰比；畫面上只有這一局。
 // • 保齡球：A／D（或 ←／→）移站位，空白鍵定方向，再按一次照力道條出手；一局 5 格，照一般記分（全倒、補中有加分）。
+//   [12/9] 曲球：定方向之前按 Q（手機：左下〔曲球〕）換「直球 → 往左曲 → 往右曲」。前面一段直直滑，過了一半開始往那邊彎，
+//   到第一支球瓶前大約偏 18 公分；彎多少只看滾過的距離（不看球速），每條球道一樣好控制。
 // • 打擊練習：投球機亮燈後投球，球飛過來時按空白鍵揮棒；一輪 10 球，時機剛好會打到北牆上的「全壘打」看板。
 // • [段 4] 撞球（撞球館）：A／D（或 ←／→）轉方向，空白鍵定方向、再照力道條出桿；把 6 顆彩球打進洞，數用了幾桿。白球進洞就放回來。
 // • [段 4] 唱歌（KTV）：站在大螢幕前按空白鍵開始；音符從右邊滑到黃線時按空白鍵（剛好／不錯），沒按到的就過去，不扣什麼。
@@ -17,6 +19,8 @@ const MG = {
   // 保齡球（公尺、公尺／秒）：球半徑、球瓶站著／躺著的半徑、球道半寬、溝的中心、質量
   RB: 0.1, RP: 0.055, RL: 0.065, LANE_HW: 0.525, GUT: 0.6, MB: 7, MP: 1.5, DECK_Y: 0.04,
   FRAMES: 5, AIM_MAX: 0.1, POS_MAX: 0.38,
+  // 曲球：到第一支球瓶前偏多少、前面直直滑的那段占幾成
+  HOOK_DX: 0.18, HOOK_SKID: 0.45,
   // 打擊：一輪幾球、揮棒全長幾秒、揮到正前方是全程的幾成、投球與打出去的重力
   PITCHES: 10, SW_T: 0.28, SW_C: 0.4, GP: 3.0, GH: 6.0,
 };
@@ -35,9 +39,13 @@ function bowlSpots(L) {
 function bowlRack(L) { return bowlSpots(L).map(([x, z], k) => ({ k, x, z, vx: 0, vz: 0, st: 'up', fall: 0, dx: 0, dz: -1, wobT: 0, gut: false })); }
 const pinUp = p => p.st === 'up' || p.st === 'wob';
 function bowlNew(L) { return { L, frames: [], fi: 0, pins: bowlRack(L), ball: null, upBefore: 10 }; }
-function bowlLaunch(g, pos, aim, power) {
+// spin：0 直球、−1 往左曲（−x）、1 往右曲（+x）（從出手的人看，面向北邊的球瓶）
+function bowlLaunch(g, pos, aim, power, spin) {
   const L = g.L, sp = 1.8 + 2.4 * clamp(power, 0, 1), a = clamp(aim, -0.3, 0.3);
-  g.ball = { x: L.x + clamp(pos, -MG.POS_MAX, MG.POS_MAX), z: L.z1 - 0.05, vx: Math.sin(a) * sp, vz: -Math.cos(a) * sp, roll: 0, gut: false, on: true, t: 0, touched: false };
+  // 曲球：滾過 brk 公尺之後，每滾 1 公尺方向轉 curv 弧度（滾到第一支球瓶前大約偏 HOOK_DX）
+  const z = L.z1 - 0.05, D = Math.max(0.5, z - (L.z0 + 0.95)), Dh = D * (1 - MG.HOOK_SKID);
+  g.ball = { x: L.x + clamp(pos, -MG.POS_MAX, MG.POS_MAX), z, vx: Math.sin(a) * sp, vz: -Math.cos(a) * sp, roll: 0, gut: false, on: true, t: 0, touched: false,
+    spin: Math.sign(spin || 0), dist: 0, brk: D * MG.HOOK_SKID, curv: 2 * MG.HOOK_DX / (Dh * Dh) };
   g.upBefore = g.pins.filter(pinUp).length;
 }
 function bowlStep(g, h) {
@@ -46,6 +54,14 @@ function bowlStep(g, h) {
     B.t += h;
     const sp = Math.hypot(B.vx, B.vz);
     if (sp > 1e-6) { const ns = Math.max(0, sp - 0.12 * h); B.vx *= ns / sp; B.vz *= ns / sp; }
+    // 曲球：還沒碰到球瓶、還在球道上，滑過前面那一段之後往 spin 那邊轉
+    if (B.spin && !B.gut && !B.touched && sp > 1e-6) {
+      B.dist += sp * h;
+      if (B.dist > B.brk) {
+        const da = B.spin * B.curv * sp * h, c = Math.cos(da), sn = Math.sin(da), vx = B.vx, vz = B.vz;
+        B.vx = c * vx - sn * vz; B.vz = sn * vx + c * vz;
+      }
+    }
     B.x += B.vx * h; B.z += B.vz * h; B.roll += sp * h / MG.RB;
     if (!B.gut && Math.abs(B.x - L.x) > MG.LANE_HW) { B.gut = true; B.x = L.x + Math.sign(B.x - L.x) * MG.GUT; B.vx = 0; }
     if (B.z < L.z0 - 0.15 || sp < 0.05 || B.t > 8) B.on = false;
@@ -436,7 +452,7 @@ function miniRestart() {
 
 // ---------------- 保齡球：控制、畫面 ----------------
 function bowlOpen(m, L) {
-  m.L = L; m.g = bowlNew(L); m.ph = 'aim'; m.pos = 0; m.aim = 0; m.aimT = 0; m.power = 0; m.powT = 0; m.fixAim = null; m.fixPow = null;
+  m.L = L; m.g = bowlNew(L); m.ph = 'aim'; m.pos = 0; m.aim = 0; m.aimT = 0; m.power = 0; m.powT = 0; m.fixAim = null; m.fixPow = null; m.spin = 0;
   m.spot = [L.x, L.z1 + 0.3]; m.spotYaw = 0;
   // 這條球道原本的（不會動的）球瓶先藏起來，換成會動的
   const st = m.S.extras && m.S.extras['pins' + L.k];
@@ -446,12 +462,19 @@ function bowlOpen(m, L) {
   for (let k = 0; k < 10; k++) m.pinObjs.push(mgMesh(m, X.pin, MAT.atlas, true));
   m.ballObj = mgMesh(m, X.ball, X.ballMat, true);
   m.ballSeen = null;
-  m.arrow = mgGeoMesh(m, g => {
-    for (let k = 0; k < 5; k++) box(g, { x: 0, y: 0, z: -0.25 - k * 0.22, w: 0.05, h: 0.012, d: 0.1, tile: TL.white, c: lin(0xF2C14E) });
-    box(g, { x: 0, y: 0, z: -1.42, w: 0.16, h: 0.012, d: 0.1, tile: TL.white, c: lin(0xF2C14E) });
-    box(g, { x: 0, y: 0, z: -1.52, w: 0.08, h: 0.012, d: 0.1, tile: TL.white, c: lin(0xF2C14E) });
-  }, MAT.glow);
-  m.arrow.castShadow = false;
+  // 方向箭頭：直球一支；曲球各一支（前面直、後面往那邊彎，看得出會往哪邊曲）
+  const arrowOf = spin => {
+    const off = z => spin * 0.16 * Math.pow(Math.max(0, z - 0.45) / 1.07, 2);
+    const o = mgGeoMesh(m, g => {
+      for (let k = 0; k < 5; k++) { const z = 0.25 + k * 0.22; box(g, { x: off(z), y: 0, z: -z, w: 0.05, h: 0.012, d: 0.1, tile: TL.white, c: lin(0xF2C14E) }); }
+      box(g, { x: off(1.42), y: 0, z: -1.42, w: 0.16, h: 0.012, d: 0.1, tile: TL.white, c: lin(0xF2C14E) });
+      box(g, { x: off(1.52), y: 0, z: -1.52, w: 0.08, h: 0.012, d: 0.1, tile: TL.white, c: lin(0xF2C14E) });
+    }, MAT.glow);
+    o.castShadow = false;
+    return o;
+  };
+  m.arrow = arrowOf(0);
+  m.arrows = { '-1': arrowOf(-1), 0: m.arrow, 1: arrowOf(1) };
 }
 function bowlTick(m, h) {
   const g = m.g;
@@ -465,7 +488,7 @@ function bowlTick(m, h) {
     m.powT += h;
     m.power = m.fixPow != null ? m.fixPow : 0.5 - 0.5 * Math.cos(m.powT * Math.PI * 2 / 1.5);
   } else if (m.ph === 'throw') {
-    if (m.t >= 0.34) { bowlLaunch(g, m.pos, m.aim, m.power); m.ph = 'roll'; m.t = 0; }
+    if (m.t >= 0.34) { bowlLaunch(g, m.pos, m.aim, m.power, m.spin); m.ph = 'roll'; m.t = 0; }
   } else if (m.ph === 'roll') {
     bowlStep(g, h);
     if (g.ball.touched && !m.crash) { m.crash = true; beep(SND.pins); }
@@ -542,8 +565,11 @@ function bowlSync(m) {
     m.ballSeen = [x, z];
   }
   const showArrow = m.ph === 'aim' || m.ph === 'power';
-  m.arrow.visible = showArrow;
-  if (showArrow) { m.arrow.position.set(L.x + m.pos, MG.DECK_Y + 0.006, L.z1 - 0.1); m.arrow.rotation.set(0, -m.aim, 0); }
+  for (const sp of [-1, 0, 1]) {
+    const a = m.arrows[sp], on = showArrow && m.spin === sp;
+    a.visible = on;
+    if (on) { a.position.set(L.x + m.pos, MG.DECK_Y + 0.006, L.z1 - 0.1); a.rotation.set(0, -m.aim, 0); }
+  }
 }
 
 // ---------------- 打擊練習：控制、畫面 ----------------
@@ -818,6 +844,17 @@ function miniAction() {
   if (ok) { lastPromptKey = '#'; updateTarget(); miniHudUpdate(m); }
   return ok;
 }
+// 保齡球換曲球：直球 → 往左曲 → 往右曲 → 直球（Q 鍵、手機左下〔曲球〕；定方向之前才能換）
+const BOWL_SPIN = { '-1': '往左曲', 0: '直球', 1: '往右曲' };
+function miniSpin() {
+  const m = mini;
+  if (!m || m.kind !== 'bowling' || m.ph !== 'aim' || curSheet) return false;
+  m.spin = m.spin === 0 ? -1 : m.spin === -1 ? 1 : 0;
+  beep(SND.tick);
+  if (m.hud) m.hud.key = '';
+  miniSync(m);
+  return true;
+}
 // 保齡球左右移站位（面板上的按鈕、手機用）
 function miniNudge(dir) {
   const m = mini;
@@ -831,7 +868,7 @@ function miniNudge(dir) {
 function miniTarget() {
   const m = mini, pre = isTouch ? '點右下按鈕' : '按空白鍵';
   if (m.kind === 'bowling') {
-    if (m.ph === 'aim') return { kind: 'mini', id: 'mini-aim', label: '保齡球', prompt: pre + '定方向' + (isTouch ? '（左下可以左右移）' : '（A／D 左右移）'), action: '定方向' };
+    if (m.ph === 'aim') return { kind: 'mini', id: 'mini-aim', label: '保齡球', prompt: pre + '定方向' + (isTouch ? '（左下可以左右移、換曲球）' : '（A／D 左右移、Q 換曲球）'), action: '定方向' };
     if (m.ph === 'power') return { kind: 'mini', id: 'mini-power', label: '保齡球', prompt: pre + '照力道條出手', action: '出手' };
     return null;
   }
@@ -899,6 +936,8 @@ function miniHudBuild(m) {
   if (m.kind === 'bowling' || m.kind === 'billiards') {
     const pool = m.kind === 'billiards';
     moves = h('div', { id: 'mini-moves', tid: 'mini-moves' }, btn(pool ? '◀ 左轉' : '◀ 往左', { tid: 'mini-left', onclick: () => miniNudge(-1) }, 'mh-mv'), btn(pool ? '右轉 ▶' : '往右 ▶', { tid: 'mini-right', onclick: () => miniNudge(1) }, 'mh-mv'));
+    // [12/9] 保齡球：〔曲球：直球〕按一下換一種（電腦是 Q 鍵）
+    if (!pool) moves.append(btn('曲球：直球', { tid: 'mini-spin', onclick: () => { miniSpin(); miniHudUpdate(m); } }, 'mh-mv mh-spin'));
     el.hud.append(moves);
   }
   for (const b of el.hud.querySelectorAll('#mini-hud button, #mini-moves button')) b.addEventListener('mouseup', () => { if (!curSheet) focusCanvas(); });
@@ -914,9 +953,11 @@ function miniHudUpdate(m) {
     H.moves.hidden = m.ph !== 'aim';
     const shown = m.ph === 'result' || m.ph === 'done', fi = shown ? m.lastFi : Math.min(g.fi, MG.FRAMES - 1);
     const ballNo = shown ? m.lastBall : (g.frames[fi] || []).length + 1;
-    const key = JSON.stringify(g.frames) + '|' + m.ph + '|' + m.msg;
+    const key = JSON.stringify(g.frames) + '|' + m.ph + '|' + m.msg + '|' + m.spin;
     if (key === H.key) return;
     H.key = key;
+    const sb = H.moves && H.moves.querySelector('[data-testid=mini-spin]');
+    if (sb) { sb.textContent = '曲球：' + BOWL_SPIN[m.spin]; sb.classList.toggle('on', m.spin !== 0); }
     const sc = bowlScore(g.frames);
     H.board.textContent = '';
     for (let k = 0; k < MG.FRAMES; k++) {
@@ -925,7 +966,7 @@ function miniHudUpdate(m) {
         h('div', { class: 'mk' }, Array.from({ length: last ? 3 : 2 }, (_, q) => h('span', { text: marks[q] || '' }))),
         h('b', { text: sc.cum[k] == null ? '' : String(sc.cum[k]) })));
     }
-    H.line.textContent = m.ph === 'done' ? '這局打完了：' + sc.total + ' 分' : '第 ' + (fi + 1) + ' 格・第 ' + Math.max(1, ballNo) + ' 球';
+    H.line.textContent = m.ph === 'done' ? '這局打完了：' + sc.total + ' 分' : '第 ' + (fi + 1) + ' 格・第 ' + Math.max(1, ballNo) + ' 球' + (m.spin ? '・' + BOWL_SPIN[m.spin] : '');
     H.msg.textContent = m.msg;
     return;
   }
@@ -1011,8 +1052,8 @@ function miniInfo() {
   if (m.kind === 'bowling') {
     const g = m.g, sc = bowlScore(g.frames);
     Object.assign(o, { frame: Math.min(g.fi, MG.FRAMES - 1) + 1, frames: g.frames.map(f => f.slice()), cum: sc.cum, total: sc.total, pos: m.pos, aim: m.aim, power: m.power,
-      up: g.pins.filter(pinUp).length, pins: g.pins.map(p => ({ x: p.x, z: p.z, st: p.st })), lanePins: bowlSpots(m.L),
-      ball: g.ball ? { x: g.ball.x, z: g.ball.z, on: g.ball.on, gut: g.ball.gut } : null, L: Object.assign({}, m.L) });
+      up: g.pins.filter(pinUp).length, pins: g.pins.map(p => ({ x: p.x, z: p.z, st: p.st })), lanePins: bowlSpots(m.L), spin: m.spin,
+      ball: g.ball ? { x: g.ball.x, z: g.ball.z, on: g.ball.on, gut: g.ball.gut, touched: g.ball.touched } : null, L: Object.assign({}, m.L) });
   } else if (m.kind === 'ktv') {
     const S = m.song, next = S.notes.find(n => !n.res && n.t >= m.t - KTV.GOOD);
     Object.assign(o, { song: S.name, songK: S.k, bpm: S.bpm, notes: S.notes.length, perfect: m.perfect, good: m.good, t: m.t, len: S.len, played: m.played,

@@ -275,6 +275,10 @@ button, input, select, textarea { font-family: var(--font); }
 .mh-msg { min-height: 1.5em; font-size: 18px; font-weight: 700; line-height: 1.5; color: #F2C14E; text-align: center; }
 #mini-moves { position: absolute; left: calc(20px + env(safe-area-inset-left, 0px)); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 8px; }
 .mh-mv { min-height: 48px; padding: 0 14px; font-size: 15px; }
+/* [12/9] 保齡球〔曲球〕自己一排（放在左右移下面），打開曲球時變黃 */
+#mini-moves { flex-wrap: wrap; max-width: 260px; }
+.mh-spin { flex-basis: 100%; }
+.mh-spin.on { background: #F2C14E; color: #1E1714; }
 #mini-meter { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); width: min(320px, calc(100% - 48px)); box-sizing: border-box;
   display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: rgba(59,47,42,0.92); color: #FFFFFF; border: 3px solid #1E1714; font-size: 14px; font-weight: 700; }
 #mini-meter .mm-bar { flex: 1; height: 14px; background: #FFFBF3; border: 2px solid #1E1714; }
@@ -287,6 +291,7 @@ button, input, select, textarea { font-family: var(--font); }
 .compact.mini-on #hud > #prompt-wrap { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); right: calc(112px + env(safe-area-inset-right, 0px)); }
 .compact.mini-on #hud > #prompt-wrap:has(~ #mini-moves:not([hidden])), .compact.mini-on #hud:has(#mini-moves:not([hidden])) > #prompt-wrap { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); left: calc(12px + env(safe-area-inset-left, 0px)); }
 .compact #mini-moves { bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+.compact.mini-on #hud:has(#mini-moves:not([hidden]) .mh-spin) > #prompt-wrap { bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
 .compact #mini-meter { bottom: calc(118px + env(safe-area-inset-bottom, 0px)); }
 @media (max-height: 500px) {
   .compact #mini-hud { top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(170px + env(safe-area-inset-left, 0px)); }

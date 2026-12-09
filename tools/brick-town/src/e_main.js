@@ -263,6 +263,7 @@ const hooks = {
   mini() { return miniInfo(); },
   miniStart(kind, lane, opt) { return startMini(String(kind), Number(lane) || 0, opt || {}); },
   miniAction() { miniAction(); return miniInfo(); },
+  miniSpin() { miniSpin(); if (mini) miniHudUpdate(mini); return miniInfo(); },
   miniEnd() { return endMini(); },
   miniSim(sec) { return miniSim(Number(sec) || 0); },
   miniFreeze(on) { if (mini) mini.frozen = !!on; return !!(mini && mini.frozen); },
@@ -277,6 +278,7 @@ const hooks = {
     }
     if (mini.kind === 'bowling') {
       if (o.pos != null) mini.pos = clamp(Number(o.pos), -MG.POS_MAX, MG.POS_MAX);
+      if (o.spin != null) mini.spin = Math.sign(Number(o.spin)) || 0;
       if (o.aim !== undefined) mini.fixAim = o.aim == null ? null : clamp(Number(o.aim), -0.3, 0.3);
       if (o.power !== undefined) mini.fixPow = o.power == null ? null : clamp(Number(o.power), 0, 1);
       if (mini.fixAim != null && (mini.ph === 'aim' || mini.ph === 'power')) mini.aim = mini.fixAim;
