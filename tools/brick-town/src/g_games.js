@@ -262,38 +262,54 @@ function batSwingCurve(s) {
 // ---------------- 撞球：規則與物理（純計算） ----------------
 // T：{ k, x, z 球台中心, HX, HZ 檯面半寬、半長, y 檯面高 }；球台長邊沿 z，+z 是開球那一頭（靠門）
 // 洞口比真的大一點、檯面滑一點：一般人大約 10～20 桿清台（node 模擬：隨便瞄最近的球，中位數 18 桿）
-const POOL = { R: 0.035, CAP_C: 0.095, CAP_S: 0.075, FR: 0.35, E_BALL: 0.95, E_RAIL: 0.75, BALLS: 6 };
+// [12/10] 桿法：定桿（碰到球就停／沿切線走）、推桿（碰到之後往前跟）、拉桿（往回退）。
+//   白球第一個碰到的是球才算數：碰到之後，碰撞前速度的 SPIN_K 倍慢慢（SPIN_A m/s²）加到白球上，
+//   往前（推）或往後（拉）；拉桿走越遠越拉不回來（走 DRAW_L 公尺剩一半）。先碰到邊框就當作沒有桿法。
+const POOL = { R: 0.035, CAP_C: 0.095, CAP_S: 0.075, FR: 0.35, E_BALL: 0.95, E_RAIL: 0.75, BALLS: 6, SPIN_K: 0.4, SPIN_A: 2.4, DRAW_L: 1.5 };
 const POOL_COLS = [0xFFD166, 0x3B82C4, 0x7E57C2, 0xF28C28, 0x2B2B35, 0x2FA36B];   // 黃藍紫橘黑綠（沒有紅、粉）
 function poolRack(T) {
-  const R = POOL.R, out = [{ id: 0, x: 0, z: T.HZ * 0.5, vx: 0, vz: 0, on: true, cue: true }];
+  const R = POOL.R, out = [{ id: 0, x: 0, z: T.HZ * 0.5, vx: 0, vz: 0, sx: 0, sz: 0, on: true, cue: true }];
   const apexZ = -T.HZ * 0.4, dx = 2 * R + 0.002, dz = Math.sqrt(3) * R + 0.002;
   let n = 1;
-  for (let r = 0; r < 3; r++) for (let c = 0; c <= r; c++) out.push({ id: n++, x: (c - r / 2) * dx, z: apexZ - r * dz, vx: 0, vz: 0, on: true, cue: false });
+  for (let r = 0; r < 3; r++) for (let c = 0; c <= r; c++) out.push({ id: n++, x: (c - r / 2) * dx, z: apexZ - r * dz, vx: 0, vz: 0, sx: 0, sz: 0, on: true, cue: false });
   return out;
 }
 function poolPockets(T) { const X = T.HX, Z = T.HZ; return [[-X, -Z, POOL.CAP_C], [X, -Z, POOL.CAP_C], [-X, Z, POOL.CAP_C], [X, Z, POOL.CAP_C], [-X, 0, POOL.CAP_S], [X, 0, POOL.CAP_S]]; }
-function poolNew(T) { return { T, balls: poolRack(T), shots: 0, potted: [], lastPots: [], cueIn: false, hit: false, t: 0 }; }
-function poolShoot(g, ang, power) {
+function poolNew(T) { return { T, balls: poolRack(T), shots: 0, potted: [], lastPots: [], cueIn: false, hit: false, t: 0, spin: 0, live: false, dist: 0 }; }
+// spin：0 定桿、1 推桿、−1 拉桿
+function poolShoot(g, ang, power, spin) {
   const c = g.balls[0], sp = 0.5 + 2.5 * clamp(power, 0, 1);
-  c.vx = Math.sin(ang) * sp; c.vz = -Math.cos(ang) * sp;
+  c.vx = Math.sin(ang) * sp; c.vz = -Math.cos(ang) * sp; c.sx = c.sz = 0;
   g.shots++; g.lastPots = []; g.cueIn = false; g.hit = false; g.t = 0;
+  g.spin = Math.sign(spin || 0); g.live = g.spin !== 0; g.dist = 0;
 }
+// 桿法碰到球那一刻：碰撞前速度的幾倍（推桿正、拉桿負；拉桿走了 dist 公尺會變弱）
+const poolSpinK = (spin, dist) => spin > 0 ? POOL.SPIN_K : spin < 0 ? -POOL.SPIN_K * (1 - 0.5 * Math.min(1, dist / POOL.DRAW_L)) : 0;
 function poolStep(g, h) {
   const T = g.T, R = POOL.R, B = g.balls, pk = poolPockets(T), lx = T.HX - R, lz = T.HZ - R;
   g.t += h;
   for (const b of B) {
     if (!b.on) continue;
+    // 推桿／拉桿還沒用完：慢慢加到速度上（白球的路會從切線彎向前面或後面）
+    if (b.sx || b.sz) {
+      const r = Math.hypot(b.sx, b.sz), a = Math.min(r, POOL.SPIN_A * h), k = a / r;
+      b.vx += b.sx * k; b.vz += b.sz * k;
+      if (r - a < 1e-9) b.sx = b.sz = 0; else { b.sx -= b.sx * k; b.sz -= b.sz * k; }
+    }
     const s = Math.hypot(b.vx, b.vz);
     if (s > 0) { const ns = Math.max(0, s - POOL.FR * h); if (ns < 0.004) b.vx = b.vz = 0; else { b.vx *= ns / s; b.vz *= ns / s; } }
+    if (b.cue && g.live) g.dist += Math.hypot(b.vx, b.vz) * h;
     b.x += b.vx * h; b.z += b.vz * h;
     for (const [px, pz, cr] of pk) if (Math.hypot(b.x - px, b.z - pz) < cr) {
-      b.on = false; b.vx = b.vz = 0;
+      b.on = false; b.vx = b.vz = 0; b.sx = b.sz = 0;
       if (b.cue) g.cueIn = true; else { g.potted.push(b.id); g.lastPots.push(b.id); }
       break;
     }
     if (!b.on) continue;
-    if (b.x > lx) { b.x = lx; b.vx = -Math.abs(b.vx) * POOL.E_RAIL; } else if (b.x < -lx) { b.x = -lx; b.vx = Math.abs(b.vx) * POOL.E_RAIL; }
-    if (b.z > lz) { b.z = lz; b.vz = -Math.abs(b.vz) * POOL.E_RAIL; } else if (b.z < -lz) { b.z = -lz; b.vz = Math.abs(b.vz) * POOL.E_RAIL; }
+    let rail = false;
+    if (b.x > lx) { b.x = lx; b.vx = -Math.abs(b.vx) * POOL.E_RAIL; rail = true; } else if (b.x < -lx) { b.x = -lx; b.vx = Math.abs(b.vx) * POOL.E_RAIL; rail = true; }
+    if (b.z > lz) { b.z = lz; b.vz = -Math.abs(b.vz) * POOL.E_RAIL; rail = true; } else if (b.z < -lz) { b.z = -lz; b.vz = Math.abs(b.vz) * POOL.E_RAIL; rail = true; }
+    if (rail && b.cue) { g.live = false; b.sx = b.sz = 0; }   // 碰到邊框：桿法就沒了
   }
   for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
     const a = B[i], b = B[j];
@@ -304,16 +320,18 @@ function poolStep(g, h) {
     a.x -= nx * push; a.z -= nz * push; b.x += nx * push; b.z += nz * push;
     const rel = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
     if (rel <= 0) continue;
-    const q = (1 + POOL.E_BALL) * rel / 2;
+    const q = (1 + POOL.E_BALL) * rel / 2, cue = a.cue ? a : b.cue ? b : null, pvx = cue ? cue.vx : 0, pvz = cue ? cue.vz : 0;
     a.vx -= q * nx; a.vz -= q * nz; b.vx += q * nx; b.vz += q * nz;
     g.hit = true;
+    // 白球第一次碰到球：桿法開始作用（往碰撞前的方向推、或往回拉）
+    if (cue && g.live) { g.live = false; const f = poolSpinK(g.spin, g.dist); cue.sx = pvx * f; cue.sz = pvz * f; }
   }
 }
-const poolMoving = g => g.balls.some(b => b.on && (b.vx || b.vz));
+const poolMoving = g => g.balls.some(b => b.on && (b.vx || b.vz || b.sx || b.sz));
 // 白球進洞：放回開球點（有球擋著就往旁邊挪）
 function poolRespot(g) {
   const c = g.balls[0], R = POOL.R;
-  c.on = true; c.vx = c.vz = 0; c.z = g.T.HZ * 0.5;
+  c.on = true; c.vx = c.vz = 0; c.sx = c.sz = 0; c.z = g.T.HZ * 0.5;
   for (let k = 0; k < 20; k++) {
     c.x = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 3 * R;
     if (!g.balls.some(b => b !== c && b.on && Math.hypot(b.x - c.x, b.z - c.z) < 2.2 * R)) break;
@@ -336,6 +354,17 @@ function poolAimHit(g, ang) {
     if (t < best) { best = t; ball = null; }
   }
   return { t: best, x: c.x + dx * best, z: c.z + dz * best, ball: ball ? ball.id : null };
+}
+// 瞄準時：白球碰到那顆球之後大概往哪走（照桿法）。x z 是碰到的位置；dx dz 方向；mag 是跟出桿速度比的大小（停住≈0）
+// 先碰到邊框、或前面沒有球：null
+function poolAfter(g, ang, spin, hit) {
+  hit = hit || poolAimHit(g, ang);
+  const b = hit.ball == null ? null : g.balls.find(x => x.id === hit.ball);
+  if (!b) return null;
+  const ux = Math.sin(ang), uz = -Math.cos(ang), d = Math.hypot(b.x - hit.x, b.z - hit.z) || 1, nx = (b.x - hit.x) / d, nz = (b.z - hit.z) / d;
+  const q = (1 + POOL.E_BALL) / 2 * Math.max(0, ux * nx + uz * nz), f = poolSpinK(Math.sign(spin || 0), hit.t);
+  const vx = ux - q * nx + f * ux, vz = uz - q * nz + f * uz, mag = Math.hypot(vx, vz);
+  return { x: hit.x, z: hit.z, dx: mag > 1e-9 ? vx / mag : 0, dz: mag > 1e-9 ? vz / mag : 0, mag };
 }
 
 // ---------------- 唱歌：原創短曲、判定（純計算） ----------------
@@ -664,7 +693,7 @@ function batSync(m) {
 
 // ---------------- 撞球：控制、畫面 ----------------
 function poolOpen(m, T) {
-  m.T = T; m.g = poolNew(T); m.ph = 'aim'; m.aim = 0; m.power = 0; m.powT = 0; m.fixAim = null; m.fixPow = null; m.clack = false;
+  m.T = T; m.g = poolNew(T); m.ph = 'aim'; m.aim = 0; m.power = 0; m.powT = 0; m.fixAim = null; m.fixPow = null; m.clack = false; m.spin = 0;
   m.spot = [T.x, T.z + 1.075 + 0.5]; m.spotYaw = 0;
   m.pp = [player.x, player.z];
   // 主角繞著球台走、常常就在鏡頭正下方：打撞球時畫成半透明（跟擋住視線的建築一樣），檯面一直看得清楚
@@ -679,6 +708,12 @@ function poolOpen(m, T) {
   box(dg, { x: 0, y: 0, z: 0, w: 0.018, h: 0.004, d: 0.018, tile: TL.white, c: lin(0xFFF3C4) });
   const dgeo = dg.build();
   for (let k = 0; k < 18; k++) { const o = mgMesh(m, dgeo, MAT.glow, k > 0); o.castShadow = false; m.dots.push(o); }
+  // 碰到之後白球大概往哪走：藍色小點（照桿法）
+  const ag = new Geo();
+  box(ag, { x: 0, y: 0, z: 0, w: 0.016, h: 0.004, d: 0.016, tile: TL.white, c: lin(0x6EC3FF) });
+  const ageo = ag.build();
+  m.after = [];
+  for (let k = 0; k < 6; k++) { const o = mgMesh(m, ageo, MAT.glow, k > 0); o.castShadow = false; m.after.push(o); }
   m.ghost = mgGeoMesh(m, g => { const s = POOL.R * 2, t = 0.008; for (const sz of [-1, 1]) { box(g, { x: 0, y: 0, z: sz * (s / 2 - t / 2), w: s, h: 0.004, d: t, tile: TL.white, c: lin(0xFFF3C4) }); box(g, { x: sz * (s / 2 - t / 2), y: 0, z: 0, w: t, h: 0.004, d: s - 2 * t, tile: TL.white, c: lin(0xFFF3C4) }); } }, MAT.glow);
   m.ghost.castShadow = false;
   // 球桿：本地 −z 朝出桿方向，桿頭在原點、桿尾往 +z 1.1 m
@@ -698,7 +733,7 @@ function poolTick(m, h) {
     m.powT += h;
     m.power = m.fixPow != null ? m.fixPow : 0.5 - 0.5 * Math.cos(m.powT * Math.PI * 2 / 1.4);
   } else if (m.ph === 'shoot') {
-    if (m.t >= 0.16) { poolShoot(g, m.aim, m.power); m.ph = 'roll'; m.t = 0; m.clack = false; }
+    if (m.t >= 0.16) { poolShoot(g, m.aim, m.power, m.spin); m.ph = 'roll'; m.t = 0; m.clack = false; }
   } else if (m.ph === 'roll') {
     poolStep(g, h);
     if (g.hit && !m.clack) { m.clack = true; beep(SND.bat); }
@@ -753,13 +788,23 @@ function poolSync(m) {
   });
   m.ghost.visible = !!hit && m.ph !== 'shoot' && hit.ball != null && hit.t < 0.06 + 18 * 0.05;
   if (m.ghost.visible) m.ghost.position.set(T.x + hit.x, T.y + 0.003, T.z + hit.z);
+  // 碰到之後的路：最多 6 點，越快越長；停住（定桿正面撞）就沒有；出了檯面就不畫
+  const aft = m.ghost.visible ? poolAfter(g, m.aim, m.spin, hit) : null, na = aft ? Math.round(6 * Math.min(1, aft.mag / 0.5)) : 0;
+  let cut = false;
+  m.after.forEach((o, k) => {
+    const t = 0.055 + k * 0.045, ax = aft ? aft.x + aft.dx * t : 0, az = aft ? aft.z + aft.dz * t : 0;
+    if (k >= na || Math.abs(ax) > T.HX - R || Math.abs(az) > T.HZ - R) cut = true;
+    o.visible = !cut;
+    if (o.visible) o.position.set(T.x + ax, T.y + 0.002, T.z + az);
+  });
+  m.afterN = m.after.filter(o => o.visible).length;
   m.cue.visible = aiming;
   if (aiming) {
     let pull = 0.04;
     if (m.ph === 'power') pull = 0.04 + m.power * 0.2;
     else if (m.ph === 'shoot') pull = (0.04 + m.power * 0.2) * (1 - clamp(m.t / 0.16, 0, 1)) - 0.005;
     const back = R + pull;
-    m.cue.position.set(T.x + c.x - dx * back, T.y + R + 0.01, T.z + c.z - dz * back);
+    m.cue.position.set(T.x + c.x - dx * back, T.y + R + 0.01 + m.spin * 0.015, T.z + c.z - dz * back);   // 推桿打白球上面、拉桿打下面
     m.cue.rotation.set(-0.07, -m.aim, 0, 'YXZ');
   }
   // 主角（站在白球後面、雙手往前握桿）
@@ -844,12 +889,14 @@ function miniAction() {
   if (ok) { lastPromptKey = '#'; updateTarget(); miniHudUpdate(m); }
   return ok;
 }
-// 保齡球換曲球：直球 → 往左曲 → 往右曲 → 直球（Q 鍵、手機左下〔曲球〕；定方向之前才能換）
-const BOWL_SPIN = { '-1': '往左曲', 0: '直球', 1: '往右曲' };
+// 保齡球換曲球：直球 → 往左曲 → 往右曲 → 直球；撞球換桿法：定桿 → 推桿 → 拉桿 → 定桿
+// （Q 鍵、手機左下那顆；定方向之前才能換）
+const BOWL_SPIN = { '-1': '往左曲', 0: '直球', 1: '往右曲' }, POOL_SPIN = { '-1': '拉桿', 0: '定桿', 1: '推桿' };
 function miniSpin() {
   const m = mini;
-  if (!m || m.kind !== 'bowling' || m.ph !== 'aim' || curSheet) return false;
-  m.spin = m.spin === 0 ? -1 : m.spin === -1 ? 1 : 0;
+  if (!m || (m.kind !== 'bowling' && m.kind !== 'billiards') || m.ph !== 'aim' || curSheet) return false;
+  if (m.kind === 'bowling') m.spin = m.spin === 0 ? -1 : m.spin === -1 ? 1 : 0;
+  else m.spin = m.spin === 0 ? 1 : m.spin === 1 ? -1 : 0;
   beep(SND.tick);
   if (m.hud) m.hud.key = '';
   miniSync(m);
@@ -874,7 +921,7 @@ function miniTarget() {
   }
   if (m.kind === 'ktv') return m.ph === 'play' ? { kind: 'mini', id: 'mini-sing', label: '唱歌', prompt: pre + '：音符滑到黃線的時候按', action: '按' } : null;
   if (m.kind === 'billiards') {
-    if (m.ph === 'aim') return { kind: 'mini', id: 'mini-aim', label: '撞球', prompt: pre + '定方向' + (isTouch ? '（左下可以轉方向）' : '（A／D 轉方向）'), action: '定方向' };
+    if (m.ph === 'aim') return { kind: 'mini', id: 'mini-aim', label: '撞球', prompt: pre + '定方向' + (isTouch ? '（左下可以轉方向、換桿法）' : '（A／D 轉方向、Q 換桿法）'), action: '定方向' };
     if (m.ph === 'power') return { kind: 'mini', id: 'mini-power', label: '撞球', prompt: pre + '照力道條出桿', action: '出桿' };
     return null;
   }
@@ -936,8 +983,8 @@ function miniHudBuild(m) {
   if (m.kind === 'bowling' || m.kind === 'billiards') {
     const pool = m.kind === 'billiards';
     moves = h('div', { id: 'mini-moves', tid: 'mini-moves' }, btn(pool ? '◀ 左轉' : '◀ 往左', { tid: 'mini-left', onclick: () => miniNudge(-1) }, 'mh-mv'), btn(pool ? '右轉 ▶' : '往右 ▶', { tid: 'mini-right', onclick: () => miniNudge(1) }, 'mh-mv'));
-    // [12/9] 保齡球：〔曲球：直球〕按一下換一種（電腦是 Q 鍵）
-    if (!pool) moves.append(btn('曲球：直球', { tid: 'mini-spin', onclick: () => { miniSpin(); miniHudUpdate(m); } }, 'mh-mv mh-spin'));
+    // [12/9] 保齡球〔曲球：直球〕、[12/10] 撞球〔桿法：定桿〕：按一下換一種（電腦是 Q 鍵）
+    moves.append(btn(pool ? '桿法：定桿' : '曲球：直球', { tid: 'mini-spin', onclick: () => { miniSpin(); miniHudUpdate(m); } }, 'mh-mv mh-spin'));
     el.hud.append(moves);
   }
   for (const b of el.hud.querySelectorAll('#mini-hud button, #mini-moves button')) b.addEventListener('mouseup', () => { if (!curSheet) focusCanvas(); });
@@ -996,16 +1043,18 @@ function miniHudUpdate(m) {
     H.meter.hidden = !showMeter;
     if (showMeter) H.fill.style.width = (m.power * 100).toFixed(1) + '%';
     H.moves.hidden = m.ph !== 'aim';
-    const key = g.potted.join(',') + '|' + g.shots + '|' + m.ph + '|' + m.msg;
+    const key = g.potted.join(',') + '|' + g.shots + '|' + m.ph + '|' + m.msg + '|' + m.spin;
     if (key === H.key) return;
     H.key = key;
+    const sb = H.moves && H.moves.querySelector('[data-testid=mini-spin]');
+    if (sb) { sb.textContent = '桿法：' + POOL_SPIN[m.spin]; sb.classList.toggle('on', m.spin !== 0); }
     H.board.textContent = '';
     POOL_COLS.forEach((hex, k) => {
       const inn = g.potted.includes(k + 1), col = '#' + hex.toString(16).padStart(6, '0');
       H.board.append(h('div', { class: 'mh-b' + (inn ? ' in' : ''), tid: 'mini-ball-' + (k + 1), style: inn ? 'background:' + col : 'border-color:' + col, text: inn ? '✓' : '' }));
     });
     const left = POOL.BALLS - g.potted.length;
-    H.line.textContent = m.ph === 'done' ? '這局打完了：用了 ' + g.shots + ' 桿' : '第 ' + (m.ph === 'roll' || m.ph === 'result' ? g.shots : g.shots + 1) + ' 桿・桌上還有 ' + left + ' 顆';
+    H.line.textContent = m.ph === 'done' ? '這局打完了：用了 ' + g.shots + ' 桿' : '第 ' + (m.ph === 'roll' || m.ph === 'result' ? g.shots : g.shots + 1) + ' 桿・桌上還有 ' + left + ' 顆' + (m.spin ? '・' + POOL_SPIN[m.spin] : '');
     H.msg.textContent = m.msg;
     return;
   }
@@ -1060,8 +1109,9 @@ function miniInfo() {
       nextIn: next ? next.t - m.t : null, judged: S.notes.filter(n => n.res).length });
   } else if (m.kind === 'billiards') {
     const g = m.g;
-    Object.assign(o, { shots: g.shots, potted: g.potted.slice(), aim: m.aim, power: m.power, cueIn: g.cueIn, T: Object.assign({}, m.T),
-      balls: g.balls.map(b => ({ id: b.id, x: b.x, z: b.z, on: b.on })), aimHit: poolAimHit(g, m.aim), player: { x: player.x, z: player.z } });
+    Object.assign(o, { shots: g.shots, potted: g.potted.slice(), aim: m.aim, power: m.power, cueIn: g.cueIn, T: Object.assign({}, m.T), spin: m.spin,
+      balls: g.balls.map(b => ({ id: b.id, x: b.x, z: b.z, on: b.on })), aimHit: poolAimHit(g, m.aim), after: poolAfter(g, m.aim, m.spin), afterDots: m.afterN || 0,
+      cueY: m.cue ? m.cue.position.y - m.T.y - POOL.R : null, player: { x: player.x, z: player.z } });
   } else {
     const g = m.g, b = m.ball;
     let swingIn = null;
