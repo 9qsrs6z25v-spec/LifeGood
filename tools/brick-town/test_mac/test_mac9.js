@@ -38,7 +38,9 @@ const saves = page => page.evaluate(() => window.__msgs.filter(m => m.type === '
   // M2 可以存：蓋店 → 送一份 saveTown（只有小鎮那幾樣，沒有庫存、零頭、帳、金額）
   await page.evaluate(r => lgTown.setData({ v: 1, expenses: r, canSave: true }), ROWS);
   const m2 = await page.evaluate(() => brickTown.act('buildShop', 42, 'food', '巷口麵店'));
-  await page.waitForTimeout(500);
+  // [12/9] 存檔是排一下才送：最多等 3 秒等到第一份（機器忙的時候 0.5 秒會等不到），再多等 0.3 秒確認沒有多送一份
+  await page.waitForFunction(() => window.__msgs.some(m => m.type === 'saveTown'), null, { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(300);
   let sv = await saves(page);
   const t2 = sv.length ? sv[sv.length - 1].town : null;
   check('M2 build ok, one saveTown with the shop', m2.ok && sv.length === 1 && t2 && t2.v === 1 && t2.shops.length === 1 && t2.shops[0].i === 42 && t2.shops[0].name === '巷口麵店' && t2.shops[0].used === 3 && t2.spent.food === 3, { m2, t2 });
