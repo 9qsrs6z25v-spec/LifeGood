@@ -126,8 +126,9 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   m = await until(x => x.phase === 'wait', 0.1);
   L.check('G7 practice swing before the pitch ignored; late → 揮空; no swing → 這球沒有揮棒', prac === null && late.res === 'miss' && late.msg.startsWith('揮空') && m.log[1] === 'miss' && m.log[2] === 'look', { prac, late, log: m.log });
 
-  // G8 一點點早 → 安打（往左拉）；打完一輪 → 結算卡；回到店裡
+  // G8 一點點早 → 安打（往左拉）；打完一輪 → 結算卡；回到店裡（[12/10] 先對準這一球的高低）
   m = await until(x => x.phase === 'pitch' && x.swingIn != null);
+  await page.evaluate(z => brickTown.miniSet({ zone: z }), m.ball.zone);
   await sim(Math.max(0, m.swingIn - 0.05));
   await page.evaluate(() => brickTown.miniAction());
   m = await sim(0.3);

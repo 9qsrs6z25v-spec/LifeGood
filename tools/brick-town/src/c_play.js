@@ -509,7 +509,8 @@ function onKeyDown(e) {
   const c = e.code;
   if ((c === 'Space' || c === 'Enter' || c === 'NumpadEnter') && e.target !== el.canvas && e.target && e.target.closest && e.target.closest('button,[role=button],a,summary')) return;
   if (mini && (c === 'Escape' || c === 'KeyV')) { e.preventDefault(); if (c === 'Escape' && !e.repeat) endMini(); return; }
-  if (mini && c === 'KeyQ') { e.preventDefault(); if (!e.repeat && miniSpin()) miniHudUpdate(mini); return; }   // [12/9] 保齡球換曲球
+  if (mini && c === 'KeyQ') { e.preventDefault(); if (!e.repeat && miniSpin()) miniHudUpdate(mini); return; }   // [12/9] 保齡球換曲球、[12/10] 撞球換桿法
+  if (mini && mini.kind === 'batting' && (c === 'KeyW' || c === 'ArrowUp' || c === 'KeyS' || c === 'ArrowDown')) { e.preventDefault(); if (!e.repeat && miniZone(c === 'KeyW' || c === 'ArrowUp' ? 1 : -1)) miniHudUpdate(mini); return; }   // [12/10] 打擊練習選高低
   if (MOVE_KEYS.has(c)) { keys.add(c); e.preventDefault(); return; }
   if (c === 'Space' || c === 'KeyE') { e.preventDefault(); if (!e.repeat) interact(); return; }
   if (e.repeat) return;

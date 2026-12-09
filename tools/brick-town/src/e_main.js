@@ -277,6 +277,11 @@ const hooks = {
       if (o.aim !== undefined) { mini.fixAim = o.aim == null ? null : Number(o.aim); if (mini.fixAim != null && (mini.ph === 'aim' || mini.ph === 'power')) mini.aim = mini.fixAim; }
       if (o.power !== undefined) { mini.fixPow = o.power == null ? null : clamp(Number(o.power), 0, 1); if (mini.fixPow != null && mini.ph === 'power') mini.power = mini.fixPow; }
     }
+    if (mini.kind === 'batting') {
+      // 測試用：揮的高低、下一球的高低（−1 低、0 中、1 高）；next 要在等球（wait）的時候設，下一輪等球開始時會重抽
+      if (o.zone != null) mini.zone = clamp(Math.round(Number(o.zone)) || 0, -1, 1);
+      if (o.next != null) mini.next = clamp(Math.round(Number(o.next)) || 0, -1, 1);
+    }
     if (mini.kind === 'bowling') {
       if (o.pos != null) mini.pos = clamp(Number(o.pos), -MG.POS_MAX, MG.POS_MAX);
       if (o.spin != null) mini.spin = Math.sign(Number(o.spin)) || 0;
