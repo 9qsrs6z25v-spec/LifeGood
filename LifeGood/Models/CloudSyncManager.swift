@@ -800,8 +800,6 @@ struct SyncHold: Codable, Identifiable, Equatable {
     let at: Date
     /// 按了〔先不要〕的時間（一天之內不再自己跳出來；設定頁那一行隨時可以點）
     var snoozedAt: Date?
-    /// [v25.670] 收支合併時一次要刪 10 筆以上才停下來的（不是看筆數變空）：只有決定、或之後合併不再刪那麼多才拿掉
-    var fromMerge: Bool?
     var id: String { direction.rawValue + "|" + key }
 }
 
@@ -914,9 +912,6 @@ final class SyncSafety: ObservableObject {
         (old >= 3 && new == 0) || (old >= 30 && new * 10 < old)
     }
 
-    /// [v25.670] 一次少這麼多筆就先問（使用者 12/10：匯入的 34 筆固定支出一同步又被刪掉）
-    static let bulkLimit = 10
-
     // MARK: 以這台為準（匯入、復原、清除、我真的刪掉了）
 
     /// 這幾類這段時間以這台為準。exact 最多一小時、union 最多 30 分鐘；那一類推成功（pushSucceeded）就結束
@@ -972,12 +967,10 @@ final class SyncSafety: ObservableObject {
         case .union?: lock.unlock(); return .merge
         case nil: break
         }
-        // [v25.670] 收支以外的那幾類是整份換掉：一次少 10 筆以上（別台刪的、或這台新記還沒推的會被蓋掉）也先問。
-        // 收支是一筆一筆合併，少幾筆由 ExpenseStore 合併完再看（holdMergeDeletion）
         guard let lc = Self.itemCount(local), let ic = Self.itemCount(incoming),
-              Self.isDrastic(from: lc, to: ic) || (!LedgerMerge.handles(key) && lc - ic >= Self.bulkLimit) else {
-            // 這份沒問題（iCloud 那邊好了、或這台被補回來了）：這一類之前照筆數等著問的那件不用問了
-            let cleared = removeHoldsLocked(key, includingMerge: false)
+              Self.isDrastic(from: lc, to: ic) else {
+            // 這份沒問題（iCloud 那邊好了、或這台被補回來了）：這一類之前等著問的那件不用問了
+            let cleared = removeHoldsLocked(key)
             lock.unlock()
             if cleared { publish() }
             return .apply
@@ -1024,7 +1017,7 @@ final class SyncSafety: ObservableObject {
         loadIfNeededLocked()
         guard let i = holdsMirror.firstIndex(where: { $0.key == key }) else { lock.unlock(); return false }
         let h = holdsMirror[i]
-        if h.direction == .outgoing, h.fromMerge != true, let n = Self.itemCount(data), !Self.isDrastic(from: h.cloudCount, to: n) {
+        if h.direction == .outgoing, let n = Self.itemCount(data), !Self.isDrastic(from: h.cloudCount, to: n) {
             holdsMirror.remove(at: i)
             persistHoldsLocked()
             lock.unlock()
@@ -1047,29 +1040,6 @@ final class SyncSafety: ObservableObject {
         lock.unlock()
     }
 
-    /// [v25.670] 收支合併完會一次刪 10 筆以上（ExpenseStore）：記下來問使用者（按過〔先不要〕的照樣先不問）
-    func holdMergeDeletion(key: String, direction: SyncHold.Direction, localCount: Int, cloudCount: Int) {
-        lock.lock()
-        loadIfNeededLocked()
-        var h = SyncHold(key: key, direction: direction, localCount: localCount, cloudCount: cloudCount, at: Date())
-        h.fromMerge = true
-        addHoldLocked(h)
-        lock.unlock()
-        publish()
-    }
-
-    /// [v25.670] 收支這一輪合併沒有一次刪那麼多：之前因為合併停下來的那件不用問了
-    func clearMergeHolds(_ key: String) {
-        lock.lock()
-        loadIfNeededLocked()
-        let before = holdsMirror.count
-        holdsMirror.removeAll { $0.key == key && $0.fromMerge == true }
-        let changed = holdsMirror.count != before
-        if changed { persistHoldsLocked() }
-        lock.unlock()
-        if changed { publish() }
-    }
-
     /// 推成功：記下 iCloud 上現在幾筆；以這台為準的那段時間到這裡結束
     func pushSucceeded(key: String, data: Data) {
         recordCloudCount(key: key, data: data)
@@ -1087,10 +1057,10 @@ final class SyncSafety: ObservableObject {
         persistHoldsLocked()
     }
 
-    /// 鎖內：拿掉這一類等著問的（回傳有沒有拿掉）。includingMerge＝false：收支合併停下來的那件留著
-    private func removeHoldsLocked(_ key: String, includingMerge: Bool) -> Bool {
+    /// 鎖內：拿掉這一類等著問的（回傳有沒有拿掉）
+    private func removeHoldsLocked(_ key: String) -> Bool {
         let before = holdsMirror.count
-        holdsMirror.removeAll { $0.key == key && (includingMerge || $0.fromMerge != true) }
+        holdsMirror.removeAll { $0.key == key }
         guard holdsMirror.count != before else { return false }
         persistHoldsLocked()
         return true
@@ -1178,13 +1148,8 @@ final class SyncSafety: ObservableObject {
             // 這台也刪掉：換成 iCloud 上的
             CloudKitManager.shared.applyCloudCopy(keys: keys, union: false)
         case (.outgoing, .acceptEmpty):
-            // 我真的刪掉了：這幾類照這台的推上去。收支還有 iCloud 那份等著合併（inbox）：叫 ExpenseStore 再合併一次
-            //（這段時間以這台為準：iCloud 那份當 base、inbox 清掉、照這台的推）
+            // 我真的刪掉了：這幾類照這台的推上去
             CloudKitManager.shared.forgetPushed(keys: keys)
-            let ledgerKeys = keys.filter { LedgerMerge.handles($0) }
-            if !ledgerKeys.isEmpty {
-                NotificationCenter.default.post(name: .cloudSyncDidPullChanges, object: nil, userInfo: ["keys": ledgerKeys])
-            }
             CloudSyncManager.shared.pushAll()
         }
     }
@@ -1228,23 +1193,20 @@ final class SyncSafety: ObservableObject {
 
     /// 提示的標題、內容（主執行緒）
     func title(for direction: SyncHold.Direction) -> String {
-        direction == .incoming ? "iCloud 送來的資料變少了" : "這台的資料變少了"
+        direction == .incoming ? "iCloud 送來的資料少了很多" : "這台的資料突然變少了"
     }
 
     func message(for direction: SyncHold.Direction) -> String {
         let hs = holds.filter { $0.direction == direction }
         if direction == .incoming {
-            let cloud = hs.map { h -> String in
-                let gone = Self.localNow(h) - h.cloudCount
-                return "\(Self.label(h.key))只剩 \(Self.n(h.cloudCount)) 筆" + (gone > 0 ? "（少了 \(Self.n(gone)) 筆）" : "")
-            }.joined(separator: "、")
+            let cloud = hs.map { "\(Self.label($0.key))只剩 \(Self.n($0.cloudCount)) 筆" }.joined(separator: "、")
             let local = hs.map { "\(Self.label($0.key)) \(Self.n(Self.localNow($0))) 筆" }.joined(separator: "、")
             return "iCloud 上的\(cloud)，這台還有\(local)。可能是別台裝置出了問題，也可能是你在別台刪掉的。\n"
-                + "選〔保留這台的資料〕：兩邊合在一起放回 iCloud，別台也會拿回來。決定之前，這幾類先不同步。"
+                + "選〔保留這台的資料〕：把這台的放回 iCloud，別台也會拿回來。決定之前，這幾類先不同步。"
         }
         let pairs = hs.map { "\(Self.label($0.key))只剩 \(Self.n(Self.localNow($0))) 筆（iCloud 上有 \(Self.n($0.cloudCount)) 筆）" }
             .joined(separator: "、")
-        return "這台的\(pairs)，比 iCloud 上少，先不上傳。\n"
+        return "這台的\(pairs)，比 iCloud 上少很多，先不上傳。\n"
             + "選〔我真的刪掉了〕，iCloud 和別台裝置上的也會一起刪掉。決定之前，這幾類先不同步。"
     }
 }

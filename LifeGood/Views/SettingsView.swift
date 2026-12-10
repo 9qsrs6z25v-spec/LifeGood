@@ -266,6 +266,8 @@ struct SettingsView: View {
     @State private var restoreTapPending = false
     /// [v25.670] 匯入走到哪、結果是什麼：直接寫在〔匯入資料〕下面（使用者 12/10：按完什麼反應都沒有，不知道有沒有匯入）
     @State private var importStatus: String?
+    /// [v25.670] 按了合併／取代、正在匯入（下面那顆備用的〔合併〕先收起來，不會匯入兩次）
+    @State private var importRunning = false
     /// [v25.669] 選中的那一份各幾筆（確認框寫出來）
     @State private var restoreCandidateCounts: SnapshotCounts?
     /// [v25.669] 資料保護的診斷（手機還沒解鎖時被叫醒、擋下的空白存檔）
@@ -1933,6 +1935,14 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            // [v25.670] 選好檔案、還沒匯入：「匯入模式」萬一沒跳出來，在這裡也能按（只放不會刪資料的〔合併〕）
+            if (pendingImportData != nil || pendingBackupURL != nil) && !importRunning {
+                Button {
+                    runImportAfterAlert(.merge)
+                } label: {
+                    Label("用〔合併〕匯入剛剛選的檔案", systemImage: "square.and.arrow.down.on.square")
+                }
+            }
         } header: {
             Text("資料管理")
         } footer: {
@@ -2632,12 +2642,15 @@ struct SettingsView: View {
 
     /// [v25.670] 按了合併／取代：等「匯入模式」收好再匯入、再跳結果（提示框接提示框太快，後面那個會被吞掉）
     private func runImportAfterAlert(_ mode: UnifiedImporter.Mode) {
+        guard !importRunning else { return }
+        importRunning = true
         importStatus = "匯入中…"
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { performImport(mode: mode) }
     }
 
     /// [v25.670] 匯入結果：寫在〔匯入資料〕下面（含時間），再跳「匯入結果」。afterDelay：前一個畫面還在收的時候用
     private func finishImport(_ message: String, afterDelay: Bool = false) {
+        importRunning = false
         importResultMessage = message
         importStatus = Self.importTimeFormatter.string(from: Date()) + " " + message
         if afterDelay {

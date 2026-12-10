@@ -201,28 +201,6 @@ class ExpenseStore: ObservableObject {
         }
         if unionMerge { base = Data("[]".utf8) }
         let merged = local.flatMap { l in LedgerMerge.threeWay(schema, base: base, local: l, remote: remote) }
-        // [v25.670] 使用者 12/10：匯入的 34 筆固定支出，一同步就被當成「別台刪掉的」又刪掉。
-        // 合併完會一次少掉這台 10 筆以上（別台刪的），或一次刪掉 iCloud 上 10 筆以上（這台刪的）：先不寫、inbox 留著，問使用者（SyncSafety）。
-        // 匯入、復原之後（兩邊合在一起）不會少，不用看
-        if !unionMerge, let r = merged {
-            let localIds: Set<String> = key == saveKey
-                ? Set(expenses.map { $0.id.uuidString })
-                : Set(incomes.map { $0.id.uuidString })
-            let resultIds = Set(r.array.compactMap { ($0 as? [String: Any])?["id"] as? String })
-            let lost = localIds.subtracting(resultIds).count
-            if lost >= SyncSafety.bulkLimit {
-                // 提示寫「只剩 N 筆（少了 lost 筆）」：N＝這台的減掉會被刪的
-                SyncSafety.shared.holdMergeDeletion(key: key, direction: .incoming,
-                                                    localCount: localIds.count, cloudCount: localIds.count - lost)
-                return false
-            }
-            if r.removed.count >= SyncSafety.bulkLimit {
-                SyncSafety.shared.holdMergeDeletion(key: key, direction: .outgoing,
-                                                    localCount: localIds.count, cloudCount: SyncSafety.itemCount(remote) ?? 0)
-                return false
-            }
-            SyncSafety.shared.clearMergeHolds(key)
-        }
         // 先把 UserDefaults 換成新的那份、再升 base、清 inbox（順序不能反）：CloudKit 佇列上的 modifyKV
         // 看到 inbox 清了、base＝雲端時，UserDefaults 一定已經是新的，才認得出手上那份是合併前讀的舊資料
         guard let r = merged, !r.equalsRemote else {
