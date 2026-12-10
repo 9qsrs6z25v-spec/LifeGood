@@ -89,6 +89,8 @@ struct MyCalendarView: View {
     @State private var addPersonalKind: PersonalEventKind?   // 新增我的會議 / 事務
     @State private var subAddKind: SubAddKind?               // 新增部屬任務 / 會議 / 報告
     @State private var previewCalendarItem: CalendarEventCard.Item?
+    /// [v25.668] 點開卡片的那一列是哪一天（重複的個人事件寫「這一次」用；跟 previewCalendarItem 一起設）
+    @State private var previewOccurrenceDay: Date?
     @State private var searchText = ""
     @State private var debouncedSearchText = ""
     @State private var showSubCompleted = false
@@ -249,7 +251,7 @@ struct MyCalendarView: View {
                     .appStores()
             }
             .sheet(item: $previewCalendarItem) { item in
-                CalendarEventCard(item: item)
+                CalendarEventCard(item: item, occurrenceDay: previewOccurrenceDay)
                     .appStores()
             }
             .sheet(item: $searchSharePayload) { payload in ShareSheet(items: payload.items).appStores() }
@@ -323,6 +325,8 @@ struct MyCalendarView: View {
         case .meeting(let subId, let meeting):
             openTarget = .meeting(subId: subId, meeting: meeting)
         case .personalEvent(let event):
+            // 靈動島的時間軸是今天的行程：這一次＝今天（卡片會再確認今天真的有這個事件）
+            previewOccurrenceDay = Date()
             previewCalendarItem = .personalEvent(event)
         }
     }
@@ -447,6 +451,8 @@ struct MyCalendarView: View {
         var wealthAccountId: UUID? = nil
         /// [財富 v4] 這一列自己的顏色（自動扣的卡費灰）；nil 用 type.color
         var tint: Color? = nil
+        /// [v25.668] 個人事件那一列：這一列是哪一天的（重複的事件點開卡片、匯出時寫「這一次」）
+        var occurrenceDay: Date? = nil
 
         enum EventType {
             case birthday, anniversary, meeting, task, milestone, appleCalendar
@@ -698,7 +704,8 @@ struct MyCalendarView: View {
                 detail: withNote,
                 personalEventId: pe.id,
                 isRecurring: pe.recurrence != .none,
-                hasReminder: pe.reminderMinutes >= 0
+                hasReminder: pe.reminderMinutes >= 0,
+                occurrenceDay: calendar.startOfDay(for: day)
             ))
         }
 
@@ -764,6 +771,7 @@ struct MyCalendarView: View {
         } else if let wid = ev.workoutId {
             openTarget = .workout(wid)
         } else {
+            previewOccurrenceDay = ev.occurrenceDay
             previewCalendarItem = cardItem(for: ev)
         }
     }
@@ -2608,8 +2616,12 @@ struct CalendarEventCard: View {
         let message: String
     }
 
-    init(item: Item) {
+    /// [v25.668] 從我的行事曆點進來的那一天（重複的個人事件寫「這一次」；搜尋等其他入口沒有＝nil，寫「第一次」）
+    private let occurrenceDay: Date?
+
+    init(item: Item, occurrenceDay: Date? = nil) {
         self.initialItem = item
+        self.occurrenceDay = occurrenceDay
     }
 
     /// [v25.536] 個人事件、里程碑一律讀 store 裡最新的那一份。
@@ -2716,7 +2728,6 @@ struct CalendarEventCard: View {
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                 }
-                .accessibilityLabel("匯出這個事件")
                 .disabled(isRemoved)
                 Button(editButtonTitle) { showEdit = true }.bold()
             }
@@ -2801,9 +2812,10 @@ struct CalendarEventCard: View {
         switch item {
         case .personalEvent(let e):
             var out: [(String, String)] = [("類型", e.kind.rawValue)]
-            out.append(("時間", e.durationMinutes > 0 ? Self.dtFmt.string(from: e.date) : Self.dFmt.string(from: e.date) + " 全日"))
+            let t = timeRow(e)
+            out.append((t.label, e.durationMinutes > 0 ? Self.dtFmt.string(from: t.start) : Self.dFmt.string(from: t.start) + " 全日"))
             if e.durationMinutes > 0 { out.append(("長度", "\(e.durationMinutes) 分鐘")) }
-            if e.recurrence != .none { out.append(("重複", Self.recurrenceText(e))) }
+            if e.recurrence != .none { out.append(("重複", recurrenceText(e))) }
             if !e.location.isEmpty { out.append(("地點", e.location)) }
             return out
         case .milestone(let m):
@@ -3042,18 +3054,33 @@ struct CalendarEventCard: View {
 
     // MARK: - [v25.668] 個人事件匯出（圖片、文字）
 
-    /// 「每週（到 2027/3/1）」：有重複結束日才加括號（卡片、匯出共用）
-    private static func recurrenceText(_ e: PersonalEvent) -> String {
-        guard let end = e.recurrenceEndDate else { return e.recurrence.rawValue }
-        return e.recurrence.rawValue + "（到 \(dShortFmt.string(from: end))）"
+    /// 重複的事件、點進來的那一天真的有這個事件（照最新的設定算：改過時間、重複也對）→ 那一次的開始時間；其餘 nil
+    private static func occurrenceStart(_ e: PersonalEvent, day: Date?) -> Date? {
+        guard e.recurrence != .none, let day, e.occurs(on: day) else { return nil }
+        return e.occurrenceDate(on: day)
+    }
+
+    /// 時間那一列（卡片、匯出共用）：不重複＝「時間」；重複的事件有點進來的那一天＝「這一次」，
+    /// 沒有（從搜尋打開、或那天已經沒有這個事件）＝「第一次」。收到的人才不會把第一次的日期當成這一次
+    private func timeRow(_ e: PersonalEvent) -> (label: String, start: Date) {
+        if let occ = Self.occurrenceStart(e, day: occurrenceDay) { return ("這一次", occ) }
+        return (e.recurrence == .none ? "時間" : "第一次", e.date)
+    }
+
+    /// 「每週（2026/9/3 起，到 2027/3/1）」：上面寫的是「這一次」時，第一次的日期寫在這裡；有結束日寫到哪天
+    private func recurrenceText(_ e: PersonalEvent) -> String {
+        var notes: [String] = []
+        if Self.occurrenceStart(e, day: occurrenceDay) != nil { notes.append("\(Self.dShortFmt.string(from: e.date)) 起") }
+        if let end = e.recurrenceEndDate { notes.append("到 \(Self.dShortFmt.string(from: end))") }
+        return notes.isEmpty ? e.recurrence.rawValue : e.recurrence.rawValue + "（" + notes.joined(separator: "，") + "）"
     }
 
     /// 文字版的時間：「2026/12/10 (四) 14:00 – 15:00」；跨日寫出結束那天；全日「2026/12/10 (四) 全日」
-    private static func timeRangeText(_ e: PersonalEvent) -> String {
-        guard e.durationMinutes > 0 else { return dFmt.string(from: e.date) + " 全日" }
-        let end = e.date.addingTimeInterval(TimeInterval(e.durationMinutes) * 60)
-        let sameDay = gregorian.isDate(e.date, inSameDayAs: end)
-        return dtFmt.string(from: e.date) + " – " + (sameDay ? hmFmt.string(from: end) : dtFmt.string(from: end))
+    private static func timeRangeText(_ e: PersonalEvent, start: Date) -> String {
+        guard e.durationMinutes > 0 else { return dFmt.string(from: start) + " 全日" }
+        let end = start.addingTimeInterval(TimeInterval(e.durationMinutes) * 60)
+        let sameDay = gregorian.isDate(start, inSameDayAs: end)
+        return dtFmt.string(from: start) + " – " + (sameDay ? hmFmt.string(from: end) : dtFmt.string(from: end))
     }
 
     /// 匯出圖片的內容：英雄卡＋詳細資訊＋備註（有寫才放）。不帶鉛筆、輸入框、空白提示、進場動畫
@@ -3149,9 +3176,10 @@ struct CalendarEventCard: View {
         var lines: [String] = []
         lines.append("\(e.kind == .meeting ? "👥" : "📋") \(e.kind.rawValue)｜\(titleText)")
         lines.append("━━━━━━━━━━━━━━")
-        lines.append("🕐 時間：" + Self.timeRangeText(e))
+        let t = timeRow(e)
+        lines.append("🕐 \(t.label)：" + Self.timeRangeText(e, start: t.start))
         if e.durationMinutes > 0 { lines.append("⏱ 長度：\(e.durationMinutes) 分鐘") }
-        if e.recurrence != .none { lines.append("🔁 重複：" + Self.recurrenceText(e)) }
+        if e.recurrence != .none { lines.append("🔁 重複：" + recurrenceText(e)) }
         let place = e.location.trimmingCharacters(in: .whitespacesAndNewlines)
         if !place.isEmpty { lines.append("📍 地點：\(place)") }
         let note = e.note.trimmingCharacters(in: .whitespacesAndNewlines)
