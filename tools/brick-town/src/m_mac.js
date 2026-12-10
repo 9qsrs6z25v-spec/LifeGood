@@ -177,11 +177,9 @@ function openBricks() {
 function openSettings() {
   const sw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(state.settings.sound), tid: 'sound-toggle' }, h('span', { class: 'tr' }), h('span', { text: state.settings.sound ? '聲音開著' : '聲音關著' }));
   sw.addEventListener('click', () => {
-    state.settings.sound = !state.settings.sound;
+    setSound(!state.settings.sound);
     sw.setAttribute('aria-checked', String(state.settings.sound));
     sw.lastChild.textContent = state.settings.sound ? '聲音開著' : '聲音關著';
-    if (state.settings.sound) { ensureAudio(); beep(SND.tick); }
-    scheduleSave();
   });
   const motions = h('div', { class: 'radios', role: 'radiogroup', 'aria-label': '減少動態效果' },
     [['auto', '跟系統一樣（預設）'], ['reduce', '減少'], ['normal', '正常']].map(([v, t]) => radioRow('motion', v, t, state.settings.motion === v, 'motion-' + v, val => { state.settings.motion = val; applyMotion(); scheduleSave(); })));

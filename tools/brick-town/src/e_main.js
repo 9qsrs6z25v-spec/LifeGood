@@ -317,6 +317,12 @@ const hooks = {
   fps,
   mapCellRect,
   audioState() { return actx ? actx.state : 'none'; },
+  // [12/11] 小遊戲音效（測試用）：聲音開關、現在的狀態、最近播出去的、把一個聲音畫進離線 AudioContext 量大小
+  setSound(on) { setSound(!!on); return state.settings.sound; },
+  sfxInfo() { return { sound: state.settings.sound, ctx: actx ? actx.state : 'none', roll: !!rollLoop, mute: sfxMute, count: sfxCount, log: sfxLog.slice(-80), names: Object.keys(SFX) }; },
+  sfxSuspend() { if (actx && actx.state === 'running') actx.suspend(); return actx ? actx.state : 'none'; },   // 測試用：假裝被系統暫停
+  miniSoundHints() { return Object.assign({}, MINI_SOUND_HINT); },
+  sfxRender(name, v, k) { return sfxRender(String(name), v == null ? 1 : Number(v), k); },
   reduceMotion,
   canSave() { return store.canSave(); },
   today,
@@ -512,10 +518,10 @@ function boot() {
   updateTarget();
   window.addEventListener('resize', onResize);
   window.addEventListener('pagehide', saveNow);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
-  const wake = () => { if (state.settings.sound) ensureAudio(); };
-  window.addEventListener('pointerdown', wake, { once: true });
-  window.addEventListener('keydown', wake, { once: true });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { saveNow(); sfxStopLoops(); } });
+  // 聲音開著才建立；每次碰畫面、按鍵都順便叫醒（iPhone 從背景回來、電腦睡醒會被暫停）
+  window.addEventListener('pointerdown', wakeAudio, { passive: true });
+  window.addEventListener('keydown', wakeAudio);
   if (document.fonts) {
     if (document.fonts.ready) document.fonts.ready.then(redrawSigns).catch(() => {});
     if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', redrawSigns);

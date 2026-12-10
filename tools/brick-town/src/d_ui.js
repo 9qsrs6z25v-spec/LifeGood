@@ -127,19 +127,40 @@ function tickFloats(dt) {
 }
 
 // ---------------- 聲音（預設關；開了才建立 AudioContext） ----------------
-let actx = null;
+// [12/11] 小遊戲音效：球瓶互撞、倒在地上、球滾在球道上、撞球互碰、碰邊框、進洞、投球機、揮棒、球棒打到球……
+// 全部用程式合成（白噪音＋濾波＋短音），不用音檔、不連網；跟提示音一樣只看〔設定 › 聲音〕，預設關。
+let actx = null, sfxBus = null, sfxNoise = null, sfxMute = 0, sfxSeq = 0, rollLoop = null, sfxCount = 0;
+const sfxLog = [];   // 真的播出去的（測試看；最多留 200 筆）；sfxCount 一直往上加（含滾動聲開始），測試比這個
 const SND = { brick: [[660, 0.08], [880, 0.08]], build: [[523, 0.09], [659, 0.09], [784, 0.16]], tick: [[440, 0.1]],
-  pins: [[196, 0.05], [165, 0.07], [147, 0.06]], strike: [[523, 0.07], [659, 0.07], [784, 0.07], [1047, 0.14]], bat: [[988, 0.04], [740, 0.05]] };
+  strike: [[523, 0.07], [659, 0.07], [784, 0.07], [1047, 0.14]] };
 function ensureAudio() {
   if (actx || !state.settings.sound) return;
   try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) actx = new AC(); } catch (e) { actx = null; }
+  if (actx) { try { sfxBus = sfxMakeBus(actx, actx.destination); sfxNoise = sfxNoiseBuf(actx); } catch (e) { sfxBus = null; sfxNoise = null; } }
 }
-function beep(seq) {
+// iPhone 從背景回來、電腦睡醒，聲音會被暫停：之後一碰畫面就叫醒（聲音關著不建立）
+function wakeAudio() {
   if (!state.settings.sound) return;
   ensureAudio();
-  if (!actx) return;
+  try { if (actx && actx.state !== 'running' && actx.state !== 'closed') actx.resume().catch(() => {}); } catch (e) { /* 聲音不影響遊戲 */ }
+}
+// 開關聲音（設定頁的開關；電腦版、手機版也用這一支）。關掉：滾動聲停、整個聲音暫停（不耗電；打開時再叫醒）
+function setSound(on) {
+  state.settings.sound = !!on;
+  if (state.settings.sound) { wakeAudio(); beep(SND.tick); }
+  else {
+    sfxStopLoops();
+    try { if (actx && actx.state === 'running') actx.suspend().catch(() => {}); } catch (e) { /* 聲音不影響遊戲 */ }
+  }
+  scheduleSave();
+}
+// 提示音（直接接喇叭，跟以前一樣大聲）。來電、Siri 這種被打斷的時候不排（不然接完一次全部響）
+function beep(seq) {
+  if (!state.settings.sound || sfxMute) return;
+  ensureAudio();
+  if (!actx || actx.state === 'interrupted' || actx.state === 'closed') return;
   try {
-    if (actx.state === 'suspended') actx.resume();
+    if (actx.state === 'suspended') actx.resume().catch(() => {});   // 剛打開聲音那一下：叫醒後照樣響
     let t = actx.currentTime + 0.01;
     for (const [f, d] of seq) {
       const o = actx.createOscillator(), g = actx.createGain();
@@ -152,6 +173,152 @@ function beep(seq) {
       t += d;
     }
   } catch (e) { /* 聲音不影響遊戲 */ }
+}
+// 白噪音一秒（固定亂數：每次聽起來一樣）
+function sfxNoiseBuf(ctx) {
+  const n = Math.floor(ctx.sampleRate), b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0);
+  let a = 0x2545F491;
+  for (let i = 0; i < n; i++) { a ^= a << 13; a ^= a >>> 17; a ^= a << 5; d[i] = ((a >>> 0) / 4294967296) * 2 - 1; }
+  return b;
+}
+// 小遊戲音效的整體大小（全壘打那一聲大約 0.43、球瓶喀一聲大約 0.17；提示音是 0.12）
+const SFX_VOL = 0.75;
+// 小遊戲音效的總線：軟限幅（tanh）。小聲的原樣過、很多聲音疊在一起（全倒、開球）才圓滑地壓住，不會破音；
+// 不用壓縮器：壓縮器會自己把整體調大，剛建立那一下又會變小聲（量到的大小跟實際玩的時候不一樣）
+function sfxMakeBus(ctx, dest) {
+  const g = ctx.createGain(), ws = ctx.createWaveShaper(), n = 1025, c = new Float32Array(n);
+  for (let i = 0; i < n; i++) c[i] = Math.tanh(2 * ((i / (n - 1)) * 2 - 1));
+  ws.curve = c;
+  g.gain.value = 0.5 * SFX_VOL;   // 曲線是 tanh(2x)，先乘 0.5：合起來是 tanh(SFX_VOL·x)，小聲的時候就是 SFX_VOL 倍
+  g.connect(ws); ws.connect(dest);
+  return g;
+}
+// 一小段濾過的噪音：f 濾波中心（f2：滑到哪）、q、dur 長度、gain 大小、type 濾波種類
+function sfxNoiseHit(X, t, o) {
+  const src = X.ctx.createBufferSource(), f = X.ctx.createBiquadFilter(), g = X.ctx.createGain(), dur = o.dur;
+  src.buffer = X.noise;
+  f.type = o.type || 'bandpass'; f.Q.value = o.q || 1;
+  f.frequency.setValueAtTime(o.f, t);
+  if (o.f2) f.frequency.exponentialRampToValueAtTime(o.f2, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, o.gain), t + (o.att || 0.002));
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f); f.connect(g); g.connect(X.out);
+  src.start(t, (X.seq * 0.137) % 0.7); src.stop(t + dur + 0.02);
+}
+// 一個短音：f（f2：滑到哪）、dur、gain、wave 波形
+function sfxTone(X, t, o) {
+  const os = X.ctx.createOscillator(), g = X.ctx.createGain(), dur = o.dur;
+  os.type = o.wave || 'sine';
+  os.frequency.setValueAtTime(o.f, t);
+  if (o.f2) os.frequency.exponentialRampToValueAtTime(o.f2, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, o.gain), t + (o.att || 0.003));
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  os.connect(g); g.connect(X.out);
+  os.start(t); os.stop(t + dur + 0.02);
+}
+// 每一種聲音的配方（v：0～1 大小；k：種類）。j 是每次一點點不一樣的音高（照順序算，不用亂數）
+const SFX = {
+  // 保齡球：球放到球道上、球撞球瓶、球瓶互撞（木頭喀）、倒在地上、球掉進溝、掉進後面的坑
+  release: (X, t) => { sfxTone(X, t, { f: 95, f2: 62, dur: 0.18, gain: 0.34 }); sfxNoiseHit(X, t, { type: 'lowpass', f: 520, dur: 0.09, gain: 0.2 }); },
+  ballpin: (X, t, v) => { sfxTone(X, t, { f: 150, f2: 92, dur: 0.13, gain: 0.3 * v }); sfxNoiseHit(X, t, { f: 1500, q: 2, dur: 0.1, gain: 0.5 * v }); sfxTone(X, t, { wave: 'triangle', f: 760, f2: 690, dur: 0.07, gain: 0.16 * v }); },
+  pin: (X, t, v, k, j) => { sfxNoiseHit(X, t, { f: 1700 + 900 * j, q: 3.2, dur: 0.075, gain: 0.62 * v }); sfxTone(X, t, { wave: 'triangle', f: 820 + 260 * j, f2: 740 + 220 * j, dur: 0.05, gain: 0.16 * v }); },
+  down: (X, t, v, k, j) => { sfxNoiseHit(X, t, { type: 'lowpass', f: 900 + 300 * j, q: 1.2, dur: 0.07, gain: 0.38 * v }); sfxTone(X, t, { wave: 'triangle', f: 400 + 80 * j, f2: 340, dur: 0.05, gain: 0.1 * v }); },
+  gutter: (X, t, v) => { sfxTone(X, t, { f: 170, f2: 110, dur: 0.1, gain: 0.26 * v }); sfxNoiseHit(X, t, { f: 720, q: 2.2, dur: 0.09, gain: 0.24 * v }); },
+  pinpit: (X, t, v) => SFX.pit(X, t, v),   // 球瓶掉進坑（跟球分開算密度，球的那一聲才不會被吃掉）
+  pit: (X, t, v) => { sfxNoiseHit(X, t, { type: 'lowpass', f: 320, dur: 0.22, gain: 0.3 * v }); sfxTone(X, t, { f: 72, f2: 45, dur: 0.24, gain: 0.3 * v }); },
+  // 撞球：球桿打到白球、球互碰（清脆）、碰邊框（悶）、進洞（咚＋滾一下）
+  cue: (X, t, v) => { sfxNoiseHit(X, t, { f: 2400, q: 2.5, dur: 0.035, gain: 0.12 + 0.26 * v }); sfxTone(X, t, { f: 1500, f2: 1150, dur: 0.03, gain: 0.04 + 0.07 * v }); },
+  click: (X, t, v, k, j) => { sfxNoiseHit(X, t, { f: 3900 + 700 * j, q: 4, dur: 0.035, gain: 0.6 * v }); sfxTone(X, t, { f: 2600 + 300 * j, f2: 2450 + 280 * j, dur: 0.045, gain: 0.18 * v }); },
+  rail: (X, t, v) => { sfxNoiseHit(X, t, { type: 'lowpass', f: 650, q: 0.8, dur: 0.08, gain: 0.36 * v }); sfxTone(X, t, { f: 175, f2: 135, dur: 0.07, gain: 0.16 * v }); },
+  pocket: (X, t) => { sfxTone(X, t, { f: 230, f2: 140, dur: 0.12, gain: 0.28 }); sfxNoiseHit(X, t + 0.08, { f: 950, q: 3, dur: 0.12, gain: 0.2 }); sfxTone(X, t + 0.1, { wave: 'triangle', f: 330, f2: 260, dur: 0.09, gain: 0.08 }); },
+  // 打擊練習：投球機（咚＋咻）、揮棒的風聲、球棒打到球（照打得好不好）、球撞牆、球落地、護網接住
+  machine: (X, t) => { sfxTone(X, t, { f: 115, f2: 70, dur: 0.11, gain: 0.3 }); sfxNoiseHit(X, t, { f: 320, f2: 1300, q: 1.4, dur: 0.18, gain: 0.2, att: 0.03 }); },
+  swing: (X, t) => { sfxNoiseHit(X, t, { f: 450, f2: 1700, q: 1.2, dur: 0.22, gain: 0.32, att: 0.06 }); },
+  crack: (X, t, v, k) => {
+    if (k === 'foul') { sfxNoiseHit(X, t, { f: 2600, q: 2, dur: 0.035, gain: 0.45 }); sfxTone(X, t, { f: 900, f2: 820, dur: 0.05, gain: 0.09 }); return; }
+    if (k === 'grounder') { sfxNoiseHit(X, t, { f: 1100, q: 1.5, dur: 0.05, gain: 0.5 }); sfxTone(X, t, { f: 380, f2: 330, dur: 0.08, gain: 0.18 }); return; }
+    const big = k === 'homer';
+    sfxNoiseHit(X, t, { type: 'highpass', f: big ? 1800 : 1500, q: 0.7, dur: big ? 0.055 : 0.045, gain: big ? 0.5 : 0.4 });
+    sfxTone(X, t, { wave: 'triangle', f: big ? 2100 : 1800, f2: big ? 1900 : 1650, dur: big ? 0.09 : 0.07, gain: big ? 0.16 : 0.12 });
+    sfxTone(X, t, { f: 520, f2: 470, dur: 0.12, gain: big ? 0.13 : 0.1 });
+  },
+  thud: (X, t, v) => { sfxNoiseHit(X, t, { type: 'lowpass', f: 480, dur: 0.09, gain: 0.32 * v }); sfxTone(X, t, { f: 125, f2: 88, dur: 0.09, gain: 0.2 * v }); },
+  bounce: (X, t, v) => { sfxTone(X, t, { f: 250, f2: 205, dur: 0.05, gain: 0.18 * v }); sfxNoiseHit(X, t, { type: 'lowpass', f: 1300, dur: 0.035, gain: 0.12 * v }); },
+  net: (X, t, v) => { sfxNoiseHit(X, t, { f: 620, q: 0.7, dur: 0.13, gain: 0.45 * v, att: 0.01 }); },
+};
+// 播一個聲音（聲音關著、快轉測試中都不播）。v 0～1；k 種類（例：打擊的 homer）；delay 晚幾秒（很密的時候排到下一個空檔）
+function sfx(name, v, k, delay) {
+  if (!state.settings.sound || sfxMute || !SFX[name]) return false;
+  ensureAudio();
+  if (!actx || !sfxBus || !sfxNoise) return false;
+  v = clamp(v == null ? 1 : v, 0.05, 1);
+  try {
+    // 聲音被暫停（iPhone 剛從背景回來、來電、Siri）：先叫醒，這一聲不排（排了會在叫醒那一刻全部一起響）
+    if (actx.state !== 'running') { if (actx.state === 'suspended') actx.resume().catch(() => {}); return false; }
+    const seq = ++sfxSeq, j = ((seq * 0.618034) % 1) - 0.5;
+    SFX[name]({ ctx: actx, out: sfxBus, noise: sfxNoise, seq }, actx.currentTime + 0.005 + clamp(delay || 0, 0, 0.2), v, k, j);
+    sfxCount++;
+    sfxLog.push({ n: name, v: Math.round(v * 100) / 100, k: k || null, d: Math.round((delay || 0) * 1000) });
+    if (sfxLog.length > 200) sfxLog.splice(0, sfxLog.length - 200);
+    return true;
+  } catch (e) { return false; }
+}
+// 保齡球滾在球道上的聲音：一段一直重播的低沉噪音，大小、悶不悶跟著球速；gut：掉在溝裡，聲音比較空
+// （sfxRollNodes／Set／Stop 也給 sfxRender 用：測試量到的就是遊戲裡這一套）
+function sfxRollNodes(ctx, out, noise, t) {
+  const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  src.buffer = noise; src.loop = true; f.type = 'lowpass'; f.frequency.value = 260; f.Q.value = 0.9;
+  g.gain.setValueAtTime(0.0001, t);
+  src.connect(f); f.connect(g); g.connect(out); src.start(t);
+  return { src, f, g, lv: -1, gut: null };
+}
+function sfxRollSet(R, t, level, gut) {
+  R.lv = level; R.gut = !!gut;
+  R.g.gain.setTargetAtTime((gut ? 0.3 : 0.26) * level, t, 0.05);
+  R.f.frequency.setTargetAtTime(gut ? 170 + 90 * level : 200 + 280 * level, t, 0.08);
+  R.f.Q.setTargetAtTime(gut ? 5 : 0.9, t, 0.05);
+}
+function sfxRollStop(R, t) { R.g.gain.setTargetAtTime(0.0001, t, 0.06); R.src.stop(t + 0.4); }
+// 每一格叫一次（level 0～1；0 慢慢收掉）
+function sfxRoll(level, gut) {
+  if (!state.settings.sound || sfxMute) level = 0;
+  if (!rollLoop && !(level > 0)) return;
+  if (!rollLoop) {
+    ensureAudio();
+    if (!actx || !sfxBus || !sfxNoise || actx.state !== 'running') return;
+    try { rollLoop = sfxRollNodes(actx, sfxBus, sfxNoise, actx.currentTime); sfxCount++; } catch (e) { rollLoop = null; return; }
+  }
+  try {
+    const t = actx.currentTime, R = rollLoop;
+    if (!(level > 0)) { rollLoop = null; sfxRollStop(R, t); return; }
+    level = clamp(level, 0, 1);
+    // 差不多一樣就不動（不然每秒排 60 個變化）
+    if (R.gut === !!gut && Math.abs(level - R.lv) < 0.03) return;
+    sfxRollSet(R, t, level, gut);
+  } catch (e) { rollLoop = null; }
+}
+function sfxStopLoops() { sfxRoll(0); }
+// 測試用：把一個聲音畫進離線的 AudioContext，回傳最大值、平均大小、聽得到的長度（秒）
+async function sfxRender(name, v, k) {
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OAC) return null;
+  const roll = name === 'roll', sec = roll ? 1.2 : 0.8, ctx = new OAC(1, Math.floor(44100 * sec), 44100);
+  const X = { ctx, out: sfxMakeBus(ctx, ctx.destination), noise: sfxNoiseBuf(ctx), seq: 1 };
+  if (roll) {
+    // 球道上滾 0.6 秒（level v）再收掉：用遊戲裡同一套（sfxRollNodes／Set／Stop）
+    const R = sfxRollNodes(ctx, X.out, X.noise, 0);
+    sfxRollSet(R, 0, clamp(v == null ? 1 : v, 0, 1), k === 'gut');
+    sfxRollStop(R, 0.6);
+  } else {
+    if (!SFX[name]) return null;
+    SFX[name](X, 0.01, clamp(v == null ? 1 : v, 0.05, 1), k, 0);
+  }
+  const buf = await ctx.startRendering(), d = buf.getChannelData(0);
+  let peak = 0, sum = 0, last = 0;
+  for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; sum += a * a; if (a > 0.003) last = i; }
+  return { peak, rms: Math.sqrt(sum / d.length), dur: last / 44100 };
 }
 
 // ---------------- 對話框 ----------------
@@ -712,11 +879,9 @@ function openSettings() {
     RATES.map(v => radioRow('rate', v, '每 ' + money(v) + ' 一塊' + (v === 500 ? '（預設）' : ''), v === R, 'rate-' + v, val => doAction('setRate', Number(val)))));
   const sw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(state.settings.sound), tid: 'sound-toggle' }, h('span', { class: 'tr' }), h('span', { text: state.settings.sound ? '聲音開著' : '聲音關著' }));
   sw.addEventListener('click', () => {
-    state.settings.sound = !state.settings.sound;
+    setSound(!state.settings.sound);
     sw.setAttribute('aria-checked', String(state.settings.sound));
     sw.lastChild.textContent = state.settings.sound ? '聲音開著' : '聲音關著';
-    if (state.settings.sound) { ensureAudio(); beep(SND.tick); }
-    scheduleSave();
   });
   const motions = h('div', { class: 'radios', role: 'radiogroup', 'aria-label': '減少動態效果' },
     [['auto', '跟系統一樣（預設）'], ['reduce', '減少'], ['normal', '正常']].map(([v, t]) => radioRow('motion', v, t, state.settings.motion === v, 'motion-' + v, val => { state.settings.motion = val; applyMotion(); scheduleSave(); })));

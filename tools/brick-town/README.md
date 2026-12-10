@@ -23,6 +23,7 @@ cd node && npm install          # three@0.149.0（只用 build/three.min.js 和 
 bash build.sh                   # → town.html
 python3 build_mac.py            # → mac_out/BrickTown.html，再複製到 LifeGoodMac/BrickTown.html
 node test/test_games.js         # 需要 Playwright＋Chromium
+node test/test_sound.js         # 小遊戲音效：預設關、每一種聲音離線量大小、快轉照數不出聲、背景／對話框時滾動聲停
 node test/test_zfight.js        # 重疊閃爍檢查（店裡 17 種 × 3 種大小、小鎮每一種店 1～3 級）；修的時候用 test/zfight_report.js 看分類
 ```
 
