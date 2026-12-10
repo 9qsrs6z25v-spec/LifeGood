@@ -477,7 +477,10 @@ struct ItemRow<Leading: View, Accessory: View>: View {
                             .font(.system(size: 11, weight: .semibold))
                     }
                     if let meta = d.meta, !meta.isEmpty {
+                        // [v25.671] 一行；先給右邊小字它要的寬度，標題放不下就跑馬燈
                         Text(meta).font(.system(size: 9)).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
                     }
                     Spacer(minLength: 4)
                 }
@@ -499,29 +502,33 @@ struct ItemRow<Leading: View, Accessory: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(.tertiarySystemFill))
                     .clipShape(RoundedRectangle(cornerRadius: 7))
-                HStack(spacing: 14) {
-                    if let label = d.actionLabel, let action = d.action {
-                        Button(action: action) {
-                            HStack(spacing: 4) {
-                                Text(label).font(.system(size: 10, weight: .bold))
-                                Image(systemName: "arrow.up.forward.app").font(.system(size: 10, weight: .bold))
+                // [v25.671] 沒有動作就不放這一列（空的 HStack 也會多佔一點高度）
+                if (d.actionLabel != nil && d.action != nil)
+                    || (d.secondaryActionLabel != nil && d.secondaryAction != nil) {
+                    HStack(spacing: 14) {
+                        if let label = d.actionLabel, let action = d.action {
+                            Button(action: action) {
+                                HStack(spacing: 4) {
+                                    Text(label).font(.system(size: 10, weight: .bold))
+                                    Image(systemName: "arrow.up.forward.app").font(.system(size: 10, weight: .bold))
+                                }
+                                .foregroundStyle(disclosureColor)
+                                .contentShape(Rectangle())
                             }
-                            .foregroundStyle(disclosureColor)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
-                    }
-                    // [v25.671] 第二顆動作（例：〔改開會時間〕）
-                    if let label = d.secondaryActionLabel, let action = d.secondaryAction {
-                        Button(action: action) {
-                            HStack(spacing: 4) {
-                                Text(label).font(.system(size: 10, weight: .bold))
-                                Image(systemName: "calendar").font(.system(size: 10, weight: .bold))
+                        // [v25.671] 第二顆動作（例：〔改開會時間〕）
+                        if let label = d.secondaryActionLabel, let action = d.secondaryAction {
+                            Button(action: action) {
+                                HStack(spacing: 4) {
+                                    Text(label).font(.system(size: 10, weight: .bold))
+                                    Image(systemName: "calendar").font(.system(size: 10, weight: .bold))
+                                }
+                                .foregroundStyle(disclosureColor)
+                                .contentShape(Rectangle())
                             }
-                            .foregroundStyle(disclosureColor)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }

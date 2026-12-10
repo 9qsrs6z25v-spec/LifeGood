@@ -202,6 +202,8 @@ struct CompletedEntry: Identifiable {
     let subtitle: String?
     let completedAt: Date?
     let due: Date?
+    /// [v25.671] 跨部屬的清單（我的行事曆、部屬總覽）寫是誰的；單一部屬的頁面不用填
+    var who: String? = nil
     let onTap: () -> Void
 }
 
@@ -418,18 +420,28 @@ struct CompletedCollapsibleCard: View {
         return f
     }()
 
-    /// 月份那一列的膠囊：幾筆、各類幾筆
+    private static func isLate(_ e: CompletedEntry) -> Bool {
+        completionTiming(completedAt: e.completedAt, due: e.due) == .overdue
+    }
+
+    /// 月份那一列的膠囊：幾筆、各類幾筆、逾期幾筆
     private func chips(_ g: MonthGroup) -> [ItemChip] {
         var out = [ItemChip(id: "n", text: "\(g.entries.count) 筆", color: .green)]
         for kind in [CompletedEntry.Kind.task, .report, .meeting] {
             let n = g.entries.filter { $0.kind == kind }.count
             if n > 0 { out.append(ItemChip(id: "k-\(kind.label)", text: "\(kind.label) \(n)", color: kind.color)) }
         }
+        let late = g.entries.filter { Self.isLate($0) }.count
+        if late > 0 { out.append(ItemChip(id: "late", text: "逾期 \(late)", color: .red)) }
         return out
     }
 
-    /// 收在月份底下的一筆：標題前面寫類別，右邊寫完成日；點標題看誰、完成時間、準不準時
+    /// 收在月份底下的一筆：標題前面寫類別，右邊寫誰的、完成日、有沒有逾期；點標題看完成時間、目標時間
     private func line(_ e: CompletedEntry) -> ItemDisclosure {
+        var meta: [String] = []
+        if let who = e.who, !who.isEmpty { meta.append(who) }
+        if let done = e.completedAt { meta.append(Self.dayFmt.string(from: done)) }
+        if Self.isLate(e) { meta.append("逾期") }
         var body: [String] = []
         if let sub = e.subtitle, !sub.isEmpty { body.append(sub) }
         if let done = e.completedAt {
@@ -441,7 +453,7 @@ struct CompletedCollapsibleCard: View {
         return ItemDisclosure(id: e.id.uuidString,
                               badge: e.kind.label,
                               title: e.title.isEmpty ? "未命名\(e.kind.label)" : e.title,
-                              meta: e.completedAt.map { Self.dayFmt.string(from: $0) },
+                              meta: meta.isEmpty ? nil : meta.joined(separator: "・"),
                               body: body.joined(separator: "\n"),
                               actionLabel: "打開這一項",
                               action: e.onTap)

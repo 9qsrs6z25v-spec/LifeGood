@@ -2152,7 +2152,7 @@ struct SettingsView: View {
             c.label + "：" + (c.snapshot.counts?.summary ?? "筆數不明")
         }
         return lines.joined(separator: "\n")
-            + "\n\n復原會把這台的資料換成那時候的樣子，也會同步到 iCloud。按下去之前，現在的資料會先另存一份，選錯了可以從〔復原之前〕回來。"
+            + "\n\n復原會把這台的資料換成那時候的樣子，也會同步到 iCloud。按下去之前，現在的資料會先另存一份，選錯了一天內可以從〔復原之前〕回來。"
     }
 
     /// 確認框：選的那一份、現在這台各幾筆

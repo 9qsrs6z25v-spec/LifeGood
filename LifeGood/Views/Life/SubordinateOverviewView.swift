@@ -832,20 +832,20 @@ struct SubordinateOverviewView: View {
             let who = sub.name.isEmpty ? "未命名" : sub.name
             for r in sub.weeklyReports where r.isCompleted {
                 out.append(CompletedEntry(id: r.id, kind: .report, title: r.topic,
-                                          subtitle: who, completedAt: r.completedAt, due: r.date,
+                                          subtitle: nil, completedAt: r.completedAt, due: r.date, who: who,
                                           onTap: { editTarget = .report(subId: sub.id, report: r) }))
             }
             for m in sub.meetings {
                 for item in m.allItems where item.isCompleted {
                     out.append(CompletedEntry(id: item.id, kind: .meeting, title: item.content,
-                                              subtitle: "\(who)・\(m.topic.isEmpty ? "會議" : m.topic)",
-                                              completedAt: item.completedAt, due: item.dueDate,
+                                              subtitle: m.topic.isEmpty ? "會議" : m.topic,
+                                              completedAt: item.completedAt, due: item.dueDate, who: who,
                                               onTap: { editTarget = .meeting(subId: sub.id, meeting: m) }))
                 }
             }
             for t in sub.tasks where t.isCompleted {
                 out.append(CompletedEntry(id: t.id, kind: .task, title: t.topic,
-                                          subtitle: who, completedAt: t.completedAt, due: t.dueDate,
+                                          subtitle: nil, completedAt: t.completedAt, due: t.dueDate, who: who,
                                           onTap: { editTarget = .task(subId: sub.id, task: t) }))
             }
         }

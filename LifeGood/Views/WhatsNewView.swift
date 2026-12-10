@@ -218,7 +218,7 @@ struct WhatsNewView: View {
                     .frame(width: 6, height: 6)
                     .padding(.top, 6)
             }
-            Text(parsed.body)
+            Text(NoteTag.rich(parsed.body))
                 .font(.footnote)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -240,6 +240,7 @@ enum NoteTag: String, CaseIterable {
     case feature = "功能"
     case repaired = "修復"
     case debug = "靜態除錯"
+    case adjusted = "調整"
 
     var title: String { rawValue }
 
@@ -250,7 +251,22 @@ enum NoteTag: String, CaseIterable {
         case .note:            return .blue
         case .beauty:          return .purple
         case .debug:           return .red
+        case .adjusted:        return .teal
         }
+    }
+
+    /// [v25.671] 紀錄裡用 ** 包起來的字畫成粗體（字串直接交給 Text 會把 ** 原樣印出來）。
+    /// 只認 **：整套 markdown 會把舊紀錄裡的「0~2 倍」這類寫法畫成刪除線。** 沒成對就整句原樣。
+    static func rich(_ s: String) -> AttributedString {
+        let parts = s.components(separatedBy: "**")
+        guard parts.count >= 3, parts.count % 2 == 1 else { return AttributedString(s) }
+        var out = AttributedString()
+        for (i, p) in parts.enumerated() {
+            var piece = AttributedString(p)
+            if i % 2 == 1 { piece.inlinePresentationIntent = .stronglyEmphasized }
+            out += piece
+        }
+        return out
     }
 
     /// 把「【新增】內容」拆成（標籤, 內容）。認不出來的前綴不硬拆，整句原樣顯示。

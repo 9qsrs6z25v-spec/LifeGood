@@ -440,7 +440,7 @@ struct ChangelogListView: View {
                 )
                 .frame(width: 7, height: 7)
                 .padding(.top, 5)
-            Text(note).font(.subheadline)
+            Text(NoteTag.rich(note)).font(.subheadline)
         }
     }
 

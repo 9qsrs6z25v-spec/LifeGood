@@ -1420,7 +1420,7 @@ struct SideRoleWorkspaceView: View {
                 // 照月份分組，一個月一列，收成「重大決議 N 項 ›」（共用的 ItemRow 摺疊，同公司組織）
                 let months = resolutionMonths(resolutions)
                 ForEach(Array(months.enumerated()), id: \.element.id) { idx, m in
-                    ItemRow(chips: [ItemChip(id: "n", text: "\(m.items.count) 則決議", color: .purple)],
+                    ItemRow(chips: resolutionMonthChips(m),
                             title: m.title,
                             disclosures: m.items.map { resolutionLine($0) },
                             disclosureLabel: "重大決議",
@@ -1471,6 +1471,31 @@ struct SideRoleWorkspaceView: View {
             }
         }
         return out
+    }
+
+    /// [v25.671] 月份那一列的膠囊：幾則決議，加上這個月出現過的分類、發起人（各列一次）。
+    /// 跟一張一張列的時候一樣，點分類或發起人就篩選，點第二次取消。
+    private func resolutionMonthChips(_ m: ResolutionMonth) -> [ItemChip] {
+        var chips = [ItemChip(id: "n", text: "\(m.items.count) 則決議", color: .purple)]
+        var seenCats = Set<String>()
+        for r in m.items {
+            for cat in r.categories where seenCats.insert(cat).inserted {
+                chips.append(ItemChip(id: "cat-\(cat)", text: cat,
+                                      color: sideRoleCategoryColor(cat),
+                                      isActive: filterCategory == cat,
+                                      onTap: { toggleCategoryFilter(cat) }))
+            }
+        }
+        var seenPeople = Set<String>()
+        for r in m.items {
+            let person = r.initiator.trimmingCharacters(in: .whitespaces)
+            guard !person.isEmpty, seenPeople.insert(person).inserted else { continue }
+            chips.append(ItemChip(id: "person-\(person)", text: person, color: .indigo,
+                                  leadingLabel: String(resolutionSchema.initiator.prefix(2)),
+                                  isActive: filterPerson == person,
+                                  onTap: { togglePersonFilter(person) }))
+        }
+        return chips
     }
 
     /// 收在月份底下的一則決議：前面寫流水號、右邊寫日期（和廠區）；點標題看內容，〔開啟這筆決議〕打開卡片

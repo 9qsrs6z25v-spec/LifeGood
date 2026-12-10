@@ -1493,7 +1493,7 @@ struct MyCalendarView: View {
         return ItemDisclosure(id: ctx.item.id.uuidString,
                               badge: ctx.item.dueDate.map { Self.subDayFmt.string(from: $0) },
                               title: ctx.item.content.isEmpty ? "未填內容" : ctx.item.content,
-                              meta: meeting.topic.isEmpty ? nil : meeting.topic,
+                              meta: "開會 " + Self.subDayFmt.string(from: ctx.sessionDate),
                               body: body.joined(separator: "\n"),
                               actionLabel: "打開這場會議",
                               action: { openTarget = .meeting(subId: sub.id, meeting: meeting) },
@@ -1515,20 +1515,20 @@ struct MyCalendarView: View {
             let who = sub.name.isEmpty ? "未命名" : sub.name
             for r in sub.weeklyReports where r.isCompleted {
                 out.append(CompletedEntry(id: r.id, kind: .report, title: r.topic,
-                                          subtitle: who, completedAt: r.completedAt, due: r.date,
+                                          subtitle: nil, completedAt: r.completedAt, due: r.date, who: who,
                                           onTap: { openTarget = .report(subId: sub.id, report: r) }))
             }
             for m in sub.meetings {
                 for item in m.allItems where item.isCompleted {
                     out.append(CompletedEntry(id: item.id, kind: .meeting, title: item.content,
-                                              subtitle: "\(who)・\(m.topic.isEmpty ? "會議" : m.topic)",
-                                              completedAt: item.completedAt, due: item.dueDate,
+                                              subtitle: m.topic.isEmpty ? "會議" : m.topic,
+                                              completedAt: item.completedAt, due: item.dueDate, who: who,
                                               onTap: { openTarget = .meeting(subId: sub.id, meeting: m) }))
                 }
             }
             for t in sub.tasks where t.isCompleted {
                 out.append(CompletedEntry(id: t.id, kind: .task, title: t.topic,
-                                          subtitle: who, completedAt: t.completedAt, due: t.dueDate,
+                                          subtitle: nil, completedAt: t.completedAt, due: t.dueDate, who: who,
                                           onTap: { openTarget = .task(subId: sub.id, task: t) }))
             }
         }
