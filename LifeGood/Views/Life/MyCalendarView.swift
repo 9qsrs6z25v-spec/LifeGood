@@ -2593,6 +2593,20 @@ struct CalendarEventCard: View {
     @State private var isEditingNote = false
     @State private var noteDraft = ""
     @FocusState private var noteFocused: Bool
+    /// [v25.668] 個人事件匯出（照部屬任務卡片 SubordinateItemCard 的寫法）：右上 ⤴〔匯出圖片〕〔匯出文字〕→
+    /// 先跳短提醒（點名會寫出哪幾樣），按〔分享〕才出圖／出字、開分享面板
+    @State private var shareAsk: EventShareAsk?
+    @State private var shareItem: CalendarSharePayload?
+    /// 出圖、存檔失敗的說明（做不出來時明白說，不默默沒反應）
+    @State private var exportError: String?
+
+    /// [v25.668] 分享前短提醒的內容（按下〔匯出圖片〕〔匯出文字〕那一刻用最新資料組好）
+    private struct EventShareAsk: Identifiable {
+        let id = UUID()
+        let isImage: Bool
+        let title: String
+        let message: String
+    }
 
     init(item: Item) {
         self.initialItem = item
@@ -2628,11 +2642,25 @@ struct CalendarEventCard: View {
         }
     }
 
+    // [v25.668] 固定西曆（同 v25.656 任務詳情卡）：手機設民國曆時，卡片和匯出的圖、文字不能印 115 年
+    private static let gregorian = Calendar(identifier: .gregorian)
     private static let dtFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d (E) HH:mm"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d (E) HH:mm"; return f
     }()
     private static let dFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d (E)"; return f
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d (E)"; return f
+    }()
+    /// 重複結束日「2027/3/1」（不帶星期，放在括號裡才不會兩層括號）
+    private static let dShortFmt: DateFormatter = {
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "yyyy/M/d"; return f
+    }()
+    /// 文字版的結束時間「15:00」
+    private static let hmFmt: DateFormatter = {
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "HH:mm"; return f
+    }()
+    /// 匯出圖片的檔名時間（固定西曆、不跟手機語系；檔名不放標題）
+    private static let stampFmt: DateFormatter = {
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd_HHmm"; return f
     }()
 
     var body: some View {
@@ -2654,6 +2682,22 @@ struct CalendarEventCard: View {
                 ToolbarItem(placement: .topBarTrailing) { trailingButton }
             }
             .sheet(isPresented: $showEdit) { editor.appStores() }
+            // [v25.668] 個人事件匯出：分享面板、分享前的短提醒、出圖失敗的說明
+            .sheet(item: $shareItem) { p in ShareSheet(items: p.items).appStores() }
+            .alert(shareAskTitle, isPresented: shareAskShown, presenting: shareAsk) { ask in
+                Button("取消", role: .cancel) { }
+                Button("分享") { confirmShareAsk(ask) }
+            } message: { ask in
+                Text(ask.message)
+            }
+            .alert("匯出圖片", isPresented: Binding(
+                get: { exportError != nil },
+                set: { if !$0 { exportError = nil } }
+            )) {
+                Button("好") { exportError = nil }
+            } message: {
+                Text(exportError ?? "")
+            }
             .onChange(of: isRemoved) { _, gone in
                 // 晚一點關：編輯頁還在往下收，同時關卡片會被系統擋掉
                 if gone { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { dismiss() } }
@@ -2663,7 +2707,20 @@ struct CalendarEventCard: View {
 
     @ViewBuilder private var trailingButton: some View {
         switch item {
-        case .personalEvent, .milestone:
+        case .personalEvent:
+            // [v25.668] 個人事件：〔編輯〕左邊多一顆分享鈕 ▸〔匯出圖片〕〔匯出文字〕（同部屬任務卡片、重大決議卡片）
+            HStack(spacing: 16) {
+                Menu {
+                    Button { shareAsk = makeShareAsk(isImage: true) } label: { Label("匯出圖片", systemImage: "photo") }
+                    Button { shareAsk = makeShareAsk(isImage: false) } label: { Label("匯出文字", systemImage: "text.alignleft") }
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel("匯出這個事件")
+                .disabled(isRemoved)
+                Button(editButtonTitle) { showEdit = true }.bold()
+            }
+        case .milestone:
             Button(editButtonTitle) { showEdit = true }.bold()
         default:
             EmptyView()
@@ -2746,7 +2803,7 @@ struct CalendarEventCard: View {
             var out: [(String, String)] = [("類型", e.kind.rawValue)]
             out.append(("時間", e.durationMinutes > 0 ? Self.dtFmt.string(from: e.date) : Self.dFmt.string(from: e.date) + " 全日"))
             if e.durationMinutes > 0 { out.append(("長度", "\(e.durationMinutes) 分鐘")) }
-            if e.recurrence != .none { out.append(("重複", e.recurrence.rawValue)) }
+            if e.recurrence != .none { out.append(("重複", Self.recurrenceText(e))) }
             if !e.location.isEmpty { out.append(("地點", e.location)) }
             return out
         case .milestone(let m):
@@ -2782,7 +2839,19 @@ struct CalendarEventCard: View {
 
     /// [v2] 從裸 icon + 標題文字，升級為依類型變色的漸層英雄卡（雙散景圓 + 頂部玻璃光澤），
     /// 對齊 StockDetailView／SubordinateDetailView 等其他「閃卡」詳情頁英雄卡規格。
+    /// [v25.668] 拆成本體（titleBlockContent，匯出圖片也用）＋畫面上的進場動畫
     private var titleBlock: some View {
+        titleBlockContent()
+            .opacity(cardAppeared ? 1 : 0)
+            .offset(y: cardAppeared ? 0 : 14)
+            .onAppear {
+                withAnimation(.spring(response: 0.50, dampingFraction: 0.78)) { cardAppeared = true }
+            }
+    }
+
+    /// 英雄卡本體（畫面、匯出圖片共用；匯出不帶進場動畫，ImageRenderer 才不會畫出一張透明的）。
+    /// forExport：標題不限兩行（圖片捲不動，長標題整段寫出來，不切成「…」）
+    private func titleBlockContent(forExport: Bool = false) -> some View {
         HStack(spacing: 14) {
             ZStack {
                 Circle()
@@ -2806,8 +2875,9 @@ struct CalendarEventCard: View {
                 Text(titleText)
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
+                    .lineLimit(forExport ? nil : 2)
+                    .minimumScaleFactor(forExport ? 1 : 0.85)
+                    .fixedSize(horizontal: false, vertical: forExport)
             }
             Spacer(minLength: 0)
         }
@@ -2816,11 +2886,6 @@ struct CalendarEventCard: View {
         // 走 runtimeColors；使用者在進階設定指定的顏色仍然優先。
         .heroCardShell(card: .calendarEvent,
                        runtimeColors: [heroGradientColors.top, heroGradientColors.bottom])
-        .opacity(cardAppeared ? 1 : 0)
-        .offset(y: cardAppeared ? 0 : 14)
-        .onAppear {
-            withAnimation(.spring(response: 0.50, dampingFraction: 0.78)) { cardAppeared = true }
-        }
     }
 
     /// [v3] infoCard／noteBlock 共用標頭，比照 PersonalEventEditor.editorSectionHeader 規格
@@ -2973,6 +3038,125 @@ struct CalendarEventCard: View {
         default:
             break
         }
+    }
+
+    // MARK: - [v25.668] 個人事件匯出（圖片、文字）
+
+    /// 「每週（到 2027/3/1）」：有重複結束日才加括號（卡片、匯出共用）
+    private static func recurrenceText(_ e: PersonalEvent) -> String {
+        guard let end = e.recurrenceEndDate else { return e.recurrence.rawValue }
+        return e.recurrence.rawValue + "（到 \(dShortFmt.string(from: end))）"
+    }
+
+    /// 文字版的時間：「2026/12/10 (四) 14:00 – 15:00」；跨日寫出結束那天；全日「2026/12/10 (四) 全日」
+    private static func timeRangeText(_ e: PersonalEvent) -> String {
+        guard e.durationMinutes > 0 else { return dFmt.string(from: e.date) + " 全日" }
+        let end = e.date.addingTimeInterval(TimeInterval(e.durationMinutes) * 60)
+        let sameDay = gregorian.isDate(e.date, inSameDayAs: end)
+        return dtFmt.string(from: e.date) + " – " + (sameDay ? hmFmt.string(from: end) : dtFmt.string(from: end))
+    }
+
+    /// 匯出圖片的內容：英雄卡＋詳細資訊＋備註（有寫才放）。不帶鉛筆、輸入框、空白提示、進場動畫
+    @ViewBuilder private var exportBody: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            titleBlockContent(forExport: true)
+            if !fields.isEmpty { infoCard }
+            let note = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !note.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    cardSectionHeader("備註", icon: "note.text", tint: Color(.systemGray2))
+                    Text(note)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                        .background(Color(.secondarySystemGroupedBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+            }
+        }
+    }
+
+    /// alert 的開關：有提醒就開、關掉就清（不在 body 裡現組 Binding）
+    private var shareAskShown: Binding<Bool> {
+        Binding(get: { shareAsk != nil },
+                set: { if !$0 { shareAsk = nil } })
+    }
+
+    /// alert 標題（收起那一瞬間 shareAsk 已清成 nil，標題也不閃成空的）
+    private var shareAskTitle: String {
+        shareAsk?.title ?? "要分享這一件嗎？"
+    }
+
+    /// 按下〔匯出圖片〕〔匯出文字〕那一刻，照最新的那一筆組提醒：點名會寫出哪幾樣（有填地點、備註才提）
+    private func makeShareAsk(isImage: Bool) -> EventShareAsk {
+        var parts: [String] = ["標題", "時間"]
+        if case .personalEvent(let e) = item {
+            if !e.location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("地點") }
+            if !e.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("備註") }
+        }
+        let head = parts.dropLast().joined(separator: "、")
+        let last = parts.last ?? ""
+        let list = head.isEmpty ? last : head + "和" + last
+        let message = (isImage ? "這張" : "這份") + "會寫出這件事的" + list + "。傳出去就收不回來了。"
+        return EventShareAsk(isImage: isImage, title: "要分享這一件嗎？", message: message)
+    }
+
+    /// 提醒按〔分享〕：等 alert 收完（下一個 runloop）再出圖／出字、開分享面板
+    private func confirmShareAsk(_ ask: EventShareAsk) {
+        let isImage = ask.isImage
+        DispatchQueue.main.async {
+            if isImage { shareJPG() } else { shareText() }
+        }
+    }
+
+    /// 把卡片畫成 JPG 開分享面板（同 SubordinateItemCard.shareJPG：寬度固定、一律淺色、量過大小再決定倍率、檢查不是空白）
+    @MainActor
+    private func shareJPG() {
+        guard case .personalEvent = item else { return }
+        let content = exportBody
+            .frame(width: 420)
+            .padding(20)
+            .background(Color(.systemGroupedBackground))
+            .environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: content)
+        var measured = CGSize.zero
+        renderer.render { size, _ in measured = size }
+        renderer.scale = ImageExportLimits.safeScale(for: measured)
+        guard let ui = renderer.uiImage, !ImageExportLimits.isBlank(ui),
+              let data = ui.jpegData(compressionQuality: 0.95) else {
+            exportError = "圖片做不出來，請再試一次；還是不行可以改用〔匯出文字〕。"
+            return
+        }
+        let name = "個人事件_\(Self.stampFmt.string(from: Date())).jpg"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try data.write(to: url)
+            shareItem = CalendarSharePayload(items: [url])
+        } catch {
+            exportError = "圖片存不起來，請再試一次。"
+        }
+    }
+
+    /// 文字版開分享面板（LINE、訊息可以直接貼）
+    private func shareText() {
+        guard let text = shareTextContent() else { return }
+        shareItem = CalendarSharePayload(items: [text])
+    }
+
+    /// 文字版：照部屬任務卡片的 Emoji 排版。提醒時間、有沒有同步 Apple 行事曆都不寫
+    private func shareTextContent() -> String? {
+        guard case .personalEvent(let e) = item else { return nil }
+        var lines: [String] = []
+        lines.append("\(e.kind == .meeting ? "👥" : "📋") \(e.kind.rawValue)｜\(titleText)")
+        lines.append("━━━━━━━━━━━━━━")
+        lines.append("🕐 時間：" + Self.timeRangeText(e))
+        if e.durationMinutes > 0 { lines.append("⏱ 長度：\(e.durationMinutes) 分鐘") }
+        if e.recurrence != .none { lines.append("🔁 重複：" + Self.recurrenceText(e)) }
+        let place = e.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !place.isEmpty { lines.append("📍 地點：\(place)") }
+        let note = e.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !note.isEmpty { lines.append(""); lines.append("💬 備註"); lines.append(note) }
+        return lines.joined(separator: "\n")
     }
 
     private func openInCalendarButton(_ date: Date) -> some View {
