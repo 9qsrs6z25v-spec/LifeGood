@@ -856,7 +856,19 @@ enum UnifiedImporter {
         decoder.dateDecodingStrategy = .iso8601
 
         if let payload = try? decoder.decode(UnifiedExport.self, from: data) {
-            return applyUnified(payload, mode: mode, expense: expense, finance: finance, life: life)
+            // [v25.669] 取代（含復原快照）：整份變空是這份檔案要的，三份資料的「整份突然變成 0 筆」存檔檢查這段期間不擋
+            guard mode == .replace else {
+                return applyUnified(payload, mode: mode, expense: expense, finance: finance, life: life)
+            }
+            var result = ImportResult()
+            expense.allowingEmptySave {
+                finance.allowingEmptySave {
+                    life.allowingEmptySave {
+                        result = applyUnified(payload, mode: mode, expense: expense, finance: finance, life: life)
+                    }
+                }
+            }
+            return result
         }
 
         // 舊版：純支出陣列
@@ -869,7 +881,7 @@ enum UnifiedImporter {
                 expense.expenses.append(contentsOf: add)
                 result.expenses = add.count
             case .replace:
-                expense.expenses = legacyExpenses
+                expense.allowingEmptySave { expense.expenses = legacyExpenses }   // [v25.669] 取代不擋
                 result.expenses = legacyExpenses.count
             }
             return result

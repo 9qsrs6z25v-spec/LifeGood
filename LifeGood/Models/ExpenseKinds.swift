@@ -603,8 +603,11 @@ final class ExpenseKindStore: ObservableObject {
     }
     /// 所有畫面問這個（book 一變就重建）
     private(set) var index: ExpenseKindIndex
+    /// [v25.669] 資料檔鎖著時建出來的（手機重開機還沒解鎖；DataGuard）：讀到的是空的，解鎖重讀之前不存
+    private var loadedWhileLocked = false
 
     private init() {
+        loadedWhileLocked = DataGuard.defaultsLocked
         let b = Self.readStored()
         book = b
         index = ExpenseKindIndex(book: b)
@@ -626,8 +629,20 @@ final class ExpenseKindStore: ObservableObject {
         return b
     }
 
+    /// [v25.669] 解鎖了（DataGuard.reloadStoresIfNeeded）：鎖著時建出來的這份重讀一次
+    func reloadIfLoadedLocked() {
+        guard loadedWhileLocked, !DataGuard.defaultsLocked else { return }
+        loadedWhileLocked = false
+        let b = Self.readStored()
+        if b != book {
+            book = b
+            NotificationCenter.default.post(name: .expenseKindsDidChange, object: nil)
+        }
+    }
+
     /// 寫進 UserDefaults、推 iCloud。**不碰 expenses**（不會引發記帳整包重寫）
     private func persist() {
+        if loadedWhileLocked { return }   // [v25.669] 鎖著時建出來的：不存（空的會蓋掉真的）
         if let d = try? JSONEncoder().encode(book) {
             UserDefaults.standard.set(d, forKey: ExpenseKindBook.syncKey)
         }

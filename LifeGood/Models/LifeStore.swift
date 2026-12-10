@@ -98,6 +98,13 @@ class LifeStore: ObservableObject {
     private var wealthFactsCache: (key: String, facts: WealthFacts)?
 
     private var isLoading = false
+    /// [v25.669] 這份是在資料檔鎖著的時候建出來的（手機重開機、還沒解鎖就被叫醒；DataGuard）：
+    /// 記憶體裡的空的不是真的空，解鎖重讀（reloadIfLoadedLocked）之前一律不存
+    private(set) var loadedWhileLocked = false
+    /// [v25.669] 上次讀進來、存下去時主要集合一共幾筆（「整份突然變成 0 筆」的存檔就擋：save()）
+    private var persistedItemCount = 0
+    /// [v25.669] 清除所有資料、取代匯入、復原快照：這段期間整份變空是使用者要的，不擋
+    private var allowEmptySave = false
     private let saveQueue = DispatchQueue(label: "com.lifegood.lifestore.save", qos: .utility)
     /// 記錄每個 key 上次成功套用到 @Published 屬性的原始 Data，供 load() 判斷是否真的有變更。
     /// reloadFromCloud() 只要有任一 owned key 命中就會整批呼叫 load()，但雲端這輪可能只改了
@@ -134,7 +141,25 @@ class LifeStore: ObservableObject {
         // [v25.568] CardVault 問「整份資料裡有沒有任何號碼密文」問這裡（有密文、這台沒金鑰時不准產生新金鑰：CardVault 規矩 2）。
         // 所有屬性都有預設值，這裡已經可以用 self；weak：store 不在了就當「有」（寧可擋下）
         CardVault.cipherProbe = { [weak self] in self?.hasAnyWealthCipher ?? true }
+        // [v25.669] 資料檔鎖著（手機重開機還沒解鎖）：讀到的全是空的，先記下來、不修補、不存；解鎖後重讀
+        loadedWhileLocked = DataGuard.defaultsLocked
+        if loadedWhileLocked { DataGuard.noteLockedLoad() }
         load()
+        if !loadedWhileLocked { runLoadRepairs() }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(reloadFromCloud),
+            name: .cloudSyncDidPullChanges,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    /// 讀進來之後的修補（init 一次；鎖著時建出來的那份等解鎖重讀之後才做）：有改才存
+    private func runLoadRepairs() {
         // 用 defer 重置，避免日後在中間加入 guard/return 導致 isLoading 卡死為 true（save() 永久停擺）
         isLoading = true
         defer { isLoading = false }
@@ -149,16 +174,31 @@ class LifeStore: ObservableObject {
         let didVault = migrateWealthSecrets(allowNewKey: false) > 0
         let didGrades = autoRelinkMissingGradeTitles()   // [v25.594] 刪掉又加回的職等接回去
         if didBackfill || didRepair || didMigrateEq || didSerial || didVault || didGrades { save() }
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(reloadFromCloud),
-            name: .cloudSyncDidPullChanges,
-            object: nil
-        )
     }
 
-    deinit {
-        NotificationCenter.default.removeObserver(self)
+    /// [v25.669] 解鎖了（DataGuard.reloadStoresIfNeeded）：鎖著時建出來的這份重讀一次，再補做修補。只做一次
+    func reloadIfLoadedLocked() {
+        guard loadedWhileLocked, !DataGuard.defaultsLocked else { return }
+        loadedWhileLocked = false
+        lastLoadedRawData.removeAll()
+        load()
+        runLoadRepairs()
+    }
+
+    /// [v25.669] 這段期間整份變空是使用者要的（清除所有資料、取代匯入、復原快照），存檔不擋
+    func allowingEmptySave(_ body: () -> Void) {
+        let was = allowEmptySave
+        allowEmptySave = true
+        body()
+        allowEmptySave = was
+    }
+
+    /// [v25.669] 主要集合一共幾筆（快照的筆數、「整份突然變成 0 筆」的判斷用；帳本類的那幾包不算）
+    var majorItemCount: Int {
+        familyMembers.count + milestones.count + relationships.count + pets.count + schedules.count
+            + subordinates.count + departments.count + gradeTitles.count + businessCards.count
+            + personalEvents.count + orgPeople.count + familyTasks.count + equipmentPool.count
+            + performanceBallots.count + workouts.count + companySites.count + tripPlans.count
     }
 
     @objc private func reloadFromCloud(_ note: Notification) {
@@ -8835,6 +8875,15 @@ class LifeStore: ObservableObject {
     // MARK: - 持久化
 
     private func save() {
+        // [v25.669] 鎖著時建出來的這份（記憶體是空的）：解鎖重讀之前一律不存，不然空的會整份寫回去蓋掉真的資料
+        if loadedWhileLocked { return }
+        // [v25.669] 整份突然變成 0 筆（原本 3 筆以上）：不寫。清除所有資料、取代匯入、復原快照走 allowingEmptySave
+        let itemCount = majorItemCount
+        if itemCount == 0 && persistedItemCount >= 3 && !allowEmptySave {
+            DataGuard.noteBlockedEmptySave("人生／職涯")
+            return
+        }
+        persistedItemCount = itemCount
         // 捕捉 struct 快照（值型別複製，安全傳入背景執行緒），避免主執行緒同步序列化 12 份資料
         let snap = (
             profile: profile, familyMembers: familyMembers, milestones: milestones,
@@ -8989,6 +9038,8 @@ class LifeStore: ObservableObject {
         if let es = lossyDecodeArray([EquipmentStatus].self, key: EquipmentStatus.syncKey, decoder: decoder) {
             equipmentStatus = es
         }
+        // [v25.669] 讀進來的就是存著的那份：之後整份變成 0 筆的存檔照這個數字擋
+        persistedItemCount = majorItemCount
     }
 
     /// 讀取 key 目前在 UserDefaults 的原始 Data；若與上次成功套用的內容完全相同則回傳 nil，
@@ -9039,6 +9090,9 @@ class LifeStore: ObservableObject {
     func clearAll() {
         isLoading = true
         defer { isLoading = false }
+        // [v25.669] 使用者按的「清除所有資料」：整份變空是要的，最後那次 save() 不擋
+        allowEmptySave = true
+        defer { allowEmptySave = false }
         // 清空前先刪除所有內嵌照片檔案，否則「清除所有資料」後照片仍留在磁碟／iCloud，
         // 使用者會誤以為資料已完全清除（對齊 deleteFamilyMember／deleteOrgPerson／
         // deleteBusinessCard 刪除單筆時的既有清理寫法）。

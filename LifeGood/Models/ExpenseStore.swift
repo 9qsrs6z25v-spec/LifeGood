@@ -18,21 +18,23 @@ class ExpenseStore: ObservableObject {
     private let incomeKey = "lifegood_incomes"
     private let currencyRatesKey = "lifegood_currency_rates"
     private var isLoading = false
+    /// [v25.669] 這份是在資料檔鎖著的時候建出來的（手機重開機、還沒解鎖就被叫醒；DataGuard）：解鎖重讀之前一律不存
+    private(set) var loadedWhileLocked = false
+    /// [v25.669] 上次讀進來、存下去時支出＋收入一共幾筆（「整份突然變成 0 筆」的存檔就擋：save()）
+    private var persistedItemCount = 0
+    /// [v25.669] 清除所有資料、取代匯入、復原快照：這段期間整份變空是使用者要的，不擋
+    private var allowEmptySave = false
     private let saveQueue = DispatchQueue(label: "com.lifegood.expensestore.save", qos: .utility)
     /// 記錄每個 key 上次成功套用到 @Published 屬性的原始 Data，供 load() 判斷是否真的有變更，
     /// 避免雲端這輪只改了其中一個 key 時，其餘資料仍用「完全相同」的內容重新賦值造成無謂重繪。
     private var lastLoadedRawData: [String: Data] = [:]
 
     init() {
+        // [v25.669] 資料檔鎖著（手機重開機還沒解鎖）：讀到的全是空的，先記下來、不補、不合併、不存；解鎖後重讀
+        loadedWhileLocked = DataGuard.defaultsLocked
+        if loadedWhileLocked { DataGuard.noteLockedLoad() }
         load()
-        backfillLoanEndDates()
-        // [v25.640 mac1] 上次 App 被關掉時留下、還沒合併的雲端收支（inbox）：先合併、再讀一次（judge_mac §O4-1-8；sim: NewDevice.restart）
-        if LedgerSyncState.shared.hasInbox(saveKey) || LedgerSyncState.shared.hasInbox(incomeKey) {
-            let ledgerExpensesMerged = ledgerMergeInbox(saveKey)
-            let ledgerIncomesMerged = ledgerMergeInbox(incomeKey)
-            load()
-            if ledgerExpensesMerged || ledgerIncomesMerged { save() }
-        }
+        if !loadedWhileLocked { runLoadRepairs() }
         #if DEBUG
         let ledgerGolden = LedgerMergeGolden.run()
         print("LedgerMerge 自我檢查 \(ledgerGolden.passed)/\(ledgerGolden.total) 通過")
@@ -98,6 +100,35 @@ class ExpenseStore: ObservableObject {
         save()
     }
 
+    /// 讀進來之後：補貸款結束日、把上次留下來還沒合併的雲端收支併進來（init 一次；鎖著時建出來的那份等解鎖重讀之後才做）
+    private func runLoadRepairs() {
+        backfillLoanEndDates()
+        // [v25.640 mac1] 上次 App 被關掉時留下、還沒合併的雲端收支（inbox）：先合併、再讀一次（judge_mac §O4-1-8；sim: NewDevice.restart）
+        if LedgerSyncState.shared.hasInbox(saveKey) || LedgerSyncState.shared.hasInbox(incomeKey) {
+            let ledgerExpensesMerged = ledgerMergeInbox(saveKey)
+            let ledgerIncomesMerged = ledgerMergeInbox(incomeKey)
+            load()
+            if ledgerExpensesMerged || ledgerIncomesMerged { save() }
+        }
+    }
+
+    /// [v25.669] 解鎖了（DataGuard.reloadStoresIfNeeded）：鎖著時建出來的這份重讀一次，再補做上面那些。只做一次
+    func reloadIfLoadedLocked() {
+        guard loadedWhileLocked, !DataGuard.defaultsLocked else { return }
+        loadedWhileLocked = false
+        lastLoadedRawData.removeAll()
+        if load() { modifyID = UUID() }
+        runLoadRepairs()
+    }
+
+    /// [v25.669] 這段期間整份變空是使用者要的（取代匯入、復原快照），存檔不擋
+    func allowingEmptySave(_ body: () -> Void) {
+        let was = allowEmptySave
+        allowEmptySave = true
+        body()
+        allowEmptySave = was
+    }
+
     @objc private func reloadFromCloud(_ note: Notification) {
         // userInfo["keys"] 是這次雲端拉取實際變更的 key；若有帶入且與本 Store 無關（例如
         // 只有 FinanceStore/LifeStore 的資料變更），就跳過整批重載，避免圖表等畫面無謂重繪。
@@ -134,6 +165,22 @@ class ExpenseStore: ObservableObject {
     ///（寫 UserDefaults＋pushAll；推送時雲端＝base）。不在這裡 save()：另一個鍵的雲端原 bytes 還沒讀進記憶體。
     private func ledgerMergeInbox(_ key: String) -> Bool {
         guard let schema = LedgerMerge.schema(for: key), let remote = LedgerSyncState.shared.inbox(key) else { return false }
+        // [v25.669] iCloud 這份把這台有帳的整份清空（或只剩一點點）：三方合併會把它當成「每一筆都被別台刪了」。
+        // 先不合併、inbox 留著（收支先不推），問使用者（SyncSafety）。剛匯入、剛復原快照：這台為準，
+        // iCloud 那份當 base、inbox 清掉，下一輪把這台的推上去蓋掉空的
+        let localNow: Data? = key == saveKey ? (try? JSONEncoder().encode(expenses)) : (try? JSONEncoder().encode(incomes))
+        switch SyncSafety.shared.checkIncoming(key: key, incoming: remote, local: localNow) {
+        case .apply:
+            break
+        case .hold:
+            return false
+        case .keepLocal:
+            LedgerSyncState.shared.setBase(key, remote)
+            LedgerSyncState.shared.clearInbox(key, ifEqual: remote)
+            CloudKitManager.shared.ledgerResetDefer(key)
+            CloudSyncManager.shared.pushAll()
+            return false
+        }
         saveQueue.sync {}                                   // 排隊中的舊快照先寫完（記憶體比 UserDefaults 新）
         let base = LedgerSyncState.shared.base(key)
         let local: Data? = key == saveKey ? (try? JSONEncoder().encode(expenses)) : (try? JSONEncoder().encode(incomes))
@@ -942,6 +989,15 @@ class ExpenseStore: ObservableObject {
     // MARK: - 持久化
 
     private func save() {
+        // [v25.669] 鎖著時建出來的這份（記憶體是空的）：解鎖重讀之前一律不存，不然空的會整份寫回去蓋掉真的帳
+        if loadedWhileLocked { return }
+        // [v25.669] 支出＋收入整份突然變成 0 筆（原本 3 筆以上）：不寫。清除所有資料、取代匯入、復原快照放行
+        let itemCount = expenses.count + incomes.count
+        if itemCount == 0 && persistedItemCount >= 3 && !allowEmptySave {
+            DataGuard.noteBlockedEmptySave("記帳")
+            return
+        }
+        persistedItemCount = itemCount
         modifyID = UUID()
         let expSnap = expenses
         let incSnap = incomes
@@ -1000,6 +1056,8 @@ class ExpenseStore: ObservableObject {
     }
 
     private func saveCurrencyRates() {
+        // [v25.669] 鎖著時建出來的這份：不存（同 save）
+        if loadedWhileLocked { return }
         let snap = currencyRates
         let key = currencyRatesKey
         // 使用 pushAll() 而非 push(key:)，統一走 2 秒防抖，
@@ -1034,6 +1092,8 @@ class ExpenseStore: ObservableObject {
         if let v = lossyDecodeArray([Expense].self, key: saveKey, decoder: decoder) { expenses = v; changed = true }
         if let v = lossyDecodeArray([Income].self, key: incomeKey, decoder: decoder) { incomes = v; changed = true }
         if let v = lossyDecodeArray([CurrencyRate].self, key: currencyRatesKey, decoder: decoder) { currencyRates = v; changed = true }
+        // [v25.669] 讀進來的就是存著的那份：之後整份變成 0 筆的存檔照這個數字擋
+        persistedItemCount = expenses.count + incomes.count
         return changed
     }
 
@@ -1140,7 +1200,8 @@ class ExpenseStore: ObservableObject {
         incomes.removeAll()
         currencyRates.removeAll()
         isLoading = false
-        save()
+        // [v25.669] 使用者按的「清除所有資料」：整份變空是要的，這次存檔不擋
+        allowingEmptySave { save() }
         saveCurrencyRates()
         // [v25.615] 細項那一包一起清（寫一包空的推上去）
         ExpenseKindStore.shared.clearAll()

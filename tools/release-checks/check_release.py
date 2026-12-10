@@ -14,6 +14,7 @@
  8. [12/7] 改到的 .swift 宣告的型別／全域常數，同一個 target 裡別的檔案沒有同名的（private、fileprivate 不算）
  9. [12/7] 只在 iOS target 的檔案新增的行不准 import AppKit；只在 Mac target 的不准 import UIKit
 --pbx-files：這版有新增檔案，project.pbxproj 可以多「加檔案」那幾種行（PBXBuildFile、PBXFileReference、清單裡的一行），但不准刪別的行
+--new-keys 鍵1,鍵2：這版刻意新增的 life_*_vN／lifegood_*_vN 鍵（只存這台、不同步的也要寫出來；12/10 加）。放在 --allow 前面
 """
 import os
 import re
@@ -158,6 +159,11 @@ def main():
     base = args[0]
     pbx_files = '--pbx-files' in args
     args = [a for a in args if a != '--pbx-files']
+    new_keys_ok = set()
+    if '--new-keys' in args:
+        i = args.index('--new-keys')
+        new_keys_ok = set(filter(None, args[i + 1].split(','))) if i + 1 < len(args) else set()
+        args = args[:i] + args[i + 2:]
     extra = set(args[args.index('--allow') + 1:]) if '--allow' in args else set()
 
     # 1. 改到的檔案
@@ -253,7 +259,8 @@ def main():
     kin = [(f, w) for f, l in added for w in KIN if w in l]
     check('6 added lines: no kinship words', not kin, kin[:5])
     keys = sorted({(f, m) for f, l in added for m in re.findall(r'(?:lifegood|life)_[a-z0-9_]+_v\d+', l)})
-    new_keys = [(f, m) for f, m in keys if subprocess.run(['git', 'grep', '-q', '-F', m, base, '--', '.'], cwd=ROOT).returncode != 0]
+    new_keys = [(f, m) for f, m in keys if m not in new_keys_ok
+                and subprocess.run(['git', 'grep', '-q', '-F', m, base, '--', '.'], cwd=ROOT).returncode != 0]
     check('6 added lines: no storage / sync keys the last release did not have', not new_keys, new_keys[:5])
     suite = [(f, l.strip()[:80]) for f, l in added if f.endswith('.swift') and 'UserDefaults(suiteName' in l]
     check('6 added lines: no App Group UserDefaults', not suite, suite[:5])

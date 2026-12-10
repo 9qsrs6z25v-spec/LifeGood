@@ -14,12 +14,21 @@ class FinanceStore: ObservableObject {
     private let vehicleKey = "lifegood_vehicles"
     private let reKey = "lifegood_realestates"
     private var isLoading = false
+    /// [v25.669] 這份是在資料檔鎖著的時候建出來的（手機重開機、還沒解鎖就被叫醒；DataGuard）：解鎖重讀之前一律不存
+    private(set) var loadedWhileLocked = false
+    /// [v25.669] 上次讀進來、存下去時四類一共幾筆（「整份突然變成 0 筆」的存檔就擋：canSave()）
+    private var persistedItemCount = 0
+    /// [v25.669] 清除所有資料、取代匯入、復原快照：這段期間整份變空是使用者要的，不擋
+    private var allowEmptySave = false
     private let saveQueue = DispatchQueue(label: "com.lifegood.financestore.save", qos: .utility)
     /// 記錄每個 key 上次成功套用到 @Published 屬性的原始 Data，供 load() 判斷是否真的有變更，
     /// 避免雲端這輪只改了其中一個 key 時，其餘資料仍用「完全相同」的內容重新賦值造成無謂重繪。
     private var lastLoadedRawData: [String: Data] = [:]
 
     init() {
+        // [v25.669] 資料檔鎖著（手機重開機還沒解鎖）：讀到的全是空的，先記下來、不存；解鎖後重讀
+        loadedWhileLocked = DataGuard.defaultsLocked
+        if loadedWhileLocked { DataGuard.noteLockedLoad() }
         load()
         NotificationCenter.default.addObserver(
             self,
@@ -42,6 +51,37 @@ class FinanceStore: ObservableObject {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    /// [v25.669] 解鎖了（DataGuard.reloadStoresIfNeeded）：鎖著時建出來的這份重讀一次。只做一次
+    func reloadIfLoadedLocked() {
+        guard loadedWhileLocked, !DataGuard.defaultsLocked else { return }
+        loadedWhileLocked = false
+        lastLoadedRawData.removeAll()
+        load()
+    }
+
+    /// [v25.669] 這段期間整份變空是使用者要的（清除所有資料、取代匯入、復原快照），存檔不擋
+    func allowingEmptySave(_ body: () -> Void) {
+        let was = allowEmptySave
+        allowEmptySave = true
+        body()
+        allowEmptySave = was
+    }
+
+    /// [v25.669] 四類一共幾筆
+    private var itemCount: Int { insurances.count + stocks.count + vehicles.count + realEstates.count }
+
+    /// [v25.669] 存得下去嗎：鎖著時建出來的這份不存；四類整份突然變成 0 筆（原本 3 筆以上）也不存
+    private func canSave() -> Bool {
+        if loadedWhileLocked { return false }
+        let n = itemCount
+        if n == 0 && persistedItemCount >= 3 && !allowEmptySave {
+            DataGuard.noteBlockedEmptySave("理財")
+            return false
+        }
+        persistedItemCount = n
+        return true
     }
 
     @objc private func reloadFromCloud(_ note: Notification) {
@@ -184,6 +224,7 @@ class FinanceStore: ObservableObject {
     // MARK: - 持久化
 
     private func saveInsurances() {
+        guard canSave() else { return }   // [v25.669]
         let snap = insurances; let key = insKey
         // 使用 pushAll() 統一走 2 秒防抖，避免連續編輯時繞過節流直接打 CloudKit
         saveQueue.async {
@@ -193,6 +234,7 @@ class FinanceStore: ObservableObject {
     }
 
     private func saveStocks() {
+        guard canSave() else { return }   // [v25.669]
         let snap = stocks; let key = stockKey
         saveQueue.async {
             if let d = try? JSONEncoder().encode(snap) { UserDefaults.standard.set(d, forKey: key) }
@@ -201,6 +243,7 @@ class FinanceStore: ObservableObject {
     }
 
     private func saveVehicles() {
+        guard canSave() else { return }   // [v25.669]
         let snap = vehicles; let key = vehicleKey
         saveQueue.async {
             if let d = try? JSONEncoder().encode(snap) { UserDefaults.standard.set(d, forKey: key) }
@@ -209,6 +252,7 @@ class FinanceStore: ObservableObject {
     }
 
     private func saveRealEstates() {
+        guard canSave() else { return }   // [v25.669]
         let snap = realEstates; let key = reKey
         saveQueue.async {
             if let d = try? JSONEncoder().encode(snap) { UserDefaults.standard.set(d, forKey: key) }
@@ -226,6 +270,8 @@ class FinanceStore: ObservableObject {
         if let v = lossyDecodeArray([Stock].self, key: stockKey, decoder: decoder) { stocks = v }
         if let v = lossyDecodeArray([Vehicle].self, key: vehicleKey, decoder: decoder) { vehicles = v }
         if let v = lossyDecodeArray([RealEstate].self, key: reKey, decoder: decoder) { realEstates = v }
+        // [v25.669] 讀進來的就是存著的那份：之後整份變成 0 筆的存檔照這個數字擋
+        persistedItemCount = itemCount
     }
 
     /// 讀取 key 目前在 UserDefaults 的原始 Data；若與上次成功套用的內容完全相同則回傳 nil，
@@ -267,10 +313,13 @@ class FinanceStore: ObservableObject {
         vehicles.removeAll()
         realEstates.removeAll()
         isLoading = false
-        saveInsurances()
-        saveStocks()
-        saveVehicles()
-        saveRealEstates()
+        // [v25.669] 使用者按的「清除所有資料」：整份變空是要的，這四次存檔不擋
+        allowingEmptySave {
+            saveInsurances()
+            saveStocks()
+            saveVehicles()
+            saveRealEstates()
+        }
         // [v25.622] 水電度數那一包也清（寫一包空的推上去）
         UtilityReadingStore.shared.clearAll()
     }

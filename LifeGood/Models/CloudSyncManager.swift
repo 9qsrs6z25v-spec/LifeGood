@@ -113,10 +113,29 @@ final class CloudSyncManager: ObservableObject {
     @Published var isEnabled: Bool {
         didSet {
             isEnabledLock.lock(); _isEnabledThreadSafe = isEnabled; isEnabledLock.unlock()
+            // [v25.669] 解鎖後重讀開關（reloadSettingsIfLoadedLocked）：只是把存著的值讀回來，不寫回、不開始第一次同步
+            if reloadingSettings { return }
             UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
             if isEnabled {
                 beginInitialSync()
             }
+        }
+    }
+
+    /// [v25.669] 開關是在資料檔鎖著時讀的（手機重開機還沒解鎖：讀到 false，這一整個 App 行程都當作沒開同步）
+    private var settingsLoadedLocked = false
+    /// [v25.669] 重讀開關中：isEnabled 的 didSet 不寫回、不開始第一次同步
+    private var reloadingSettings = false
+
+    /// [v25.669] 解鎖了（DataGuard.reloadStoresIfNeeded）：鎖著時讀的開關、上次同步時間重讀一次
+    func reloadSettingsIfLoadedLocked() {
+        guard settingsLoadedLocked, !DataGuard.defaultsLocked else { return }
+        settingsLoadedLocked = false
+        reloadingSettings = true
+        isEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+        reloadingSettings = false
+        if let date = UserDefaults.standard.object(forKey: Self.lastSyncKey) as? Date {
+            lastSyncDate = date
         }
     }
 
@@ -195,6 +214,7 @@ final class CloudSyncManager: ObservableObject {
     // MARK: - Init
 
     private init() {
+        self.settingsLoadedLocked = DataGuard.defaultsLocked   // [v25.669]
         self.isEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
         if let date = UserDefaults.standard.object(forKey: Self.lastSyncKey) as? Date {
             self.lastSyncDate = date
@@ -758,5 +778,289 @@ enum AppPreferenceSync {
             d.set(v, forKey: k)
         }
         HeroStyleStore.shared.invalidate()
+    }
+}
+
+// MARK: - [v25.669] iCloud 先停下來：一類資料整份突然變空（或只剩一點點）
+
+/// 一類資料（一個同步的鍵）被擋下來、等使用者決定
+struct SyncHold: Codable, Identifiable, Equatable {
+    enum Direction: String, Codable {
+        /// iCloud 送來的那份把這台有資料的整份清空
+        case incoming
+        /// 這台要推的那份把 iCloud 上有資料的整份清空
+        case outgoing
+    }
+    let key: String
+    let direction: Direction
+    /// 這台現在幾筆
+    let localCount: Int
+    /// incoming：iCloud 送來的那份幾筆；outgoing：上次跟 iCloud 對齊時幾筆
+    let cloudCount: Int
+    let at: Date
+    var id: String { direction.rawValue + "|" + key }
+}
+
+/// 使用者 12/10 回報：開 App、點小工具時資料整份被清空，匯入備份後另一台也還是空的。
+/// 一台手機變空之後，它推上 iCloud 的空陣列會被每一台照單全收（收支的三方合併也把它當成「每一筆都被刪了」）。
+/// 這裡記住每一類上次跟 iCloud 對齊時幾筆；推、拉之前看一下，整份突然變空就先不推、不套用，問使用者。
+/// 只存在這台的 UserDefaults（不同步）。CloudKitManager 的佇列、主執行緒都會叫：狀態用鎖保護，畫面讀 holds
+final class SyncSafety: ObservableObject {
+    static let shared = SyncSafety()
+
+    /// 等使用者決定的（主執行緒）
+    @Published private(set) var holds: [SyncHold] = []
+    /// 這次開 App 先不要再問（按了〔先不要〕；設定頁的「處理」會打開）
+    @Published private(set) var snoozed = false
+
+    private let lock = NSLock()
+    private var loaded = false
+    private var holdsMirror: [SyncHold] = []
+    /// 每一類上次跟 iCloud 對齊時幾筆（推成功、拉下來寫進去之後記）
+    private var counts: [String: Int] = [:]
+    /// 使用者說「我真的刪掉了」：這幾類下一次推空的不擋
+    private var allowedEmptyPush: Set<String> = []
+    /// 剛匯入、剛復原快照、剛按清除所有資料：這段時間這台為準（不擋、不問；收到空的就推這台的上去）
+    private var trustLocalUntil: Date?
+
+    private static let holdsKey = "lifegood_sync_holds_v1"
+    private static let countsKey = "lifegood_kv_counts_v1"
+
+    /// 會看的那幾類（有一筆一筆資料的；設定、匯率、歷史紀錄、帳本類那幾包不看）
+    static let guardedKeys: Set<String> = [
+        "lifegood_expenses", "lifegood_incomes",
+        "lifegood_insurances", "lifegood_stocks", "lifegood_vehicles", "lifegood_realestates",
+        "life_family", "life_milestones", "life_relationships", "life_pets", "life_schedules",
+        "life_subordinates", "life_departments", "life_grade_titles", "life_business_cards",
+        "life_personal_events", "life_org_people", "life_family_tasks", "life_equipment_pool",
+        "life_performance_ballots", "life_workouts", "life_company_sites", "life_trip_plans"
+    ]
+
+    /// 提示裡的名字
+    static func label(_ key: String) -> String {
+        switch key {
+        case "lifegood_expenses": return "支出"
+        case "lifegood_incomes": return "收入"
+        case "lifegood_insurances": return "儲蓄險"
+        case "lifegood_stocks": return "股票"
+        case "lifegood_vehicles": return "汽車"
+        case "lifegood_realestates": return "房地產"
+        case "life_family": return "家人"
+        case "life_milestones": return "里程碑"
+        case "life_relationships": return "人脈"
+        case "life_pets": return "寵物"
+        case "life_schedules": return "行程表"
+        case "life_subordinates": return "部屬"
+        case "life_departments": return "部門"
+        case "life_grade_titles": return "職等"
+        case "life_business_cards": return "名片"
+        case "life_personal_events": return "個人事件"
+        case "life_org_people": return "組織人員"
+        case "life_family_tasks": return "家庭待辦"
+        case "life_equipment_pool": return "機台"
+        case "life_performance_ballots": return "互評"
+        case "life_workouts": return "運動"
+        case "life_company_sites": return "公司地點"
+        case "life_trip_plans": return "旅遊規劃"
+        default: return "資料"
+        }
+    }
+
+    private init() {}
+
+    /// 鎖內呼叫：第一次用到才讀（資料檔鎖著時不讀，也不會寫）
+    private func loadIfNeededLocked() {
+        guard !loaded, !DataGuard.defaultsLocked else { return }
+        loaded = true
+        let d = UserDefaults.standard
+        if let data = d.data(forKey: Self.holdsKey),
+           let h = try? JSONDecoder().decode([SyncHold].self, from: data) {
+            holdsMirror = h
+        }
+        counts = (d.dictionary(forKey: Self.countsKey) as? [String: Int]) ?? [:]
+    }
+
+    /// App 打開時叫一次（主執行緒）：上次沒決定的再問
+    func start() {
+        lock.lock()
+        loadIfNeededLocked()
+        let h = holdsMirror
+        lock.unlock()
+        holds = h
+    }
+
+    // MARK: 算幾筆
+
+    /// 一份資料幾筆：陣列＝幾個；物件＝最上層每個陣列加起來；看不懂＝nil（不判斷）
+    static func itemCount(_ data: Data?) -> Int? {
+        guard let data, let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
+        if let a = obj as? [Any] { return a.count }
+        if let d = obj as? [String: Any] {
+            return d.values.reduce(0) { $0 + (($1 as? [Any])?.count ?? 0) }
+        }
+        return nil
+    }
+
+    /// 整份突然變空：原本 3 筆以上變成 0 筆，或原本 30 筆以上只剩不到一成
+    static func isDrastic(from old: Int, to new: Int) -> Bool {
+        (old >= 3 && new == 0) || (old >= 30 && new * 10 < old)
+    }
+
+    // MARK: 推、拉之前問（CloudKitManager、ExpenseStore 叫；任何執行緒）
+
+    enum IncomingDecision {
+        /// 照舊寫進這台
+        case apply
+        /// 先不寫，等使用者決定
+        case hold
+        /// 剛匯入／剛復原：這台為準，不寫、把這台的推上去
+        case keepLocal
+    }
+
+    /// iCloud 送來的這份會不會把這台有資料的整份清空
+    func checkIncoming(key: String, incoming: Data, local: Data?) -> IncomingDecision {
+        guard Self.guardedKeys.contains(key),
+              let lc = Self.itemCount(local), let ic = Self.itemCount(incoming),
+              Self.isDrastic(from: lc, to: ic) else { return .apply }
+        lock.lock()
+        loadIfNeededLocked()
+        if let until = trustLocalUntil, until > Date() {
+            lock.unlock()
+            return .keepLocal
+        }
+        addHoldLocked(SyncHold(key: key, direction: .incoming, localCount: lc, cloudCount: ic, at: Date()))
+        lock.unlock()
+        publish()
+        return .hold
+    }
+
+    /// 這台要推的這份會不會把 iCloud 上有資料的整份清空（照上次跟 iCloud 對齊時幾筆）：會＝記下來、回 true（這次不推）
+    func shouldHoldOutgoing(key: String, data: Data) -> Bool {
+        guard Self.guardedKeys.contains(key) else { return false }
+        lock.lock()
+        loadIfNeededLocked()
+        if allowedEmptyPush.remove(key) != nil { lock.unlock(); return false }
+        if let until = trustLocalUntil, until > Date() { lock.unlock(); return false }
+        guard let old = counts[key], let new = Self.itemCount(data), Self.isDrastic(from: old, to: new) else {
+            lock.unlock(); return false
+        }
+        addHoldLocked(SyncHold(key: key, direction: .outgoing, localCount: new, cloudCount: old, at: Date()))
+        lock.unlock()
+        publish()
+        return true
+    }
+
+    /// 這一類正在等使用者決定（先不推）
+    func isHeld(_ key: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        loadIfNeededLocked()
+        return holdsMirror.contains { $0.key == key }
+    }
+
+    /// 推成功、拉下來寫進這台之後：記下 iCloud 上這一類現在幾筆
+    func recordCloudCount(key: String, data: Data) {
+        guard Self.guardedKeys.contains(key), let n = Self.itemCount(data) else { return }
+        lock.lock()
+        loadIfNeededLocked()
+        if loaded, counts[key] != n {
+            counts[key] = n
+            UserDefaults.standard.set(counts, forKey: Self.countsKey)
+        }
+        lock.unlock()
+    }
+
+    /// 剛匯入、剛復原快照、剛按清除所有資料：接下來 10 分鐘這台為準
+    func trustLocalForAWhile() {
+        lock.lock()
+        trustLocalUntil = Date().addingTimeInterval(600)
+        lock.unlock()
+    }
+
+    private func addHoldLocked(_ h: SyncHold) {
+        holdsMirror.removeAll { $0.key == h.key }
+        holdsMirror.append(h)
+        persistHoldsLocked()
+    }
+
+    private func persistHoldsLocked() {
+        guard loaded else { return }
+        if holdsMirror.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.holdsKey)
+        } else if let d = try? JSONEncoder().encode(holdsMirror) {
+            UserDefaults.standard.set(d, forKey: Self.holdsKey)
+        }
+    }
+
+    private func publish() {
+        lock.lock()
+        let h = holdsMirror
+        lock.unlock()
+        if Thread.isMainThread { holds = h } else { DispatchQueue.main.async { self.holds = h } }
+    }
+
+    // MARK: 使用者決定（主執行緒）
+
+    enum Choice {
+        /// 保留有資料的那邊（建議）
+        case keepData
+        /// 空的是對的（真的刪掉了）
+        case acceptEmpty
+    }
+
+    /// 同一個方向的全部一起決定
+    func resolve(_ direction: SyncHold.Direction, choice: Choice) {
+        lock.lock()
+        let keys = holdsMirror.filter { $0.direction == direction }.map(\.key)
+        holdsMirror.removeAll { $0.direction == direction }
+        if direction == .outgoing && choice == .acceptEmpty {
+            for k in keys { allowedEmptyPush.insert(k) }
+        }
+        persistHoldsLocked()
+        lock.unlock()
+        publish()
+        guard !keys.isEmpty else { return }
+        switch (direction, choice) {
+        case (.incoming, .keepData):
+            // 保留這台的：照這台現在的推上去，蓋掉 iCloud 上空的（別台下次同步就拿得到）
+            CloudKitManager.shared.forcePushKeys(keys)
+        case (.incoming, .acceptEmpty), (.outgoing, .keepData):
+            // 換成 iCloud 上的／從 iCloud 拿回來：直接抓 iCloud 上那一份寫進這台
+            CloudKitManager.shared.applyCloudCopy(keys: keys)
+        case (.outgoing, .acceptEmpty):
+            // 我真的刪掉了：這幾類下一輪照推
+            CloudSyncManager.shared.pushAll()
+        }
+    }
+
+    /// 匯入、復原快照之後：收到空的那幾類以這台為準推上去；這台變空的那幾類已經補回來了，不用再問
+    func resolveAfterImport() {
+        lock.lock()
+        let incoming = holdsMirror.filter { $0.direction == .incoming }.map(\.key)
+        holdsMirror.removeAll()
+        persistHoldsLocked()
+        lock.unlock()
+        publish()
+        if !incoming.isEmpty { CloudKitManager.shared.forcePushKeys(incoming) }
+    }
+
+    /// 〔先不要〕：這次開 App 先不問（擋著的那幾類照樣先不推、不套用）
+    func snooze() { snoozed = true }
+    /// 設定頁〔處理〕：再問一次
+    func unsnooze() { snoozed = false }
+
+    /// 提示的標題、內容（主執行緒）
+    func title(for direction: SyncHold.Direction) -> String {
+        direction == .incoming ? "iCloud 同步先停下來了" : "這台的資料突然變少了"
+    }
+
+    func message(for direction: SyncHold.Direction) -> String {
+        let hs = holds.filter { $0.direction == direction }
+        let names = hs.map { Self.label($0.key) }.joined(separator: "、")
+        let local = hs.map { "\(Self.label($0.key)) \($0.localCount) 筆" }.joined(separator: "、")
+        let cloud = hs.map { "\(Self.label($0.key)) \($0.cloudCount) 筆" }.joined(separator: "、")
+        if direction == .incoming {
+            return "iCloud 送來的〔\(names)〕幾乎是空的（\(cloud)），這台還有\(local)。可能是別台手機出了問題，這台先不套用。"
+        }
+        return "這台的〔\(names)〕突然變成\(local)，上次同步時 iCloud 上有\(cloud)。先不推上 iCloud。"
     }
 }

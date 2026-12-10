@@ -210,7 +210,11 @@ final class WatchVoiceApplier {
     private init() {}
 
     /// start 叫過、三份資料都還在（App 開著、或剛用過還活著）。WatchBridge 看這個決定「馬上記」還是「只排檔」
-    var isReady: Bool { expenseStore != nil && financeStore != nil && lifeStore != nil }
+    /// [v25.669] 三份資料是資料檔鎖著時建出來的（全是空的）就還不記：記了也存不進去，排著的那幾句卻會被當成記好了
+    var isReady: Bool {
+        guard let expense = expenseStore, let finance = financeStore, let life = lifeStore else { return false }
+        return !expense.loadedWhileLocked && !finance.loadedWhileLocked && !life.loadedWhileLocked
+    }
 
     /// LifeGoodApp 的 .task 叫一次（重複呼叫無害）：記住三份資料。排著的由呼叫的人在讀完訂閱之後叫 applyPending
     func start(expense: ExpenseStore, finance: FinanceStore, life: LifeStore) {

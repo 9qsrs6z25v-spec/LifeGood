@@ -19,6 +19,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // [手錶 v1] 手錶傳話（WCSession）一啟動就接上：手錶在背景叫醒 iPhone 時（「給我最新的」）要有人接（judge §5.4）。
         // 只讀 App Group 的檔、不碰三份資料；iPad、Mac 上 WCSession.isSupported() 是 false，什麼都不做
         WatchBridge.shared.activate()
+        // [v25.669] 手機重開機後第一次解鎖：鎖著時建出來的那幾份資料（全是空的）馬上重讀（DataGuard）
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                                               object: nil, queue: .main) { _ in
+            DataGuard.reloadStoresIfNeeded()
+        }
         return true
     }
 
@@ -180,7 +185,12 @@ struct LifeGoodApp: App {
                 .sheet(item: $orgMoveDue.notice) { n in
                     OrgMoveDueSheet(notice: n).appStores()
                 }
+                // [v25.669] iCloud 送來、或這台要推的資料整份突然變空：先停下來問（SyncSafety）
+                .modifier(SyncSafetyAlert())
                 .task {
+                    // [v25.669] 先確定三份資料是解鎖後讀的（鎖著時建出來的這裡重讀），再做下面任何一件事
+                    DataGuard.reloadStoresIfNeeded()
+                    SyncSafety.shared.start()
                     // [v25.592 轉組織 v1b] 轉組織到期那天：掛好「這一輪 iCloud 拉完了」的監聽（第一個 await 之前，不漏掉開 App 那一輪）；
                     // 三個條件都成立才自動改部門（不是加入共享的那支、這一輪拉成功、沒有編輯頁開著）
                     OrgMoveDueCenter.shared.start(life: lifeStore)
@@ -262,6 +272,8 @@ struct LifeGoodApp: App {
                         // [財富 v7] 網頁版那一包也寫一次（force：平常 App 在背景時寫手不寫，這裡是你剛離開，以這台為準）
                         WealthWebFactsWriter.shared.writeNow(force: true)
                     } else if phase == .active {
+                        // [v25.669] 回前景第一件事：鎖著時建出來的資料重讀（下面收待入帳、排提醒、寫小工具都要用真的資料）
+                        DataGuard.reloadStoresIfNeeded()
                         // [健康 v6] 正在記錄、跑步的即時動態不見了（系統 8 小時收掉、一開始系統關著）就重開；快 8 小時了收舊開新
                         RunActivityCenter.shared.appBecameActive()
                         // 節流：30 秒內已同步過會自動跳過，避免快速切換 App
@@ -560,6 +572,39 @@ private struct LaunchSplashView: View {
         .onAppear {
             withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) { iconAppeared = true }
             withAnimation(.easeOut(duration: 0.4).delay(0.25)) { textAppeared = true }
+        }
+    }
+}
+
+// MARK: - [v25.669] iCloud 先停下來的提示
+
+/// 有被擋下來的那幾類就問（SyncSafety）：先問 iCloud 送來的，再問這台變少的。
+/// 上面有別的畫面時等它關掉才出來；按〔先不要〕這次開 App 不再問（設定頁「資料復原」可以再打開）
+struct SyncSafetyAlert: ViewModifier {
+    @ObservedObject private var safety = SyncSafety.shared
+
+    /// 這次要問哪個方向
+    private var direction: SyncHold.Direction? {
+        guard !safety.snoozed else { return nil }
+        if safety.holds.contains(where: { $0.direction == .incoming }) { return .incoming }
+        if safety.holds.contains(where: { $0.direction == .outgoing }) { return .outgoing }
+        return nil
+    }
+
+    func body(content: Content) -> some View {
+        content.alert(direction.map { safety.title(for: $0) } ?? "",
+                      isPresented: Binding(get: { direction != nil }, set: { _ in }),
+                      presenting: direction) { dir in
+            if dir == .incoming {
+                Button("保留這台的資料（建議）") { safety.resolve(.incoming, choice: .keepData) }
+                Button("換成 iCloud 上的", role: .destructive) { safety.resolve(.incoming, choice: .acceptEmpty) }
+            } else {
+                Button("從 iCloud 拿回來（建議）") { safety.resolve(.outgoing, choice: .keepData) }
+                Button("我真的刪掉了，推上去", role: .destructive) { safety.resolve(.outgoing, choice: .acceptEmpty) }
+            }
+            Button("先不要", role: .cancel) { safety.snooze() }
+        } message: { dir in
+            Text(safety.message(for: dir))
         }
     }
 }

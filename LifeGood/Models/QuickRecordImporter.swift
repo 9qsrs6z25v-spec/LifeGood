@@ -59,7 +59,11 @@ final class QuickRecordImporter {
     // MARK: - 對外
 
     /// [手錶 v2] start 叫過、兩份資料都還在（App 開著、或剛用過還活著）。WatchBridge 看這個決定「馬上入帳」還是「只放收件匣」
-    var isReady: Bool { expenseStore != nil && financeStore != nil }
+    /// [v25.669] 三份資料是資料檔鎖著時建出來的（全是空的）就還不收：收了也存不進去，收件匣那幾筆卻會被當成收好了刪掉
+    var isReady: Bool {
+        guard let expense = expenseStore, let finance = financeStore else { return false }
+        return !expense.loadedWhileLocked && !finance.loadedWhileLocked && !(lifeStore?.loadedWhileLocked ?? false)
+    }
 
     /// 啟動時呼叫一次（重複呼叫無害）：記住 store、掛 Darwin 通知、馬上收一次。
     /// 被系統叫起來在背景跑的（還沒人看到畫面）先不收，等回前景（importPending）再收，
