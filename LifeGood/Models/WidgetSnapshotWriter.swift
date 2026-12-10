@@ -178,6 +178,8 @@ final class WidgetSnapshotWriter {
     ///（start 會馬上寫一次）。[v2] 預設三份都寫；一按就記收完帳（QuickRecordImporter）只叫 [.money]。
     /// [v4] 預設四份都寫（多 finance）
     func writeNow(_ parts: Set<Part> = [.money, .life, .bills, .finance]) {
+        // [v25.669] 三份資料還是鎖著時建出來的（空的）：不寫，小工具留著上一份（DataGuard）
+        if DataGuard.storesNotReady { return }
         let now = Date()
         if parts.contains(.money), let expense = expenseStore {
             let snapshot = Self.moneySnapshot(expense: expense, finance: financeStore, now: now)

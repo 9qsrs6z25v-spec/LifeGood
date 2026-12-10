@@ -293,6 +293,12 @@ final class CloudKitManager {
                     completion?(true); return
                 }
             }
+            // [v25.669] 這份會把 iCloud 上現在有資料的這一類整份清空（或只剩一點點）：先不寫、問使用者（SyncSafety）。
+            // 比的是剛抓到的 iCloud 那一筆（剛更新、還沒記過筆數的第一次推也擋得住）。不記指紋、不算失敗，決定之後下一輪再推
+            if let rec = existing, SyncSafety.shared.shouldHoldOutgoing(key: key, data: data, cloudData: Self.ledgerPayload(rec)) {
+                self.ledgerLock.lock(); self.ledgerDeferred.insert(key); self.ledgerLock.unlock()
+                completion?(true); return
+            }
             let record = existing ?? CKRecord(recordType: Self.kvBlobRecordType, recordID: recID)
 
             // JSON 寫到暫存檔做為 CKAsset；使用確定性檔名（不含 UUID），
@@ -584,8 +590,10 @@ final class CloudKitManager {
                         let pulledSig = Self.kvSignature(data)
                         if self.kvPushLedger()[key] == pulledSig { return }
                         // [v25.669] 這份把這台有資料的整份清空（或只剩一點點）：先不寫，問使用者（SyncSafety）。
-                        // 剛匯入、剛復原快照：這台為準，不寫、下一輪把這台的推上去蓋掉空的
-                        switch SyncSafety.shared.checkIncoming(key: key, incoming: data, local: self.defaults.data(forKey: key)) {
+                        // 清除、〔我真的刪掉了〕之後：這台為準，不寫、下一輪把這台的推上去。
+                        // 匯入、復原之後：跟這台的合在一起（這台的為準、iCloud 多的那幾筆也留著），寫進這台、推上去
+                        let localNow = self.defaults.data(forKey: key)
+                        switch SyncSafety.shared.checkIncoming(key: key, incoming: data, local: localNow) {
                         case .apply:
                             break
                         case .hold:
@@ -593,6 +601,20 @@ final class CloudKitManager {
                         case .keepLocal:
                             self.forgetKVPushed(key: key)
                             DispatchQueue.main.async { CloudSyncManager.shared.pushAll() }
+                            return
+                        case .merge:
+                            let merged = CloudSyncManager.mergeBlob(local: localNow, cloud: data, localWins: true) ?? data
+                            if merged != localNow {
+                                self.defaults.set(merged, forKey: key)
+                                lock.lock(); pulledKVKeys.insert(key); lock.unlock()
+                            }
+                            if merged == data {
+                                self.markKVPushed(key: key, signature: pulledSig)
+                                SyncSafety.shared.recordCloudCount(key: key, data: data)
+                            } else {
+                                self.forgetKVPushed(key: key)
+                                DispatchQueue.main.async { CloudSyncManager.shared.pushAll() }
+                            }
                             return
                         }
                         if self.defaults.data(forKey: key) != data {
@@ -895,7 +917,7 @@ final class CloudKitManager {
                     let sig = Self.kvSignature(data)
                     if ledger[key] == sig { continue }
                     // [v25.669] 等使用者決定的那幾類先不推；這份把 iCloud 上有資料的整份清空（照上次對齊時幾筆）也先不推，問使用者
-                    if SyncSafety.shared.isHeld(key) || SyncSafety.shared.shouldHoldOutgoing(key: key, data: data) { continue }
+                    if SyncSafety.shared.isHeld(key, current: data) || SyncSafety.shared.shouldHoldOutgoing(key: key, data: data) { continue }
                     group.enter()
                     self.pushKV(key: key, data: data) { ok in
                         if ok {
@@ -903,7 +925,7 @@ final class CloudKitManager {
                             // [v25.640 mac1] 收支延後（不算失敗）：不記指紋，合併完下一輪會再推
                             if !self.ledgerConsumeDeferred(key) {
                                 self.markKVPushed(key: key, signature: sig)
-                                SyncSafety.shared.recordCloudCount(key: key, data: data)   // [v25.669]
+                                SyncSafety.shared.pushSucceeded(key: key, data: data)   // [v25.669]
                             }
                         } else {
                             lock.lock(); allOK = false; lock.unlock()
@@ -944,60 +966,73 @@ final class CloudKitManager {
         }
     }
 
-    /// [v25.669]「保留這台的資料」（SyncSafety）：這幾類照這台現在的推上去，蓋掉 iCloud 上空的。
-    /// 收支：iCloud 那份（inbox）當成 base、inbox 清掉，條件寫入才過得了；推送指紋忘掉，內容沒變也推
-    func forcePushKeys(_ keys: [String]) {
-        queue.async {
-            var ledger = self.kvPushLedger()
-            for k in keys {
-                ledger[k] = nil
-                if LedgerMerge.handles(k), let remote = LedgerSyncState.shared.inbox(k) {
-                    LedgerSyncState.shared.setBase(k, remote)
-                    LedgerSyncState.shared.clearInbox(k)
-                    self.ledgerResetDefer(k)
-                }
-            }
-            self.defaults.set(ledger, forKey: self.kvPushLedgerKey)
-            self.pushAllKV(keys: keys)
-        }
+    /// [v25.669]〔我真的刪掉了〕（SyncSafety）：忘掉這幾類推過什麼，下一輪 pushAllKV 照這台現在的推
+    func forgetPushed(keys: [String]) {
+        for k in keys { forgetKVPushed(key: k) }
     }
 
-    /// [v25.669]「換成 iCloud 上的」「從 iCloud 拿回來」（SyncSafety）：直接抓 iCloud 上這幾類那一筆，寫進這台、叫各份資料重讀。
-    /// 收支：iCloud 那份原 bytes 就是這台的（base 對齊、inbox 清掉，跟「以雲端覆蓋這台」一樣）
-    func applyCloudCopy(keys: [String]) {
+    /// [v25.669] SyncSafety 的〔保留這台的資料〕〔從 iCloud 拿回來〕（union）、〔這台也刪掉，跟 iCloud 一樣〕（不 union）：
+    /// 直接抓 iCloud 上這幾類那一筆，回主執行緒寫進這台、叫各份資料重讀。union＝跟這台的合在一起（誰都不刪；等著問的時候
+    /// 這台新記的也留著），合起來跟 iCloud 不一樣就推上去
+    func applyCloudCopy(keys: [String], union: Bool) {
         guard isAvailable, !keys.isEmpty else { return }
         queue.async {
             let ids = keys.map { CKRecord.ID(recordName: "kv_\($0)", zoneID: self.zoneID) }
             let op = CKFetchRecordsOperation(recordIDs: ids)
             op.qualityOfService = .userInitiated
-            var applied: [String] = []
+            var fetched: [String: Data] = [:]
             let lock = NSLock()
             op.perRecordResultBlock = { _, result in
                 guard case .success(let record) = result,
                       let key = record["keyName"] as? String,
                       let data = Self.ledgerPayload(record) else { return }
-                self.defaults.set(data, forKey: key)
-                if LedgerMerge.handles(key) {
-                    LedgerSyncState.shared.clear(key)
-                    LedgerSyncState.shared.setBase(key, data)
-                    self.ledgerResetDefer(key)
-                }
-                self.markKVPushed(key: key, signature: Self.kvSignature(data))
-                SyncSafety.shared.recordCloudCount(key: key, data: data)
-                lock.lock(); applied.append(key); lock.unlock()
+                lock.lock(); fetched[key] = data; lock.unlock()
             }
             op.fetchRecordsResultBlock = { result in
                 if case .failure(let err) = result { self.report(err, context: "從 iCloud 拿回資料") }
-                lock.lock(); let keysDone = applied; lock.unlock()
-                guard !keysDone.isEmpty else { return }
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: Self.didPullKVChangesNotification, object: nil,
-                                                    userInfo: ["keys": keysDone])
-                }
+                lock.lock(); let got = fetched; lock.unlock()
+                guard !got.isEmpty else { return }
+                DispatchQueue.main.async { self.applyFetchedCopies(got, union: union) }
             }
             self.applyTimeouts(op)
             self.db.add(op)
         }
+    }
+
+    /// 主執行緒：三份資料排隊中的存檔先寫完（不然舊的記憶體會蓋回去），再一類一類寫進 UserDefaults
+    private func applyFetchedCopies(_ got: [String: Data], union: Bool) {
+        AppStores.expense.flushPendingSaves()
+        AppStores.finance.flushPendingSaves()
+        AppStores.life.flushPendingSaves()
+        var needPush = false
+        for (key, cloud) in got {
+            let local = defaults.data(forKey: key)
+            var out = cloud
+            if union, let local {
+                if let schema = LedgerMerge.schema(for: key) {
+                    // 收支：base 當成空的＝兩邊合在一起（這台改過的欄位用這台的）
+                    if let r = LedgerMerge.threeWay(schema, base: Data("[]".utf8), local: local, remote: cloud) { out = r.data }
+                } else if let m = CloudSyncManager.mergeBlob(local: local, cloud: cloud, localWins: false) {
+                    out = m
+                }
+            }
+            defaults.set(out, forKey: key)
+            if LedgerMerge.handles(key) {
+                LedgerSyncState.shared.clear(key)
+                LedgerSyncState.shared.setBase(key, cloud)
+                ledgerResetDefer(key)
+            }
+            SyncSafety.shared.recordCloudCount(key: key, data: cloud)
+            if out == cloud {
+                markKVPushed(key: key, signature: Self.kvSignature(cloud))
+            } else {
+                forgetKVPushed(key: key)
+                needPush = true
+            }
+        }
+        NotificationCenter.default.post(name: Self.didPullKVChangesNotification, object: nil,
+                                        userInfo: ["keys": Array(got.keys)])
+        if needPush { CloudSyncManager.shared.pushAll() }
     }
 
     /// 內容指紋：SHA256（CryptoKit 硬體加速，數 MB 資料毫秒級）。

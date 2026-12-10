@@ -442,7 +442,8 @@ final class EInvoiceSyncManager: ObservableObject {
         for expense in expenseStore.expenses where idsToRemove.contains(expense.id) {
             for name in expense.photoFileNames { Expense.deletePhoto(name) }
         }
-        expenseStore.expenses.removeAll { idsToRemove.contains($0.id) }
+        // [v25.669] 你按的撤銷：記帳剛好只有這批發票、撤銷完變 0 筆也照存（整份變空的檢查不擋）
+        expenseStore.allowingEmptySave { expenseStore.expenses.removeAll { idsToRemove.contains($0.id) } }
         // [v25.538] 匯入的支出後來改連到車子、再撤銷時，車子身上指到它的鏡像也要拿掉，
         // 不然留成孤兒，車子照樣把這筆算進花費（直接改 expenses 不會經過 ExpenseStore.delete）
         VehicleMirrors.removeMirrors(of: idsToRemove)

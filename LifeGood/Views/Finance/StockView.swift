@@ -485,7 +485,8 @@ struct StockView: View {
         // 不到任何股票、卻仍計入收入總額的孤兒「XX 配息」紀錄。
         let dividendIncomeIds = Set(item.dividends.compactMap { $0.linkedIncomeId })
         if !dividendIncomeIds.isEmpty {
-            expenseStore.incomes.removeAll { dividendIncomeIds.contains($0.id) }
+            // [v25.669] 你按的刪除：記帳剛好只剩這檔的配息、刪完變 0 筆也照存（整份變空的檢查不擋）
+            expenseStore.allowingEmptySave { expenseStore.incomes.removeAll { dividendIncomeIds.contains($0.id) } }
         }
         // [v25.567] 從所有帳戶清掉這檔的紀錄（交割、股利；證券戶改過交割銀行時以前的交割留在原本的銀行，
         // 只清現在那兩個會留下孤兒）。milestones 只指派一次

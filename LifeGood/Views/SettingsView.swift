@@ -262,6 +262,10 @@ struct SettingsView: View {
     /// [v25.669] 可以挑的快照（1 小時前、3 小時前、1 天前）
     @State private var restoreChoices: [RestoreChoice] = []
     @State private var showRestorePicker = false
+    /// [v25.669] 按了〔復原資料快照〕、選項還在背景整理：整理好就接著開選單
+    @State private var restoreTapPending = false
+    /// [v25.669] 選中的那一份各幾筆（確認框寫出來）
+    @State private var restoreCandidateCounts: SnapshotCounts?
     /// [v25.669] 資料保護的診斷（手機還沒解鎖時被叫醒、擋下的空白存檔）
     @State private var dataGuardLines: [String] = []
     @ObservedObject private var syncSafety = SyncSafety.shared
@@ -343,6 +347,10 @@ struct SettingsView: View {
                         .onDisappear {
                             heroCardAppeared = false
                         }
+                    // [v25.669] iCloud 同步有幾類先停下來、還沒決定：放最上面（下面每一區預設都收著）
+                    if !syncSafety.holds.isEmpty {
+                        syncHoldRow
+                    }
                 }
                 disclosureBlock("訂閱方案", icon: "crown.fill", color: .yellow, isExpanded: $subscriptionExpanded) {
                     subscriptionSection
@@ -498,36 +506,39 @@ struct SettingsView: View {
             // 清除確認
             .alert("確定要清除所有資料嗎？", isPresented: $showClearConfirm) {
                 Button("清除全部", role: .destructive) {
-                    // [v25.669] 自己按的清除：接下來推上 iCloud 的空資料不擋、不問（SyncSafety）
-                    SyncSafety.shared.trustLocalForAWhile()
+                    // [v25.669] 自己按的清除：真的被清掉的那幾類，推上 iCloud 的空資料不擋、不問；iCloud 送來的舊資料不套回來（SyncSafety）
+                    let before = SyncSafety.guardedData()
                     store.clearAll()
                     financeStore.clearAll()
                     lifeStore.clearAll()
+                    flushStoreSaves()
+                    SyncSafety.shared.trustLocal(keys: SyncSafety.changedKeys(since: before), mode: .exact)
                 }
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("此操作無法復原，所有三個模式的資料將被永久刪除。建議先匯出備份再進行清除。")
             }
-            // [v25.669] 挑要回到哪一份快照（1 小時前、3 小時前、1 天前；掛在最外層，同其他彈窗）
+            // [v25.669] 挑要回到哪一份快照（1 小時前、3 小時前、1 天前；掛在最外層，同其他彈窗）。
+            // 按鈕只寫名字和時間（一行放得下），各幾筆寫在上面的說明
             .confirmationDialog("要回到哪一份快照？", isPresented: $showRestorePicker, titleVisibility: .visible) {
                 ForEach(restoreChoices) { c in
-                    Button(restoreChoiceTitle(c)) {
+                    Button(c.label + "（" + restoreShortTime(c.snapshot.date) + "）") {
                         restoreCandidate = (c.snapshot.url, c.snapshot.date)
+                        restoreCandidateCounts = c.snapshot.counts
                         // 等選單收完再問「確定要復原嗎」
                         DispatchQueue.main.async { showRestoreConfirm = true }
                     }
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("復原前會先把現在的資料另存一份快照。")
+                Text(restorePickerMessage)
             }
             // 復原確認
             .alert("確定要復原資料嗎？", isPresented: $showRestoreConfirm) {
                 Button("復原", role: .destructive) { performRestore() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text(restoreCandidate.map { "將復原至 \(formatRestoreDate($0.date)) 的資料快照。目前的所有資料將被覆蓋。" }
-                     ?? "目前的所有資料將被覆蓋。")
+                Text(restoreConfirmMessage)
             }
             // 復原結果
             .alert("復原結果", isPresented: $showRestoreResult) {
@@ -883,6 +894,10 @@ struct SettingsView: View {
 
     private var iCloudSyncSection: some View {
         Section {
+            // [v25.669] 先停下來、還沒決定的那幾類（點一下再問一次）
+            if !syncSafety.holds.isEmpty {
+                syncHoldRow
+            }
             Toggle(isOn: Binding(
                 get: { cloudSync.isEnabled },
                 set: { cloudSync.isEnabled = $0 }
@@ -1204,19 +1219,43 @@ struct SettingsView: View {
     private var syncStatusIcon: String {
         if !cloudSync.isAccountAvailable { return "icloud.slash" }
         if !cloudSync.isEnabled { return "pause.circle" }
+        if !syncSafety.holds.isEmpty { return "exclamationmark.icloud" }   // [v25.669]
         return "checkmark.circle.fill"
     }
 
     private var syncStatusColor: Color {
         if !cloudSync.isAccountAvailable { return .red }
         if !cloudSync.isEnabled { return .secondary }
+        if !syncSafety.holds.isEmpty { return .orange }   // [v25.669]
         return .green
     }
 
     private var syncStatusText: String {
         if !cloudSync.isAccountAvailable { return "iCloud 未登入" }
         if !cloudSync.isEnabled { return "已關閉" }
+        if !syncSafety.holds.isEmpty { return "有 \(syncHoldNames.count) 類先停下來" }   // [v25.669]
         return "已同步"
+    }
+
+    /// [v25.669] 先停下來的那幾類（不重複）
+    private var syncHoldNames: [String] {
+        var seen = Set<String>()
+        return syncSafety.holds.map { SyncSafety.label($0.key) }.filter { seen.insert($0).inserted }
+    }
+
+    /// [v25.669] iCloud 同步有幾類先停下來、還沒決定（按過〔先不要〕、或從小工具點進來還沒問）：點一下再問一次
+    private var syncHoldRow: some View {
+        Button {
+            syncSafety.askAgain()
+        } label: {
+            settingsActionRow(
+                icon: "exclamationmark.icloud",
+                color: .orange,
+                title: "iCloud 同步先停下來了",
+                subtitle: syncHoldNames.joined(separator: "、") + "先不同步，點一下決定要怎麼做"
+            )
+        }
+        .foregroundStyle(.primary)
     }
 
     private static let syncDateFormatter: DateFormatter = {
@@ -2030,13 +2069,9 @@ struct SettingsView: View {
     private var restoreSection: some View {
         Section {
             Button {
-                restoreChoices = BackupManager.shared.restoreChoices()
-                if restoreChoices.isEmpty {
-                    restoreResultMessage = "目前還沒有一小時以前的資料快照。App 會在使用時自動建立快照（間隔約 10 分鐘）。"
-                    showRestoreResult = true
-                } else {
-                    showRestorePicker = true
-                }
+                // 選項在背景整理（舊版存的快照要打開算筆數），整理好就開選單
+                restoreTapPending = true
+                loadRestoreChoices()
             } label: {
                 settingsActionRow(
                     icon: "clock.arrow.circlepath",
@@ -2044,28 +2079,14 @@ struct SettingsView: View {
                     title: "復原資料快照",
                     subtitle: restoreChoices.isEmpty
                         ? "尚無可用的快照"
-                        : "可以回到：" + restoreChoices.map(\.tier.label).joined(separator: "、")
+                        : "可以回到：" + restoreChoices.map(\.label).joined(separator: "、")
                 )
             }
             .foregroundStyle(.primary)
             .onAppear {
                 // 預先查詢，避免在 label closure（每次 render）執行 filesystem I/O
-                restoreChoices = BackupManager.shared.restoreChoices()
+                loadRestoreChoices()
                 dataGuardLines = DataGuard.diagnosticsLines()
-            }
-            // [v25.669] iCloud 同步有幾類先停下來、還沒決定（按過〔先不要〕）：再問一次
-            if !syncSafety.holds.isEmpty {
-                Button {
-                    syncSafety.unsnooze()
-                } label: {
-                    settingsActionRow(
-                        icon: "exclamationmark.icloud",
-                        color: .orange,
-                        title: "iCloud 同步先停下來了",
-                        subtitle: syncSafety.holds.map { SyncSafety.label($0.key) }.joined(separator: "、") + "：點一下決定要保留哪一邊"
-                    )
-                }
-                .foregroundStyle(.primary)
             }
             ForEach(dataGuardLines, id: \.self) { line in
                 Label(line, systemImage: "lock.shield")
@@ -2075,36 +2096,87 @@ struct SettingsView: View {
         } header: {
             Text("資料復原")
         } footer: {
-            Text("App 會自動建立資料快照（使用時約每 10 分鐘一次），留住 1 小時前、3 小時前、1 天前三份；空的不存。復原後目前的資料會換成快照時的樣子。")
+            Text(restoreFooter)
         }
     }
 
-    /// 「1 小時前・12/10 18:40（記帳 736 筆・理財 43 筆・人生 1,205 筆）」
-    private func restoreChoiceTitle(_ c: RestoreChoice) -> String {
-        var s = c.tier.label + "・" + formatRestoreDate(c.snapshot.date)
-        if let counts = c.snapshot.counts { s += "（" + counts.summary + "）" }
+    private var restoreFooter: String {
+        var s = "App 在打開和離開時會自動存一份資料快照（最多每 10 分鐘一份；空的不存）。復原時可以挑 1 小時前、3 小時前、1 天前三份，復原後這台的資料會換成快照時的樣子。"
+        if !dataGuardLines.isEmpty {
+            s += "\n有鎖頭盾牌的那幾行，是 App 擋下了可能清空資料的動作，資料沒有被改到。"
+        }
         return s
     }
 
+    /// [v25.669] 列可以回到的快照（會打開舊版存的快照算筆數：在背景做）。按了〔復原資料快照〕的話，整理好就開選單
+    private func loadRestoreChoices() {
+        Task.detached(priority: .userInitiated) {
+            let choices = BackupManager.shared.restoreChoices()
+            await MainActor.run {
+                restoreChoices = choices
+                guard restoreTapPending else { return }
+                restoreTapPending = false
+                if choices.isEmpty {
+                    restoreResultMessage = "目前還沒有一小時以前的資料快照。App 在打開和離開時會自動存快照（最多每 10 分鐘一份），一小時後就可以復原。"
+                    showRestoreResult = true
+                } else {
+                    showRestorePicker = true
+                }
+            }
+        }
+    }
+
+    /// 選單上面的說明：每一份各幾筆
+    private var restorePickerMessage: String {
+        let lines = restoreChoices.map { c in
+            c.label + "：" + (c.snapshot.counts?.summary ?? "筆數不明")
+        }
+        return lines.joined(separator: "\n")
+            + "\n\n復原會把這台的資料換成那時候的樣子，也會同步到 iCloud。按下去之前，現在的資料會先另存一份，選錯了可以從〔復原之前〕回來。"
+    }
+
+    /// 確認框：選的那一份、現在這台各幾筆
+    private var restoreConfirmMessage: String {
+        guard let c = restoreCandidate else { return "目前的所有資料將被覆蓋。" }
+        var s = "要回到 \(formatRestoreDate(c.date)) 的資料快照"
+        if let n = restoreCandidateCounts { s += "（\(n.summary)）" }
+        let now = SnapshotCounts.current(expense: store, finance: financeStore, life: lifeStore)
+        s += "。\n現在這台：\(now.summary)。\n復原會把這台的資料換成那時候的樣子，也會同步到 iCloud。"
+        return s
+    }
+
+    /// 選單按鈕上的時間：今天＝18:40；不是今天＝12/9 18:40
+    private func restoreShortTime(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date)
+            ? Self.restoreHourFormatter.string(from: date)
+            : Self.restoreDayHourFormatter.string(from: date)
+    }
+
+    private static let restoreHourFormatter: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "HH:mm"; return f
+    }()
+    private static let restoreDayHourFormatter: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "M/d HH:mm"; return f
+    }()
+
     private func performRestore() {
         guard let candidate = restoreCandidate else { return }
-        // 復原前先建立一份當前快照，以防誤操作
-        BackupManager.shared.createSnapshot(expense: store, finance: financeStore, life: lifeStore)
-        // [v25.669] 自己按的復原：接下來這台為準（iCloud 上空的不會把復原回來的蓋掉，推上去也不擋）
-        SyncSafety.shared.trustLocalForAWhile()
+        // 復原前先存一份現在的（選錯了可以從〔復原之前〕回來；現在一筆都沒有就不存）
+        BackupManager.shared.createSnapshot(expense: store, finance: financeStore, life: lifeStore, preRestore: true)
+        let before = SyncSafety.guardedData()
         let success = BackupManager.shared.restore(
             from: candidate.url,
             expense: store, finance: financeStore, life: lifeStore
         )
         if success {
-            SyncSafety.shared.resolveAfterImport()
-            CloudSyncManager.shared.syncNow()
+            // [v25.669] 自己按的復原：復原改到的那幾類，接下來 iCloud 送來的跟這台的合在一起（iCloud 上空的不會把它蓋掉），馬上同步一次
+            importSucceeded(since: before)
         }
         restoreResultMessage = success
             ? "已成功復原至 \(formatRestoreDate(candidate.date)) 的資料。"
             : "復原失敗，快照資料可能已損壞。"
         showRestoreResult = true
-        restoreChoices = BackupManager.shared.restoreChoices()
+        loadRestoreChoices()
     }
 
     private static let restoreDateFormatter: DateFormatter = {
@@ -2548,20 +2620,30 @@ struct SettingsView: View {
         }
     }
 
+    /// [v25.669] 三份資料排隊中的存檔先寫完（比哪幾類變了之前）
+    private func flushStoreSaves() {
+        store.flushPendingSaves()
+        financeStore.flushPendingSaves()
+        lifeStore.flushPendingSaves()
+    }
+
+    /// [v25.669] 匯入、復原成功（有東西進來）：這次改到的那幾類，接下來 iCloud 送來的跟這台的合在一起（iCloud 上空的不會把它蓋掉、
+    /// 收支合併不會把它當成被刪光），馬上同步一次，另一台下次同步就拿得到（使用者 12/10：匯入之後另一台還是空的）
+    private func importSucceeded(since before: [String: Data]) {
+        flushStoreSaves()
+        SyncSafety.shared.trustLocal(keys: SyncSafety.changedKeys(since: before), mode: .union)
+        CloudSyncManager.shared.syncNow()
+    }
+
     private func performImport(mode: UnifiedImporter.Mode) {
-        // [v25.669] 自己按的匯入：接下來這台為準（iCloud 上空的不會把匯入的蓋掉、收支合併不會把它當成被刪光；推上去也不擋），
-        // 匯入完把這台的推上 iCloud，另一台下次同步就拿得到（使用者 12/10：匯入之後另一台還是空的）
-        SyncSafety.shared.trustLocalForAWhile()
-        defer {
-            SyncSafety.shared.resolveAfterImport()
-            CloudSyncManager.shared.syncNow()
-        }
+        let before = SyncSafety.guardedData()
         // 完整備份檔（含照片）
         if let backupURL = pendingBackupURL {
             do {
                 let summary = try FullBackup.restore(from: backupURL, mode: mode,
                                                      expense: store, finance: financeStore, life: lifeStore)
                 importResultMessage = (mode == .merge ? "已合併匯入完整備份：" : "已取代為完整備份：") + summary
+                importSucceeded(since: before)
             } catch {
                 importResultMessage = "完整備份匯入失敗：\(error.localizedDescription)"
             }
@@ -2575,6 +2657,7 @@ struct SettingsView: View {
         if SubordinateImporter.isSubordinateExport(data) {
             let r = SubordinateImporter.importData(data: data, mode: mode, life: lifeStore)
             importResultMessage = (mode == .merge ? "已合併匯入部屬資料：" : "已取代部屬資料：") + r.summary
+            importSucceeded(since: before)
         } else {
             let result = UnifiedImporter.importData(
                 data: data, mode: mode,
@@ -2586,6 +2669,7 @@ struct SettingsView: View {
             case .replace:
                 importResultMessage = "已取代為匯入資料：\(result.summary)"
             }
+            if !result.isEmpty { importSucceeded(since: before) }
         }
         pendingImportData = nil
         showImportResult = true

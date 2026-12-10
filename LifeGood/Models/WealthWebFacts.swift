@@ -295,6 +295,8 @@ final class WealthWebFactsWriter {
     /// 不跟著算：用哪一台就以哪一台算的為準，兩台不會互相蓋來蓋去）；force＝你剛切到背景那一刻（LifeGoodApp），照寫
     func writeNow(force: Bool = false) {
         guard let e = expenseStore, let f = financeStore, let l = lifeStore else { return }
+        // [v25.669] 三份資料還是鎖著時建出來的（空的）：不寫、不推（DataGuard）
+        if DataGuard.storesNotReady { return }
         guard force || UIApplication.shared.applicationState != .background else { return }
         let facts = WealthWebFacts.make(life: l, expense: e, finance: f)
         guard let data = facts.encoded() else { return }

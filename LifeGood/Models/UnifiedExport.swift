@@ -823,6 +823,14 @@ enum UnifiedImporter {
         /// [v25.552] 運動紀錄
         var workouts: Int = 0
 
+        /// [v25.669] 一筆都沒進來（檔案看不懂、或裡面沒有這幾類）
+        var isEmpty: Bool {
+            let a = expenses + incomes + insurances + stocks + vehicles
+            let b = realEstates + familyMembers + milestones + relationships + pets
+            let c = schedules + businessCards + personalEvents + orgPeople + workouts
+            return a + b + c == 0
+        }
+
         var summary: String {
             var parts: [String] = []
             if expenses > 0 { parts.append("支出 \(expenses)") }

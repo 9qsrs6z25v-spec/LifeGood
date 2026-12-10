@@ -1513,7 +1513,7 @@ final class ExpenseSplitStore: ObservableObject {
     /// 所有畫面、統計問這個（book 一變就重建；不要每次算統計都重建）
     private(set) var index: ExpenseSplitIndex
     /// [v25.669] 資料檔鎖著時建出來的（手機重開機還沒解鎖；DataGuard）：讀到的是空的，解鎖重讀之前不存
-    private var loadedWhileLocked = false
+    private(set) var loadedWhileLocked = false
 
     private init() {
         loadedWhileLocked = DataGuard.defaultsLocked

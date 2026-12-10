@@ -121,6 +121,11 @@ class ExpenseStore: ObservableObject {
         runLoadRepairs()
     }
 
+    /// [v25.669] 排隊中的存檔先寫完（直接改 UserDefaults 之前叫，不然舊的記憶體會蓋回去；主執行緒）
+    func flushPendingSaves() {
+        saveQueue.sync {}
+    }
+
     /// [v25.669] 這段期間整份變空是使用者要的（取代匯入、復原快照），存檔不擋
     func allowingEmptySave(_ body: () -> Void) {
         let was = allowEmptySave
@@ -130,6 +135,8 @@ class ExpenseStore: ObservableObject {
     }
 
     @objc private func reloadFromCloud(_ note: Notification) {
+        // [v25.669] 鎖著時建出來的這份（記憶體是空的）：不合併、不重讀（inbox 留著，解鎖重讀之後 runLoadRepairs 再合併）
+        if loadedWhileLocked { return }
         // userInfo["keys"] 是這次雲端拉取實際變更的 key；若有帶入且與本 Store 無關（例如
         // 只有 FinanceStore/LifeStore 的資料變更），就跳過整批重載，避免圖表等畫面無謂重繪。
         // 未帶 keys（例如首次同步覆蓋／合併）維持原本全量重載行為。
@@ -166,9 +173,10 @@ class ExpenseStore: ObservableObject {
     private func ledgerMergeInbox(_ key: String) -> Bool {
         guard let schema = LedgerMerge.schema(for: key), let remote = LedgerSyncState.shared.inbox(key) else { return false }
         // [v25.669] iCloud 這份把這台有帳的整份清空（或只剩一點點）：三方合併會把它當成「每一筆都被別台刪了」。
-        // 先不合併、inbox 留著（收支先不推），問使用者（SyncSafety）。剛匯入、剛復原快照：這台為準，
-        // iCloud 那份當 base、inbox 清掉，下一輪把這台的推上去蓋掉空的
+        // 先不合併、inbox 留著（收支先不推），問使用者（SyncSafety）。清除、〔我真的刪掉了〕之後：這台為準，
+        // iCloud 那份當 base、inbox 清掉，下一輪把這台的推上去。匯入、復原之後：兩邊合在一起（下面 base 當成空的）
         let localNow: Data? = key == saveKey ? (try? JSONEncoder().encode(expenses)) : (try? JSONEncoder().encode(incomes))
+        var unionMerge = false
         switch SyncSafety.shared.checkIncoming(key: key, incoming: remote, local: localNow) {
         case .apply:
             break
@@ -180,10 +188,18 @@ class ExpenseStore: ObservableObject {
             CloudKitManager.shared.ledgerResetDefer(key)
             CloudSyncManager.shared.pushAll()
             return false
+        case .merge:
+            unionMerge = true
         }
         saveQueue.sync {}                                   // 排隊中的舊快照先寫完（記憶體比 UserDefaults 新）
-        let base = LedgerSyncState.shared.base(key)
+        var base = LedgerSyncState.shared.base(key)
         let local: Data? = key == saveKey ? (try? JSONEncoder().encode(expenses)) : (try? JSONEncoder().encode(incomes))
+        // [v25.669] 這台的帳比上次跟 iCloud 對齊時（base）少很多：多半是以前的版本在手機還沒解鎖時把帳清空了，base 還是清空前那份。
+        // 照 base 三方合併會把 iCloud 上每一筆都當成「這台刪掉的」→ 兩邊合在一起（base 當成空的，誰都不刪）
+        if !unionMerge, let b = SyncSafety.itemCount(base), let l = SyncSafety.itemCount(local), SyncSafety.isDrastic(from: b, to: l) {
+            unionMerge = true
+        }
+        if unionMerge { base = Data("[]".utf8) }
         let merged = local.flatMap { l in LedgerMerge.threeWay(schema, base: base, local: l, remote: remote) }
         // 先把 UserDefaults 換成新的那份、再升 base、清 inbox（順序不能反）：CloudKit 佇列上的 modifyKV
         // 看到 inbox 清了、base＝雲端時，UserDefaults 一定已經是新的，才認得出手上那份是合併前讀的舊資料

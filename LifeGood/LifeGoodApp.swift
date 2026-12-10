@@ -185,8 +185,6 @@ struct LifeGoodApp: App {
                 .sheet(item: $orgMoveDue.notice) { n in
                     OrgMoveDueSheet(notice: n).appStores()
                 }
-                // [v25.669] iCloud 送來、或這台要推的資料整份突然變空：先停下來問（SyncSafety）
-                .modifier(SyncSafetyAlert())
                 .task {
                     // [v25.669] 先確定三份資料是解鎖後讀的（鎖著時建出來的這裡重讀），再做下面任何一件事
                     DataGuard.reloadStoresIfNeeded()
@@ -264,6 +262,8 @@ struct LifeGoodApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
+                        // [v25.669] 解鎖後 iOS 還給舊的空白內容（DataGuard）：這次開著的 App 什麼都沒存，離開就結束，下次打開重新讀
+                        if DataGuardNotice.shared.needsRelaunch { exit(0) }
                         BackupManager.shared.createSnapshotIfNeeded(
                             expense: expenseStore, finance: financeStore, life: lifeStore
                         )
@@ -361,12 +361,23 @@ private struct LaunchGate<Content: View>: View {
     /// [v25.552] 這次啟動問過了（只問一次；按「稍後再說」或還有第二趟的，健康頁最上面有卡）
     @State private var recoveryAsked = false
     @State private var recoveryPrompt: RunCheckpoint?
+    /// [v25.669] 解鎖後資料還讀不到（DataGuard）：整頁請使用者回主畫面再打開
+    @ObservedObject private var dataGuardNotice = DataGuardNotice.shared
 
     var body: some View {
         ZStack {
             content
+                // [v25.669] iCloud 送來、或這台要推的資料整份突然變空：先停下來問（SyncSafety）。
+                // 開場、本次更新、沒存完的運動都過了才問；從小工具點進來那次不問（設定頁那一行點了就問）
+                .modifier(SyncSafetyAlert(ready: launchSettled && !skipWhatsNewThisLaunch
+                                          && whatsNewPayload == nil && recoveryPrompt == nil))
                 .scaleEffect(showSplash && !splashDismissed ? 0.97 : 1)
                 .animation(.easeInOut(duration: 0.6), value: splashDismissed)
+
+            if dataGuardNotice.needsRelaunch {
+                RelaunchNotice()
+                    .zIndex(20)
+            }
 
             if showSplash {
                 LaunchSplashView()
@@ -578,33 +589,55 @@ private struct LaunchSplashView: View {
 
 // MARK: - [v25.669] iCloud 先停下來的提示
 
-/// 有被擋下來的那幾類就問（SyncSafety）：先問 iCloud 送來的，再問這台變少的。
-/// 上面有別的畫面時等它關掉才出來；按〔先不要〕這次開 App 不再問（設定頁「資料復原」可以再打開）
+/// [v25.669] 有被擋下來的那幾類就問（SyncSafety）：先問 iCloud 送來的，再問這台變少的。
+/// ready＝開場、本次更新、沒存完的運動都過了（LaunchGate 給；從小工具點進來那次不問）。使用者在設定頁點了那一行就不用等。
+/// 按〔先不要〕：這件一天之內不再自己跳出來（設定頁最上面、〔設定 › iCloud 同步〕那一行隨時可以點）
 struct SyncSafetyAlert: ViewModifier {
+    let ready: Bool
     @ObservedObject private var safety = SyncSafety.shared
 
     /// 這次要問哪個方向
     private var direction: SyncHold.Direction? {
-        guard !safety.snoozed else { return nil }
-        if safety.holds.contains(where: { $0.direction == .incoming }) { return .incoming }
-        if safety.holds.contains(where: { $0.direction == .outgoing }) { return .outgoing }
-        return nil
+        guard ready || safety.userRequested else { return nil }
+        return safety.directionToAsk
     }
 
     func body(content: Content) -> some View {
+        // 三個按鈕都會先把 asking 關掉（提示收起來）；另一個方向還有要問的，SyncSafety 等收完再問
         content.alert(direction.map { safety.title(for: $0) } ?? "",
                       isPresented: Binding(get: { direction != nil }, set: { _ in }),
                       presenting: direction) { dir in
             if dir == .incoming {
                 Button("保留這台的資料（建議）") { safety.resolve(.incoming, choice: .keepData) }
-                Button("換成 iCloud 上的", role: .destructive) { safety.resolve(.incoming, choice: .acceptEmpty) }
+                Button("這台也刪掉，跟 iCloud 一樣", role: .destructive) { safety.resolve(.incoming, choice: .acceptEmpty) }
             } else {
                 Button("從 iCloud 拿回來（建議）") { safety.resolve(.outgoing, choice: .keepData) }
-                Button("我真的刪掉了，推上去", role: .destructive) { safety.resolve(.outgoing, choice: .acceptEmpty) }
+                Button("我真的刪掉了，別台也刪掉", role: .destructive) { safety.resolve(.outgoing, choice: .acceptEmpty) }
             }
-            Button("先不要", role: .cancel) { safety.snooze() }
+            Button("先不要", role: .cancel) { safety.snooze(dir) }
         } message: { dir in
             Text(safety.message(for: dir))
+        }
+    }
+}
+
+/// [v25.669] 手機剛重開機、iPhone 還沒把資料交給這次開著的 LifeGood（DataGuard）：這段時間什麼都不存，請回主畫面再打開一次
+private struct RelaunchNotice: View {
+    var body: some View {
+        ZStack {
+            Color(.systemBackground).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Image(systemName: "lock.rotation")
+                    .font(.system(size: 44))
+                    .foregroundStyle(.orange)
+                Text("資料還在讀取")
+                    .font(.title3.bold())
+                Text("手機剛重開機，iPhone 還沒把資料交給 LifeGood。請回到主畫面，再打開 LifeGood 一次；你的資料都還在。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(32)
         }
     }
 }

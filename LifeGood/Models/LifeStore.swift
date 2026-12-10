@@ -185,6 +185,11 @@ class LifeStore: ObservableObject {
         runLoadRepairs()
     }
 
+    /// [v25.669] 排隊中的存檔先寫完（直接改 UserDefaults 之前叫，不然舊的記憶體會蓋回去；主執行緒）
+    func flushPendingSaves() {
+        saveQueue.sync {}
+    }
+
     /// [v25.669] 這段期間整份變空是使用者要的（清除所有資料、取代匯入、復原快照），存檔不擋
     func allowingEmptySave(_ body: () -> Void) {
         let was = allowEmptySave
@@ -8880,7 +8885,7 @@ class LifeStore: ObservableObject {
         // [v25.669] 整份突然變成 0 筆（原本 3 筆以上）：不寫。清除所有資料、取代匯入、復原快照走 allowingEmptySave
         let itemCount = majorItemCount
         if itemCount == 0 && persistedItemCount >= 3 && !allowEmptySave {
-            DataGuard.noteBlockedEmptySave("人生／職涯")
+            DataGuard.noteBlockedEmptySave("人生")
             return
         }
         persistedItemCount = itemCount

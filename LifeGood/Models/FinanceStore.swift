@@ -61,6 +61,11 @@ class FinanceStore: ObservableObject {
         load()
     }
 
+    /// [v25.669] 排隊中的存檔先寫完（直接改 UserDefaults 之前叫，不然舊的記憶體會蓋回去；主執行緒）
+    func flushPendingSaves() {
+        saveQueue.sync {}
+    }
+
     /// [v25.669] 這段期間整份變空是使用者要的（清除所有資料、取代匯入、復原快照），存檔不擋
     func allowingEmptySave(_ body: () -> Void) {
         let was = allowEmptySave
@@ -385,7 +390,8 @@ enum RealEstateDeletion {
             for exp in expenseStore.expenses where ids.contains(exp.id) {
                 for name in exp.photoFileNames { Expense.deletePhoto(name) }
             }
-            expenseStore.expenses.removeAll { ids.contains($0.id) }
+            // [v25.669] 你按的刪除：記帳剛好只剩這幾筆、刪完變 0 筆也照存（整份變空的檢查不擋）
+            expenseStore.allowingEmptySave { expenseStore.expenses.removeAll { ids.contains($0.id) } }
         }
         removeBankRecords(linkedTo: ids, lifeStore: lifeStore)
         VehicleMirrors.removeMirrors(of: ids)
@@ -425,9 +431,12 @@ enum RealEstateDeletion {
         for i in expenses.indices where expenses[i].linkedRealEstateId == estate.id {
             expenses[i].linkedRealEstateId = nil
         }
-        expenseStore.expenses = expenses
-        if let incomeId = estate.saleLinkedIncomeId {
-            expenseStore.incomes.removeAll { $0.id == incomeId }
+        // [v25.669] 你按的刪除：記帳剛好只剩這間房子的帳、刪完變 0 筆也照存（整份變空的檢查不擋）
+        expenseStore.allowingEmptySave {
+            expenseStore.expenses = expenses
+            if let incomeId = estate.saleLinkedIncomeId {
+                expenseStore.incomes.removeAll { $0.id == incomeId }
+            }
         }
         removeBankRecords(linkedTo: bankIds, lifeStore: lifeStore)
         VehicleMirrors.removeMirrors(of: ids, financeStore: financeStore)

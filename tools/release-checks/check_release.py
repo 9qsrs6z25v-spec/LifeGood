@@ -162,8 +162,10 @@ def main():
     new_keys_ok = set()
     if '--new-keys' in args:
         i = args.index('--new-keys')
-        new_keys_ok = set(filter(None, args[i + 1].split(','))) if i + 1 < len(args) else set()
-        args = args[:i] + args[i + 2:]
+        # 後面沒有值、或後面直接接另一個 --旗標：當成沒列（不吃掉那個旗標）
+        vals = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith('--') else ''
+        new_keys_ok = {k.strip() for k in vals.split(',') if k.strip()}
+        args = args[:i] + args[i + (2 if vals else 1):]
     extra = set(args[args.index('--allow') + 1:]) if '--allow' in args else set()
 
     # 1. 改到的檔案
@@ -262,6 +264,17 @@ def main():
     new_keys = [(f, m) for f, m in keys if m not in new_keys_ok
                 and subprocess.run(['git', 'grep', '-q', '-F', m, base, '--', '.'], cwd=ROOT).returncode != 0]
     check('6 added lines: no storage / sync keys the last release did not have', not new_keys, new_keys[:5])
+    if new_keys_ok:
+        # --new-keys 列的鍵一定要只存這台：不能出現在 CloudSyncManager 的 syncKeys／scalarKeys，也不能落在 managedPrefixes 底下
+        cs_path = f'{ROOT}/LifeGood/Models/CloudSyncManager.swift'
+        cs = open(cs_path, encoding='utf-8').read() if os.path.exists(cs_path) else ''
+        lists = ' '.join(re.findall(r'static let (?:syncKeys|scalarKeys): \[String\] = \[(.*?)\n\s*\]', cs, re.S))
+        pm = re.search(r'static let managedPrefixes = \[(.*?)\]', cs)
+        prefixes = tuple(re.findall(r'"([^"]+)"', pm.group(1))) if pm else ()
+        synced = sorted(k for k in new_keys_ok if f'"{k}"' in lists or (prefixes and k.startswith(prefixes)))
+        check('6 --new-keys are local-only (not in syncKeys / scalarKeys / managedPrefixes)', not synced, synced)
+        unused = sorted(new_keys_ok - {m for _, m in keys})
+        check('6 --new-keys all appear in added lines', not unused, unused)
     suite = [(f, l.strip()[:80]) for f, l in added if f.endswith('.swift') and 'UserDefaults(suiteName' in l]
     check('6 added lines: no App Group UserDefaults', not suite, suite[:5])
 

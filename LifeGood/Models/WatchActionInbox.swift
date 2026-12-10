@@ -124,8 +124,12 @@ final class WatchActionApplier {
 
     private init() {}
 
-    /// start 叫過、LifeStore 還在（App 開著、或剛用過還活著）。WatchBridge 看這個決定「馬上寫」還是「只排檔」
-    var isReady: Bool { lifeStore != nil }
+    /// start 叫過、LifeStore 還在（App 開著、或剛用過還活著）。WatchBridge 看這個決定「馬上寫」還是「只排檔」。
+    /// [v25.669] LifeStore 是鎖著時建出來的（空的；DataGuard）：還不算好（排著的打卡會被當成「那一趟不見了」刪掉）
+    var isReady: Bool {
+        guard let life = lifeStore else { return false }
+        return !life.loadedWhileLocked
+    }
 
     /// LifeGoodApp 的 .task 叫一次（重複呼叫無害）：記住 LifeStore。排著的由呼叫的人接著叫 applyPending
     func start(life: LifeStore) {

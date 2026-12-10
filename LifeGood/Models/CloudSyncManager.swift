@@ -793,11 +793,13 @@ struct SyncHold: Codable, Identifiable, Equatable {
     }
     let key: String
     let direction: Direction
-    /// 這台現在幾筆
+    /// 這台那時候幾筆
     let localCount: Int
-    /// incoming：iCloud 送來的那份幾筆；outgoing：上次跟 iCloud 對齊時幾筆
+    /// incoming：iCloud 送來的那份幾筆；outgoing：iCloud 上那時候幾筆
     let cloudCount: Int
     let at: Date
+    /// 按了〔先不要〕的時間（一天之內不再自己跳出來；設定頁那一行隨時可以點）
+    var snoozedAt: Date?
     var id: String { direction.rawValue + "|" + key }
 }
 
@@ -810,18 +812,26 @@ final class SyncSafety: ObservableObject {
 
     /// 等使用者決定的（主執行緒）
     @Published private(set) var holds: [SyncHold] = []
-    /// 這次開 App 先不要再問（按了〔先不要〕；設定頁的「處理」會打開）
-    @Published private(set) var snoozed = false
+    /// 提示現在要不要跳出來（SyncSafetyAlert 讀；開場、本次更新、沒存完的運動都過了才真的跳）
+    @Published private(set) var asking = false
+    /// 使用者自己在設定頁點了那一行：這次不用等開場（從小工具點進來那次也問）
+    @Published private(set) var userRequested = false
+
+    /// 這段時間這一類以這台為準的方式
+    enum TrustMode {
+        /// 清除所有資料、〔我真的刪掉了〕：這台的就是對的（變空也推上去；iCloud 送來的不套用）
+        case exact
+        /// 匯入、復原快照：兩邊合在一起（iCloud 送來的跟這台的合併，誰都不刪；推上去照樣檢查）
+        case union
+    }
 
     private let lock = NSLock()
     private var loaded = false
     private var holdsMirror: [SyncHold] = []
     /// 每一類上次跟 iCloud 對齊時幾筆（推成功、拉下來寫進去之後記）
     private var counts: [String: Int] = [:]
-    /// 使用者說「我真的刪掉了」：這幾類下一次推空的不擋
-    private var allowedEmptyPush: Set<String> = []
-    /// 剛匯入、剛復原快照、剛按清除所有資料：這段時間這台為準（不擋、不問；收到空的就推這台的上去）
-    private var trustLocalUntil: Date?
+    /// 以這台為準的那幾類：到什麼時候、哪一種。那一類推成功就結束
+    private var trust: [String: (until: Date, mode: TrustMode)] = [:]
 
     private static let holdsKey = "lifegood_sync_holds_v1"
     private static let countsKey = "lifegood_kv_counts_v1"
@@ -880,13 +890,9 @@ final class SyncSafety: ObservableObject {
         counts = (d.dictionary(forKey: Self.countsKey) as? [String: Int]) ?? [:]
     }
 
-    /// App 打開時叫一次（主執行緒）：上次沒決定的再問
+    /// App 打開時叫一次（主執行緒）：上次沒決定的再問（按過〔先不要〕、還不到一天的不問）
     func start() {
-        lock.lock()
-        loadIfNeededLocked()
-        let h = holdsMirror
-        lock.unlock()
-        holds = h
+        publish()
     }
 
     // MARK: 算幾筆
@@ -906,6 +912,38 @@ final class SyncSafety: ObservableObject {
         (old >= 3 && new == 0) || (old >= 30 && new * 10 < old)
     }
 
+    // MARK: 以這台為準（匯入、復原、清除、我真的刪掉了）
+
+    /// 這幾類這段時間以這台為準。exact 最多一小時、union 最多 30 分鐘；那一類推成功（pushSucceeded）就結束
+    func trustLocal(keys: Set<String>, mode: TrustMode) {
+        let until = Date().addingTimeInterval(mode == .exact ? 3600 : 1800)
+        lock.lock()
+        for k in keys where Self.guardedKeys.contains(k) { trust[k] = (until: until, mode: mode) }
+        lock.unlock()
+    }
+
+    /// 會看的那幾類現在存的內容（匯入、復原、清除之前先記一份，做完比一比哪幾類真的變了）
+    static func guardedData() -> [String: Data] {
+        var out: [String: Data] = [:]
+        for k in guardedKeys {
+            if let d = UserDefaults.standard.data(forKey: k) { out[k] = d }
+        }
+        return out
+    }
+
+    /// 跟之前記的那一份比，內容變了的那幾類
+    static func changedKeys(since before: [String: Data]) -> Set<String> {
+        let now = guardedData()
+        return guardedKeys.filter { before[$0] != now[$0] }
+    }
+
+    /// 鎖內：這一類現在是不是以這台為準（過期的順手拿掉）
+    private func trustModeLocked(_ key: String) -> TrustMode? {
+        guard let t = trust[key] else { return nil }
+        if t.until <= Date() { trust[key] = nil; return nil }
+        return t.mode
+    }
+
     // MARK: 推、拉之前問（CloudKitManager、ExpenseStore 叫；任何執行緒）
 
     enum IncomingDecision {
@@ -913,20 +951,29 @@ final class SyncSafety: ObservableObject {
         case apply
         /// 先不寫，等使用者決定
         case hold
-        /// 剛匯入／剛復原：這台為準，不寫、把這台的推上去
+        /// 清除、〔我真的刪掉了〕之後：這台為準，不寫、把這台的推上去
         case keepLocal
+        /// 匯入、復原之後：跟這台的合在一起（誰都不刪），寫進這台、推上去
+        case merge
     }
 
     /// iCloud 送來的這份會不會把這台有資料的整份清空
     func checkIncoming(key: String, incoming: Data, local: Data?) -> IncomingDecision {
-        guard Self.guardedKeys.contains(key),
-              let lc = Self.itemCount(local), let ic = Self.itemCount(incoming),
-              Self.isDrastic(from: lc, to: ic) else { return .apply }
+        guard Self.guardedKeys.contains(key) else { return .apply }
         lock.lock()
         loadIfNeededLocked()
-        if let until = trustLocalUntil, until > Date() {
+        switch trustModeLocked(key) {
+        case .exact?: lock.unlock(); return .keepLocal
+        case .union?: lock.unlock(); return .merge
+        case nil: break
+        }
+        guard let lc = Self.itemCount(local), let ic = Self.itemCount(incoming),
+              Self.isDrastic(from: lc, to: ic) else {
+            // 這份沒問題（iCloud 那邊好了、或這台被補回來了）：這一類之前等著問的那件不用問了
+            let cleared = removeHoldsLocked(key)
             lock.unlock()
-            return .keepLocal
+            if cleared { publish() }
+            return .apply
         }
         addHoldLocked(SyncHold(key: key, direction: .incoming, localCount: lc, cloudCount: ic, at: Date()))
         lock.unlock()
@@ -934,14 +981,28 @@ final class SyncSafety: ObservableObject {
         return .hold
     }
 
-    /// 這台要推的這份會不會把 iCloud 上有資料的整份清空（照上次跟 iCloud 對齊時幾筆）：會＝記下來、回 true（這次不推）
+    /// pushAllKV 推之前（照上次跟 iCloud 對齊時幾筆）：這份會把 iCloud 上有資料的整份清空＝記下來、回 true（這次不推）
     func shouldHoldOutgoing(key: String, data: Data) -> Bool {
         guard Self.guardedKeys.contains(key) else { return false }
         lock.lock()
         loadIfNeededLocked()
-        if allowedEmptyPush.remove(key) != nil { lock.unlock(); return false }
-        if let until = trustLocalUntil, until > Date() { lock.unlock(); return false }
-        guard let old = counts[key], let new = Self.itemCount(data), Self.isDrastic(from: old, to: new) else {
+        let old = counts[key]
+        lock.unlock()
+        guard let old else { return false }
+        return holdOutgoingIfDrastic(key: key, data: data, cloudCount: old)
+    }
+
+    /// 寫進 iCloud 之前（modifyKV 抓到 iCloud 上現在那一筆）：剛更新、還沒記過筆數也擋得住
+    func shouldHoldOutgoing(key: String, data: Data, cloudData: Data?) -> Bool {
+        guard Self.guardedKeys.contains(key), let cloud = Self.itemCount(cloudData) else { return false }
+        return holdOutgoingIfDrastic(key: key, data: data, cloudCount: cloud)
+    }
+
+    private func holdOutgoingIfDrastic(key: String, data: Data, cloudCount old: Int) -> Bool {
+        lock.lock()
+        loadIfNeededLocked()
+        if trustModeLocked(key) == .exact { lock.unlock(); return false }
+        guard let new = Self.itemCount(data), Self.isDrastic(from: old, to: new) else {
             lock.unlock(); return false
         }
         addHoldLocked(SyncHold(key: key, direction: .outgoing, localCount: new, cloudCount: old, at: Date()))
@@ -950,14 +1011,24 @@ final class SyncSafety: ObservableObject {
         return true
     }
 
-    /// 這一類正在等使用者決定（先不推）
-    func isHeld(_ key: String) -> Bool {
-        lock.lock(); defer { lock.unlock() }
+    /// 這一類正在等使用者決定（先不推）。「這台變少了」那件：這台現在的已經補回來（不再差那麼多）就不用問了
+    func isHeld(_ key: String, current data: Data?) -> Bool {
+        lock.lock()
         loadIfNeededLocked()
-        return holdsMirror.contains { $0.key == key }
+        guard let i = holdsMirror.firstIndex(where: { $0.key == key }) else { lock.unlock(); return false }
+        let h = holdsMirror[i]
+        if h.direction == .outgoing, let n = Self.itemCount(data), !Self.isDrastic(from: h.cloudCount, to: n) {
+            holdsMirror.remove(at: i)
+            persistHoldsLocked()
+            lock.unlock()
+            publish()
+            return false
+        }
+        lock.unlock()
+        return true
     }
 
-    /// 推成功、拉下來寫進這台之後：記下 iCloud 上這一類現在幾筆
+    /// 拉下來寫進這台之後：記下 iCloud 上這一類現在幾筆
     func recordCloudCount(key: String, data: Data) {
         guard Self.guardedKeys.contains(key), let n = Self.itemCount(data) else { return }
         lock.lock()
@@ -969,17 +1040,30 @@ final class SyncSafety: ObservableObject {
         lock.unlock()
     }
 
-    /// 剛匯入、剛復原快照、剛按清除所有資料：接下來 10 分鐘這台為準
-    func trustLocalForAWhile() {
+    /// 推成功：記下 iCloud 上現在幾筆；以這台為準的那段時間到這裡結束
+    func pushSucceeded(key: String, data: Data) {
+        recordCloudCount(key: key, data: data)
         lock.lock()
-        trustLocalUntil = Date().addingTimeInterval(600)
+        trust[key] = nil
         lock.unlock()
     }
 
     private func addHoldLocked(_ h: SyncHold) {
+        var h = h
+        // 同一件事（同一類、同一個方向）還沒決定又來一次：按過〔先不要〕的照樣先不問
+        if let old = holdsMirror.first(where: { $0.id == h.id }) { h.snoozedAt = old.snoozedAt }
         holdsMirror.removeAll { $0.key == h.key }
         holdsMirror.append(h)
         persistHoldsLocked()
+    }
+
+    /// 鎖內：拿掉這一類等著問的（回傳有沒有拿掉）
+    private func removeHoldsLocked(_ key: String) -> Bool {
+        let before = holdsMirror.count
+        holdsMirror.removeAll { $0.key == key }
+        guard holdsMirror.count != before else { return false }
+        persistHoldsLocked()
+        return true
     }
 
     private func persistHoldsLocked() {
@@ -991,76 +1075,138 @@ final class SyncSafety: ObservableObject {
         }
     }
 
-    private func publish() {
+    /// 把等著問的那幾件交給畫面（主執行緒）。ask：有還沒按過〔先不要〕的就準備跳出來（使用者剛按了按鈕時不馬上跳）
+    private func publish(ask: Bool = true) {
         lock.lock()
+        loadIfNeededLocked()
         let h = holdsMirror
         lock.unlock()
-        if Thread.isMainThread { holds = h } else { DispatchQueue.main.async { self.holds = h } }
+        let apply = {
+            self.holds = h
+            if h.isEmpty {
+                self.asking = false
+                self.userRequested = false
+            } else if ask, h.contains(where: Self.isOpen) {
+                self.asking = true
+            }
+        }
+        if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
+    }
+
+    /// 還沒按過〔先不要〕、或按過但已經超過一天
+    private static func isOpen(_ h: SyncHold) -> Bool {
+        h.snoozedAt.map { Date().timeIntervalSince($0) > 24 * 3600 } ?? true
+    }
+
+    /// 現在要問哪一個方向（主執行緒）：先問 iCloud 送來的，再問這台變少的
+    var directionToAsk: SyncHold.Direction? {
+        guard asking else { return nil }
+        let open = holds.filter(Self.isOpen)
+        if open.contains(where: { $0.direction == .incoming }) { return .incoming }
+        if open.contains(where: { $0.direction == .outgoing }) { return .outgoing }
+        return nil
+    }
+
+    /// 按了按鈕之後：提示先收起來；另一個方向還有要問的，等收完再問
+    private func scheduleNextAsk() {
+        asking = false
+        guard holds.contains(where: Self.isOpen) else { userRequested = false; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            if self.holds.contains(where: Self.isOpen) { self.asking = true }
+        }
     }
 
     // MARK: 使用者決定（主執行緒）
 
     enum Choice {
-        /// 保留有資料的那邊（建議）
+        /// 兩邊合在一起（建議；誰都不刪）
         case keepData
-        /// 空的是對的（真的刪掉了）
+        /// 變空的那邊是對的（真的刪掉了）
         case acceptEmpty
     }
 
     /// 同一個方向的全部一起決定
     func resolve(_ direction: SyncHold.Direction, choice: Choice) {
+        asking = false
         lock.lock()
         let keys = holdsMirror.filter { $0.direction == direction }.map(\.key)
         holdsMirror.removeAll { $0.direction == direction }
-        if direction == .outgoing && choice == .acceptEmpty {
-            for k in keys { allowedEmptyPush.insert(k) }
-        }
         persistHoldsLocked()
+        if direction == .outgoing && choice == .acceptEmpty {
+            let until = Date().addingTimeInterval(3600)
+            for k in keys { trust[k] = (until: until, mode: TrustMode.exact) }
+        }
         lock.unlock()
-        publish()
+        publish(ask: false)
+        scheduleNextAsk()
         guard !keys.isEmpty else { return }
         switch (direction, choice) {
-        case (.incoming, .keepData):
-            // 保留這台的：照這台現在的推上去，蓋掉 iCloud 上空的（別台下次同步就拿得到）
-            CloudKitManager.shared.forcePushKeys(keys)
-        case (.incoming, .acceptEmpty), (.outgoing, .keepData):
-            // 換成 iCloud 上的／從 iCloud 拿回來：直接抓 iCloud 上那一份寫進這台
-            CloudKitManager.shared.applyCloudCopy(keys: keys)
+        case (_, .keepData):
+            // 保留這台的資料／從 iCloud 拿回來：抓 iCloud 上那一份，跟這台的合在一起，寫進這台、推上去
+            CloudKitManager.shared.applyCloudCopy(keys: keys, union: true)
+        case (.incoming, .acceptEmpty):
+            // 這台也刪掉：換成 iCloud 上的
+            CloudKitManager.shared.applyCloudCopy(keys: keys, union: false)
         case (.outgoing, .acceptEmpty):
-            // 我真的刪掉了：這幾類下一輪照推
+            // 我真的刪掉了：這幾類照這台的推上去
+            CloudKitManager.shared.forgetPushed(keys: keys)
             CloudSyncManager.shared.pushAll()
         }
     }
 
-    /// 匯入、復原快照之後：收到空的那幾類以這台為準推上去；這台變空的那幾類已經補回來了，不用再問
-    func resolveAfterImport() {
+    /// 〔先不要〕：這個方向的一天之內不再自己跳出來（擋著的那幾類照樣先不推、不套用）
+    func snooze(_ direction: SyncHold.Direction) {
+        asking = false
         lock.lock()
-        let incoming = holdsMirror.filter { $0.direction == .incoming }.map(\.key)
-        holdsMirror.removeAll()
+        let now = Date()
+        for i in holdsMirror.indices where holdsMirror[i].direction == direction { holdsMirror[i].snoozedAt = now }
         persistHoldsLocked()
         lock.unlock()
-        publish()
-        if !incoming.isEmpty { CloudKitManager.shared.forcePushKeys(incoming) }
+        publish(ask: false)
+        scheduleNextAsk()
     }
 
-    /// 〔先不要〕：這次開 App 先不問（擋著的那幾類照樣先不推、不套用）
-    func snooze() { snoozed = true }
-    /// 設定頁〔處理〕：再問一次
-    func unsnooze() { snoozed = false }
+    /// 設定頁那一行：現在就再問一次（按過〔先不要〕的也問；不用等開場，從小工具點進來那次也問）
+    func askAgain() {
+        lock.lock()
+        loadIfNeededLocked()
+        for i in holdsMirror.indices { holdsMirror[i].snoozedAt = nil }
+        persistHoldsLocked()
+        let h = holdsMirror
+        lock.unlock()
+        holds = h
+        guard !h.isEmpty else { return }
+        userRequested = true
+        asking = false
+        DispatchQueue.main.async { self.asking = true }
+    }
+
+    /// 數字（736、1,205）
+    private static func n(_ v: Int) -> String {
+        NumberFormatter.localizedString(from: NSNumber(value: v), number: .decimal)
+    }
+
+    /// 這台這一類現在幾筆（讀不到就用記下來的）
+    private static func localNow(_ h: SyncHold) -> Int {
+        itemCount(UserDefaults.standard.data(forKey: h.key)) ?? h.localCount
+    }
 
     /// 提示的標題、內容（主執行緒）
     func title(for direction: SyncHold.Direction) -> String {
-        direction == .incoming ? "iCloud 同步先停下來了" : "這台的資料突然變少了"
+        direction == .incoming ? "iCloud 送來的資料少了很多" : "這台的資料突然變少了"
     }
 
     func message(for direction: SyncHold.Direction) -> String {
         let hs = holds.filter { $0.direction == direction }
-        let names = hs.map { Self.label($0.key) }.joined(separator: "、")
-        let local = hs.map { "\(Self.label($0.key)) \($0.localCount) 筆" }.joined(separator: "、")
-        let cloud = hs.map { "\(Self.label($0.key)) \($0.cloudCount) 筆" }.joined(separator: "、")
         if direction == .incoming {
-            return "iCloud 送來的〔\(names)〕幾乎是空的（\(cloud)），這台還有\(local)。可能是別台手機出了問題，這台先不套用。"
+            let cloud = hs.map { "\(Self.label($0.key))只剩 \(Self.n($0.cloudCount)) 筆" }.joined(separator: "、")
+            let local = hs.map { "\(Self.label($0.key)) \(Self.n(Self.localNow($0))) 筆" }.joined(separator: "、")
+            return "iCloud 上的\(cloud)，這台還有\(local)。可能是別台裝置出了問題，也可能是你在別台刪掉的。\n"
+                + "選〔保留這台的資料〕：把這台的放回 iCloud，別台也會拿回來。決定之前，這幾類先不同步。"
         }
-        return "這台的〔\(names)〕突然變成\(local)，上次同步時 iCloud 上有\(cloud)。先不推上 iCloud。"
+        let pairs = hs.map { "\(Self.label($0.key))只剩 \(Self.n(Self.localNow($0))) 筆（iCloud 上有 \(Self.n($0.cloudCount)) 筆）" }
+            .joined(separator: "、")
+        return "這台的\(pairs)，比 iCloud 上少很多，先不上傳。\n"
+            + "選〔我真的刪掉了〕，iCloud 和別台裝置上的也會一起刪掉。決定之前，這幾類先不同步。"
     }
 }
