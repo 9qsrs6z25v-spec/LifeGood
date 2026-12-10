@@ -620,14 +620,14 @@ function insideTarget() {
   for (const T of S.tables) if (Math.hypot(Math.max(0, Math.abs(player.x - T.x) - 0.575), Math.max(0, Math.abs(player.z - T.z) - 1.075)) < 0.7)
     return { kind: 'game', id: S.id + '#table' + T.k, game: 'billiards', lane: T.k, label: '球台', prompt: pre + '打撞球（把 ' + POOL.BALLS + ' 顆彩球打進洞）', action: '撞球' };
   for (const V of S.screens) if (Math.hypot(player.x - V.spot[0], player.z - V.spot[1]) < 1.0)
-    return { kind: 'game', id: S.id + '#screen' + V.k, game: 'ktv', lane: V.k, label: '大螢幕', prompt: pre + '唱歌（跟著節拍按，一首大約 30 秒）', action: '唱歌' };
+    return { kind: 'game', id: S.id + '#screen' + V.k, game: 'ktv', lane: V.k, label: '大螢幕', prompt: pre + '選歌、唱歌（跟著節拍按，一首大約 30 秒）', action: '選歌' };
   if (dEx < 1.0) return { kind: 'exit', id: S.id + '#exit', label: '出口', prompt: pre + '走出店外', action: '出去' };
   return null;
 }
 function insideInteract(t) {
   if (t.kind === 'exit') return leaveShop();
   if (t.kind === 'counter' && !inShop.preview) return openShopCard(inShop.id);
-  if (t.kind === 'game') return startMini(t.game, t.lane);
+  if (t.kind === 'game') return t.game === 'ktv' ? openKtvPicker(t.lane, 0) : startMini(t.game, t.lane);   // [12/11] 唱歌先選歌
   return false;
 }
 // 改名：店裡牆上的招牌也換字

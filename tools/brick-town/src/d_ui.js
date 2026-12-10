@@ -246,6 +246,11 @@ const SFX = {
   },
   thud: (X, t, v) => { sfxNoiseHit(X, t, { type: 'lowpass', f: 480, dur: 0.09, gain: 0.32 * v }); sfxTone(X, t, { f: 125, f2: 88, dur: 0.09, gain: 0.2 * v }); },
   bounce: (X, t, v) => { sfxTone(X, t, { f: 250, f2: 205, dur: 0.05, gain: 0.18 * v }); sfxNoiseHit(X, t, { type: 'lowpass', f: 1300, dur: 0.035, gain: 0.12 * v }); },
+  // 唱歌：旋律（k＝[音高, 長度]）、伴奏低音（k＝音高）、大鼓、拍子
+  note: (X, t, v, k) => { const f = k[0], d = k[1]; sfxTone(X, t, { wave: 'triangle', f, dur: d, gain: 0.15, att: 0.012 }); sfxTone(X, t, { f: f * 2, dur: d * 0.6, gain: 0.025, att: 0.01 }); },
+  bass: (X, t, v, k) => { sfxTone(X, t, { f: k, dur: 0.45, gain: 0.2, att: 0.01 }); sfxTone(X, t, { wave: 'triangle', f: k * 2, dur: 0.22, gain: 0.035, att: 0.01 }); },
+  kick: (X, t) => { sfxTone(X, t, { f: 120, f2: 48, dur: 0.13, gain: 0.2 }); },
+  hat: (X, t, v) => { sfxNoiseHit(X, t, { type: 'highpass', f: 7000, q: 0.7, dur: 0.03, gain: 0.1 * v }); },
   net: (X, t, v) => { sfxNoiseHit(X, t, { f: 620, q: 0.7, dur: 0.13, gain: 0.45 * v, att: 0.01 }); },
 };
 // 播一個聲音（聲音關著、快轉測試中都不播）。v 0～1；k 種類（例：打擊的 homer）；delay 晚幾秒（很密的時候排到下一個空檔）

@@ -235,6 +235,10 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   const t18 = await page.evaluate(() => brickTown.target());
   await page.click('canvas');
   await page.keyboard.press('Space');
+  // [12/11] 先選歌：游標在第一首，Enter 開始
+  await page.waitForSelector('[data-testid=sheet][data-kind=ktv-pick]');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => brickTown.mini() && brickTown.mini().kind === 'ktv');
   m = await page.evaluate(() => { brickTown.miniFreeze(true); return brickTown.mini(); });
   const v18 = await page.evaluate(() => ({ title: document.querySelector('#mini-hud .mh-title').textContent, lane: !!document.querySelector('[data-testid=mini-lane]'), signs: brickTown.meshKinds().kinds.sign || 0 }));
   L.check('G18 KTV: screen target 唱歌, Space starts a song, title + note lane shown', in18.screens === 1 && t18 && t18.kind === 'game' && t18.prompt.includes('唱歌') && m && m.kind === 'ktv' && m.phase === 'play' && m.t < 0 && m.notes > 40 && v18.title === '唱歌・' + m.song && v18.lane, { screens: in18.screens, t18, m: m && [m.phase, m.song, m.notes], v18 });
@@ -258,12 +262,14 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   const card19 = await page.evaluate(() => ({ title: document.querySelector('.sh-title').textContent, big: document.querySelector('[data-testid=mini-end-big]').textContent, sub: document.querySelector('[data-testid=mini-end-sub]').textContent, again: document.querySelector('[data-testid=mini-again]').textContent }));
   L.check('G19 song ends → card 唱完了！ with counts and song name; button 再唱一首', m.phase === 'done' && card19.title === '唱完了！' && card19.big === '剛好 ' + m.perfect + ' 個・不錯 ' + m.good + ' 個' && card19.sub.includes(m.song) && card19.again === '再唱一首' && m.played === m.notes, { phase: m.phase, card19, played: m.played, notes: m.notes });
   texts.push(card19.title + card19.big + card19.sub);
-  // G20 再唱一首 → 換下一首；Esc 收乾淨
+  // G20 再唱一首 → 回到選歌（游標在下一首）→ Enter 唱下一首；Esc 收乾淨
   const s0 = m.songK;
   await page.click('[data-testid=mini-again]');
-  await page.waitForTimeout(100);
+  await page.waitForSelector('[data-testid=sheet][data-kind=ktv-pick]');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => brickTown.mini() && brickTown.mini().kind === 'ktv');
   m = await kinfo();
-  L.check('G20 再唱一首 → next song', m && m.kind === 'ktv' && m.songK === (s0 + 1) % 3 && m.perfect === 0 && m.phase === 'play', m && [m.songK, s0, m.song]);
+  L.check('G20 再唱一首 → song list → Enter sings the next song', m && m.kind === 'ktv' && m.songK === (s0 + 1) % 6 && m.perfect === 0 && m.phase === 'play', m && [m.songK, s0, m.song]);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(150);
   const e20 = await page.evaluate(() => ({ mini: brickTown.mini(), lane: !!document.getElementById('mini-lane'), kinds: brickTown.meshKinds().kinds.mini || 0, rz: brickTown.getPlayer() }));

@@ -8,7 +8,8 @@
 // • 打擊練習：投球機亮燈後投球，球飛過來時按空白鍵揮棒；一輪 10 球，時機剛好會打到北牆上的「全壘打」看板。
 // • [段 4] 撞球（撞球館）：A／D（或 ←／→）轉方向，空白鍵定方向、再照力道條出桿；把 6 顆彩球打進洞，數用了幾桿。白球進洞就放回來。
 // • [段 4] 唱歌（KTV）：站在大螢幕前按空白鍵開始；音符從右邊滑到黃線時按空白鍵（剛好／不錯），沒按到的就過去，不扣什麼。
-//   三首原創的短曲（程式產生的旋律，不是任何現有的歌）；音效開著才會聽到旋律。
+//   [12/11] 先選歌：六首原創的短曲（程式產生的旋律，不是任何現有的歌），寫著快慢、大約幾秒、幾個音；唱完〔再唱一首〕回到選歌，游標停在下一首。
+//   音效開著才聽得到旋律和伴奏（每小節第一拍低音、每一拍輕輕的拍子；前奏一小節數拍子）。
 // • 手機：點右下按鈕或點畫面（保齡球左右移用面板上的按鈕）。鏡頭固定在球道／打擊區後面；減少動態效果時鏡頭不跟著球跑。
 // • [12/11] 音效（〔設定 › 聲音〕打開才有，預設關）：物理那層只把「這一步撞到什麼」記在 g.ev，
 //   畫面這層照遊戲裡的時間拿去播（同一種聲音太密就跳過），所以快轉測試數得到、也不會真的出聲。
@@ -399,20 +400,35 @@ function poolAfter(g, ang, spin, hit) {
 
 // ---------------- 唱歌：原創短曲、判定（純計算） ----------------
 const KTV = { LEAD: 2.0, PERFECT: 0.07, GOOD: 0.16, FREQ: [262, 294, 330, 392, 440, 523, 587, 659] };
-const KTV_SONGS = [['小鎮散步曲', 100], ['磚頭進行曲', 112], ['週末慢慢走', 92]];
-// 第 k 首：前奏 4 拍＋12 小節（每小節 4 拍，偶爾加半拍；每 4 小節最後一拍休息），旋律在 8 個音之間小步走
+// [12/11] 六首（前三首跟以前一模一樣）。beats 每小節幾拍（3＝圓舞曲）、bars 幾小節、eighth 加半拍音的機率、
+// hold 拉長音（下一拍不唱）的機率、lo hi 音域（KTV.FREQ 的第幾個音）、prog 伴奏每小節的低音（四小節一輪）
+const KTV_PROG = { pop: [131, 98, 110, 87], waltz: [131, 87, 98, 131] };
+const KTV_SONGS = [
+  { name: '小鎮散步曲', bpm: 100 },
+  { name: '磚頭進行曲', bpm: 112 },
+  { name: '週末慢慢走', bpm: 92 },
+  { name: '晴天曬棉被', bpm: 96, eighth: 0.12, hold: 0.3, lo: 0, hi: 5 },
+  { name: '磚頭圓舞曲', bpm: 138, beats: 3, bars: 16, eighth: 0.08, lo: 2, hi: 7, prog: 'waltz' },
+  { name: '巷口路燈亮了', bpm: 120, eighth: 0.45, lo: 1, hi: 7 },
+];
+const KTV_N = KTV_SONGS.length;
+const ktvPace = bpm => bpm < 98 ? '慢慢的' : bpm < 115 ? '普通' : '輕快';
+// 第 k 首：前奏一小節＋bars 小節（偶爾加半拍、拉長音；每 4 小節最後一拍休息），旋律在音域裡小步走
 function ktvSong(k) {
-  k = ((k % 3) + 3) % 3;
-  const [name, bpm] = KTV_SONGS[k], rng = mgRng(77 + k * 101), spb = 60 / bpm, notes = [];
-  let deg = 2;
-  for (let bar = 0; bar < 12; bar++) for (let beat = 0; beat < 4; beat++) {
-    if (beat === 3 && bar % 4 === 3) continue;
-    const b = 4 + bar * 4 + beat;
-    notes.push({ t: b * spb, d: deg, res: null });
-    if (bar % 4 !== 3 && rng() < 0.3) notes.push({ t: (b + 0.5) * spb, d: clamp(deg + (rng() < 0.5 ? 1 : -1), 0, 7), res: null });
-    deg = clamp(deg + Math.round((rng() - 0.5) * 3), 0, 7);
+  k = ((Math.round(k) % KTV_N) + KTV_N) % KTV_N;
+  const S = KTV_SONGS[k], bpm = S.bpm, beats = S.beats || 4, bars = S.bars || 12, eighth = S.eighth != null ? S.eighth : 0.3, hold = S.hold || 0;
+  const lo = S.lo || 0, hi = S.hi != null ? S.hi : 7, lead = beats, rng = mgRng(77 + k * 101), spb = 60 / bpm, notes = [];
+  let deg = clamp(2, lo, hi), rest = false;
+  for (let bar = 0; bar < bars; bar++) for (let beat = 0; beat < beats; beat++) {
+    if (beat === beats - 1 && bar % 4 === 3) continue;
+    if (rest) { rest = false; continue; }   // 上一個音拉長了：這一拍不唱
+    const b = lead + bar * beats + beat, n = { t: b * spb, d: deg, res: null };
+    notes.push(n);
+    if (hold && beat < beats - 1 && rng() < hold) { rest = true; n.long = true; }
+    else if (bar % 4 !== 3 && rng() < eighth) notes.push({ t: (b + 0.5) * spb, d: clamp(deg + (rng() < 0.5 ? 1 : -1), lo, hi), res: null });
+    deg = clamp(deg + Math.round((rng() - 0.5) * 3), lo, hi);
   }
-  return { k, name, bpm, notes, len: (4 + 12 * 4 + 2) * spb };
+  return { k, name: S.name, bpm, beats, bars, lead, prog: KTV_PROG[S.prog || 'pop'], notes, len: (lead + bars * beats + 2) * spb };
 }
 // 按下去：最近一個還沒判定的音符，差 0.07 秒內＝剛好、0.16 秒內＝不錯；太遠就當作沒按
 function ktvJudge(song, now) {
@@ -857,7 +873,7 @@ function poolSync(m) {
 
 // ---------------- 唱歌：控制、畫面 ----------------
 function ktvOpen(m, V, songK) {
-  m.V = V; m.song = ktvSong(songK); m.ph = 'play'; m.t = -1.5; m.perfect = 0; m.good = 0; m.flashT = -1; m.lastRes = null; m.played = 0;
+  m.V = V; m.song = ktvSong(songK); m.ph = 'play'; m.t = -1.5; m.perfect = 0; m.good = 0; m.flashT = -1; m.lastRes = null; m.played = 0; m.beatsHeard = 0;
   m.spot = V.spot.slice(); m.spotYaw = Math.PI / 2;
   // 螢幕上方：歌名（招牌字）
   const sg = makeSign('♪ ' + m.song.name, '#3B2A6E', Math.min(2.4, V.w), 0.42, { role: 'ktvTitle' });
@@ -872,8 +888,16 @@ function ktvTick(m, h) {
   const t0 = m.t;
   m.t += h;
   if (m.flashT >= 0) { m.flashT += h; if (m.flashT > 0.5) m.flashT = -1; }
-  // 旋律：音符走到黃線那一刻響（音效開著才有）
-  for (const n of S.notes) if (n.t > t0 && n.t <= m.t) { m.played++; beep([[KTV.FREQ[n.d], Math.min(0.28, 30 / S.bpm)]]); }
+  // 旋律：音符走到黃線那一刻響（音效開著才有；拉長的音響久一點）
+  for (const n of S.notes) if (n.t > t0 && n.t <= m.t) { m.played++; mgSound(m, 'note', 1, [KTV.FREQ[n.d], n.long ? Math.min(0.6, 96 / S.bpm) : Math.min(0.28, 30 / S.bpm)]); }
+  // 伴奏：前奏一小節數拍子（輕輕的），之後每小節第一拍低音＋大鼓、剩下的拍子輕輕的；歌唱完就停
+  const spb = 60 / S.bpm, b0 = Math.floor(t0 / spb), b1 = Math.floor(m.t / spb), end = S.lead + S.bars * S.beats;
+  for (let b = Math.max(0, b0 + 1); b <= b1 && b < end; b++) {
+    m.beatsHeard++;
+    if (b < S.lead) { mgSound(m, 'hat', 0.8); continue; }
+    const bar = Math.floor((b - S.lead) / S.beats), beat = (b - S.lead) % S.beats;
+    if (beat === 0) { mgSound(m, 'bass', 1, S.prog[bar % 4]); mgSound(m, 'kick', 1); } else mgSound(m, 'hat', 0.6);
+  }
   if (m.t >= S.len) { m.ph = 'done'; m.t = S.len; miniEndCard(m); }
 }
 function ktvAct(m) {
@@ -898,6 +922,31 @@ function ktvSync(m) {
   // 麥克風在舉起來的那隻手上（主角面向 −x；舉起來的手在 +z 那一側、往前 0.42 m），頭往主角的臉傾
   m.mic.position.set(player.x - 0.42, 1.12 + player.bob.position.y, player.z + 0.34);
   m.mic.rotation.set(0, 0, -0.6);
+}
+
+// [12/11] 選歌：大螢幕前按空白鍵先選一首（上下鍵移、Enter 或數字鍵 1～6 選、手機直接點）；Esc 或〔先不唱〕關掉
+// focusK：游標先停在哪一首（再唱一首＝下一首）
+function openKtvPicker(lane, focusK) {
+  const S = inShop;
+  if (!S || !S.screens || !S.screens[lane] || mini || curSheet) return false;
+  const songs = KTV_SONGS.map((x, k) => ktvSong(k)), fk = ((Math.round(focusK || 0) % KTV_N) + KTV_N) % KTV_N;
+  const pick = k => { closeSheet(); startMini('ktv', lane, { song: k }); };
+  const rows = songs.map((sg, k) => {
+    const b = btn(null, { tid: 'ktv-song-' + k, 'data-song': String(k), 'aria-label': sg.name + '，' + ktvPace(sg.bpm) + (sg.beats === 3 ? '，三拍子' : '') + '，大約 ' + Math.round(sg.len) + ' 秒，' + sg.notes.length + ' 個音', onclick: () => pick(k) }, 'ktv-row');
+    b.append(h('b', { class: 'kr-name', text: '♪ ' + sg.name }), h('span', { class: 'kr-sub', text: ktvPace(sg.bpm) + (sg.beats === 3 ? '・三拍子' : '') + '・大約 ' + Math.round(sg.len) + ' 秒・' + sg.notes.length + ' 個音' }));
+    b.append(h('span', { class: 'k', text: String(k + 1) }));
+    return b;
+  });
+  const list = h('div', { class: 'ktv-list', tid: 'ktv-list', role: 'group', 'aria-label': '歌單' }, rows);
+  list.addEventListener('keydown', e => {
+    const i = rows.indexOf(document.activeElement);
+    if (e.code === 'ArrowDown' || e.code === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); rows[((i < 0 ? 0 : i + (e.code === 'ArrowDown' ? 1 : -1)) + KTV_N) % KTV_N].focus(); return; }
+    const dg = /^(Digit|Numpad)([1-9])$/.exec(e.code);
+    if (dg && Number(dg[2]) <= KTV_N && !e.repeat) { e.preventDefault(); e.stopPropagation(); pick(Number(dg[2]) - 1); }
+  });
+  openSheet({ kind: 'ktv-pick', title: '選一首歌', sub: '都是小鎮自己的原創短曲，' + (isTouch ? '點一首就開始。' : '上下鍵選、Enter 開始（也可以按數字鍵）。'), body: [list], actions: [closeBtn('先不唱')], focus: rows[fk] });
+  try { rows[fk].scrollIntoView({ block: 'nearest' }); } catch (e) { /* 不影響 */ }   // 游標停的那一首（例：再唱一首的下一首）捲到看得見
+  return true;
 }
 
 // ---------------- 共用：聲音、每一格、快轉、鏡頭、按鍵 ----------------
@@ -1118,7 +1167,7 @@ function miniHudUpdate(m) {
       if (!n) return;
       d.style.left = (12 + (n.t - now) / KTV.LEAD * 84).toFixed(2) + '%';
       d.style.bottom = (18 + n.d * 7) + '%';
-      d.className = 'ml-note' + (n.res ? ' ' + n.res : '');
+      d.className = 'ml-note' + (n.res ? ' ' + n.res : '') + (n.long ? ' long' : '');
     });
     L.classList.toggle('hit', m.flashT >= 0);
     const key = m.perfect + '|' + m.good + '|' + m.ph + '|' + m.msg;
@@ -1176,7 +1225,7 @@ const MINI_SOUND_HINT = {
   bowling: '到〔設定〕打開聲音，就聽得到球滾過去、球瓶倒下的聲音。',
   billiards: '到〔設定〕打開聲音，就聽得到球互相碰撞、進洞的聲音。',
   batting: '到〔設定〕打開聲音，就聽得到投球機投球、球棒打到球的聲音。',
-  ktv: '到〔設定〕打開聲音，唱的時候就聽得到旋律。',
+  ktv: '到〔設定〕打開聲音，唱的時候就聽得到旋律和伴奏。',
 };
 function miniEndCard(m) {
   let title, big, sub;
@@ -1197,7 +1246,11 @@ function miniEndCard(m) {
     kind: 'mini-end', title,
     body: [h('p', { class: 'mini-big', tid: 'mini-end-big', text: big }), para(sub, { tid: 'mini-end-sub' }), para('只是玩玩：不會換磚頭，也不會記下來。', { class: 'fine' })]
       .concat(state.settings.sound ? [] : [para(MINI_SOUND_HINT[m.kind] || MINI_SOUND_HINT.bowling, { class: 'fine', tid: 'mini-sound-hint' })]),
-    actions: [btn(m.kind === 'batting' ? '再一輪' : m.kind === 'ktv' ? '再唱一首' : '再一局', { tid: 'mini-again', onclick: () => { miniRestart(); closeSheet(); } }, 'pri'), btn('回到店裡', { tid: 'mini-back', onclick: () => closeSheet() })],
+    actions: [btn(m.kind === 'batting' ? '再一輪' : m.kind === 'ktv' ? '再唱一首' : '再一局', { tid: 'mini-again', onclick: () => {
+      // [12/11] 唱歌：回到選歌（游標停在下一首）；別的遊戲照舊直接再一局
+      if (m.kind === 'ktv') { const lane = m.k, next = m.song.k + 1; closeSheet(); if (mini) endMini(true); openKtvPicker(lane, next); return; }
+      miniRestart(); closeSheet();
+    } }, 'pri'), btn('回到店裡', { tid: 'mini-back', onclick: () => closeSheet() })],
     onClose: () => { if (mini && mini.ph === 'done') endMini(); },
   });
 }
@@ -1213,7 +1266,8 @@ function miniInfo() {
       ball: g.ball ? { x: g.ball.x, z: g.ball.z, on: g.ball.on, gut: g.ball.gut, touched: g.ball.touched } : null, L: Object.assign({}, m.L) });
   } else if (m.kind === 'ktv') {
     const S = m.song, next = S.notes.find(n => !n.res && n.t >= m.t - KTV.GOOD);
-    Object.assign(o, { song: S.name, songK: S.k, bpm: S.bpm, notes: S.notes.length, perfect: m.perfect, good: m.good, t: m.t, len: S.len, played: m.played,
+    Object.assign(o, { song: S.name, songK: S.k, bpm: S.bpm, beats: S.beats, bars: S.bars, lead: S.lead, longNotes: S.notes.filter(n => n.long).length, beatsHeard: m.beatsHeard,
+      notes: S.notes.length, perfect: m.perfect, good: m.good, t: m.t, len: S.len, played: m.played,
       nextIn: next ? next.t - m.t : null, judged: S.notes.filter(n => n.res).length });
   } else if (m.kind === 'billiards') {
     const g = m.g;

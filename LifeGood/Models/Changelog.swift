@@ -13,6 +13,10 @@ struct ChangelogEntry: Identifiable {
 /// 慣例：**每次改版在最上面新增一筆**（新到舊）。
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "25.673", build: 1426, date: "2026/12/11", notes: [
+            "【新增】**KTV 可以選歌**：大螢幕前先選一首，六首小鎮原創短曲，寫著快慢和大約幾秒；唱完〔再唱一首〕會停在下一首。",
+            "【新增】唱歌多了伴奏：前奏數拍子、每小節的低音和拍子（聲音打開才聽得到）。",
+        ]),
         ChangelogEntry(version: "25.672", build: 1425, date: "2026/12/11", notes: [
             "【新增】**磚頭小鎮的小遊戲有音效了**：保齡球滾過球道、球瓶倒下，撞球互碰、進洞，打擊練習的投球機、揮棒、打到球都有聲音。",
             "【說明】聲音預設關，在小鎮的〔設定〕打開；聲音關著時結算卡會提醒一句。",
