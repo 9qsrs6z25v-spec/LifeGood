@@ -198,6 +198,8 @@ function openSettings() {
   openSheet({ kind: 'settings', title: '設定', body, actions: [closeBtn()], focus: 'panel' });
 }
 
+// 選歌提示：Mac 鍵盤上那顆寫的是 return
+KTV_ENTER = 'return';
 // 電腦版走進去的場館用一般名字（不寫「示範」）
 TRY_VENUES.bowling[0] = '保齡球館'; TRY_VENUES.stadium[0] = '棒球場'; TRY_VENUES.billiards[0] = '撞球館'; TRY_VENUES.ktv[0] = 'KTV';
 

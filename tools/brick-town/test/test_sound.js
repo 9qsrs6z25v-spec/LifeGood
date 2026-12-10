@@ -45,9 +45,11 @@ const GAP = { ballpin: 0.05, pin: 0.03, down: 0.04, pit: 0.1, pinpit: 0.1, click
 
   // S2 每一種聲音畫進離線 AudioContext（跟遊戲裡同一條總線、同一套滾動聲）：聽得到、不破音、很快收掉；滾動聲一直響到收掉為止
   const rendered = {};
+  // 唱歌的旋律、低音要帶音高（note：[音高, 長度]；bass：音高）；其他的 k 是種類
+  const KARG = { note: [[392, 0.25]], bass: [98] };
   for (const n of s0.names.concat(['roll'])) {
-    const kinds = n === 'crack' ? ['homer', 'hit', 'grounder', 'foul'] : n === 'roll' ? [null, 'gut'] : [null];
-    for (const k of kinds) rendered[n + (k ? ':' + k : '')] = await page.evaluate(([n, k]) => brickTown.sfxRender(n, 1, k), [n, k]);
+    const kinds = n === 'crack' ? ['homer', 'hit', 'grounder', 'foul'] : n === 'roll' ? [null, 'gut'] : KARG[n] || [null];
+    for (const k of kinds) rendered[n + (k && typeof k === 'string' ? ':' + k : '')] = await page.evaluate(([n, k]) => brickTown.sfxRender(n, 1, k), [n, k]);
   }
   const bad2 = Object.entries(rendered).filter(([n, r]) => !r || r.peak < 0.03 || r.peak > 0.5 || r.rms < 0.001 ||
     (n.startsWith('roll') ? (r.dur < 0.55 || r.dur > 1.0) : (r.dur < 0.02 || r.dur > 0.4)));

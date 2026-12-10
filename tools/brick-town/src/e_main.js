@@ -322,6 +322,8 @@ const hooks = {
   sfxInfo() { return { sound: state.settings.sound, ctx: actx ? actx.state : 'none', roll: !!rollLoop, mute: sfxMute, count: sfxCount, log: sfxLog.slice(-80), names: Object.keys(SFX) }; },
   sfxSuspend() { if (actx && actx.state === 'running') actx.suspend(); return actx ? actx.state : 'none'; },   // 測試用：假裝被系統暫停
   miniSoundHints() { return Object.assign({}, MINI_SOUND_HINT); },
+  // [12/11] 唱歌：第 k 首的音符（[時間, 第幾個音, 拉長]）和長度（測試看前三首有沒有變）
+  ktvNotes(k) { const s = ktvSong(Number(k) || 0); return { name: s.name, len: s.len, beats: s.beats, bars: s.bars, lead: s.lead, bpm: s.bpm, notes: s.notes.map(n => [n.t, n.d, !!n.long]) }; },
   sfxRender(name, v, k) { return sfxRender(String(name), v == null ? 1 : Number(v), k); },
   reduceMotion,
   canSave() { return store.canSave(); },

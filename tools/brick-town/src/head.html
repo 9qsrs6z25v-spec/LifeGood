@@ -270,7 +270,7 @@ button, input, select, textarea { font-family: var(--font); }
 #mini-lane .ml-note { position: absolute; width: 24px; height: 14px; margin-left: -12px; background: #2DE0E8; border: 2px solid #12151C; }
 #mini-lane .ml-note.perfect { background: #F2C14E; }
 #mini-lane .ml-note.good { background: #FFFBF3; }
-#mini-lane .ml-note.long { width: 44px; }
+#mini-lane .ml-note.long { width: 44px; margin-left: -22px; }   /* 跟短的一樣：中間對準時間點 */
 /* [12/11] 選歌：一首一列（歌名、快慢・大約幾秒・幾個音；電腦右邊寫數字鍵） */
 .ktv-list { display: flex; flex-direction: column; gap: 8px; }
 .ktv-row { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 56px; padding: 8px 44px 8px 14px; text-align: left; }
@@ -279,8 +279,16 @@ button, input, select, textarea { font-family: var(--font); }
 .ktv-row .k { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--ink2); font-weight: 500; }
 .touch .ktv-row .k { display: none; }
 .touch .ktv-row { padding-right: 14px; }
-/* 手機橫拿（矮又寬）：兩欄，一眼看到比較多首 */
-@media (max-height: 500px) and (min-width: 600px) { .ktv-list { display: grid; grid-template-columns: 1fr 1fr; } }
+/* 手機橫拿（矮又寬）：兩欄、列矮一點、不寫說明那行、按鈕那排薄一點，六首都看得到（有瀏海、底下有橫條也一樣） */
+@media (max-height: 500px) and (min-width: 540px) {
+  .ktv-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .ktv-row { min-height: 46px; padding-top: 4px; padding-bottom: 4px; }
+  .ktv-row .kr-name { font-size: 15px; }
+  .ktv-row .kr-sub { font-size: 12px; }
+  .sheet[data-kind=ktv-pick] > .sh-sub { display: none; }
+  .compact .sheet[data-kind=ktv-pick] { max-height: calc(100% - 8px); padding-top: 12px; }
+  .compact .sheet[data-kind=ktv-pick] > .sh-actions { margin-top: 4px; padding-top: 4px; padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); }
+}
 .compact #mini-lane { bottom: calc(118px + env(safe-area-inset-bottom, 0px)); height: 84px; }
 .mh-line { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; font-size: 14px; }
 .mh-msg { min-height: 1.5em; font-size: 18px; font-weight: 700; line-height: 1.5; color: #F2C14E; text-align: center; }

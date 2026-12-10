@@ -409,10 +409,11 @@ const KTV_SONGS = [
   { name: '週末慢慢走', bpm: 92 },
   { name: '晴天曬棉被', bpm: 96, eighth: 0.12, hold: 0.3, lo: 0, hi: 5 },
   { name: '磚頭圓舞曲', bpm: 138, beats: 3, bars: 16, eighth: 0.08, lo: 2, hi: 7, prog: 'waltz' },
-  { name: '巷口路燈亮了', bpm: 120, eighth: 0.45, lo: 1, hi: 7 },
+  { name: '巷口路燈亮了', bpm: 120, eighth: 0.6, lo: 1, hi: 7 },
 ];
 const KTV_N = KTV_SONGS.length;
 const ktvPace = bpm => bpm < 98 ? '慢慢的' : bpm < 115 ? '普通' : '輕快';
+let KTV_ENTER = 'Enter';   // 選歌提示寫的按鍵名字（電腦版 App 改成 Mac 鍵盤上寫的 return）
 // 第 k 首：前奏一小節＋bars 小節（偶爾加半拍、拉長音；每 4 小節最後一拍休息），旋律在音域裡小步走
 function ktvSong(k) {
   k = ((Math.round(k) % KTV_N) + KTV_N) % KTV_N;
@@ -420,7 +421,7 @@ function ktvSong(k) {
   const lo = S.lo || 0, hi = S.hi != null ? S.hi : 7, lead = beats, rng = mgRng(77 + k * 101), spb = 60 / bpm, notes = [];
   let deg = clamp(2, lo, hi), rest = false;
   for (let bar = 0; bar < bars; bar++) for (let beat = 0; beat < beats; beat++) {
-    if (beat === beats - 1 && bar % 4 === 3) continue;
+    if (beat === beats - 1 && bar % 4 === 3) { rest = false; continue; }   // 樂句最後一拍休息（拉長的音就蓋過去，不要帶到下一句）
     if (rest) { rest = false; continue; }   // 上一個音拉長了：這一拍不唱
     const b = lead + bar * beats + beat, n = { t: b * spb, d: deg, res: null };
     notes.push(n);
@@ -938,13 +939,27 @@ function openKtvPicker(lane, focusK) {
     return b;
   });
   const list = h('div', { class: 'ktv-list', tid: 'ktv-list', role: 'group', 'aria-label': '歌單' }, rows);
-  list.addEventListener('keydown', e => {
-    const i = rows.indexOf(document.activeElement);
-    if (e.code === 'ArrowDown' || e.code === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); rows[((i < 0 ? 0 : i + (e.code === 'ArrowDown' ? 1 : -1)) + KTV_N) % KTV_N].focus(); return; }
-    const dg = /^(Digit|Numpad)([1-9])$/.exec(e.code);
-    if (dg && Number(dg[2]) <= KTV_N && !e.repeat) { e.preventDefault(); e.stopPropagation(); pick(Number(dg[2]) - 1); }
+  let cur = fk;   // 游標在哪一首（點到空白處、標題，焦點離開歌單也記得）
+  rows.forEach((r, k) => r.addEventListener('focus', () => { cur = k; }));
+  // 雙擊〔再唱一首〕、連點兩下〔選歌〕：第二下會落在剛跳出來的歌單上，前 0.4 秒的點擊不算（鍵盤照樣馬上有用）
+  const sheet = openSheet({ kind: 'ktv-pick', title: '選一首歌', sub: '都是小鎮自己的原創短曲，' + (isTouch ? '點一首就開始。' : '上下鍵選、按 ' + KTV_ENTER + ' 開始（也可以按數字鍵）。'),
+    body: [list], actions: [closeBtn('先不唱')], focus: rows[fk], settleMs: 400 });
+  // 鍵盤（整個對話框都聽，焦點不在歌上也有用）：↑↓ 一次一列（兩欄的時候一次跳一列）、←→ 前後一首、Enter 唱游標那一首、數字鍵直接唱
+  sheet.panel.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const i = rows.indexOf(document.activeElement), c = e.code;
+    if (c === 'ArrowDown' || c === 'ArrowUp' || c === 'ArrowLeft' || c === 'ArrowRight') {
+      e.preventDefault(); e.stopPropagation();
+      if (i < 0) { rows[cur].focus(); return; }
+      const cs = getComputedStyle(list), cols = cs.display === 'grid' ? Math.max(1, cs.gridTemplateColumns.split(' ').length) : 1;
+      const step = c === 'ArrowDown' ? cols : c === 'ArrowUp' ? -cols : c === 'ArrowRight' ? 1 : -1;
+      rows[((i + step) % KTV_N + KTV_N) % KTV_N].focus();
+      return;
+    }
+    if ((c === 'Enter' || c === 'NumpadEnter') && i < 0 && !(document.activeElement && document.activeElement.tagName === 'BUTTON')) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) pick(cur); return; }
+    const dg = /^(Digit|Numpad)([1-9])$/.exec(c);
+    if (dg && Number(dg[2]) <= KTV_N) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) pick(Number(dg[2]) - 1); }
   });
-  openSheet({ kind: 'ktv-pick', title: '選一首歌', sub: '都是小鎮自己的原創短曲，' + (isTouch ? '點一首就開始。' : '上下鍵選、Enter 開始（也可以按數字鍵）。'), body: [list], actions: [closeBtn('先不唱')], focus: rows[fk] });
   try { rows[fk].scrollIntoView({ block: 'nearest' }); } catch (e) { /* 不影響 */ }   // 游標停的那一首（例：再唱一首的下一首）捲到看得見
   return true;
 }
