@@ -264,6 +264,8 @@ struct SettingsView: View {
     @State private var showRestorePicker = false
     /// [v25.669] 按了〔復原資料快照〕、選項還在背景整理：整理好就接著開選單
     @State private var restoreTapPending = false
+    /// [v25.670] 匯入走到哪、結果是什麼：直接寫在〔匯入資料〕下面（使用者 12/10：按完什麼反應都沒有，不知道有沒有匯入）
+    @State private var importStatus: String?
     /// [v25.669] 選中的那一份各幾筆（確認框寫出來）
     @State private var restoreCandidateCounts: SnapshotCounts?
     /// [v25.669] 資料保護的診斷（手機還沒解鎖時被叫醒、擋下的空白存檔）
@@ -484,15 +486,16 @@ struct SettingsView: View {
             // 匯入模式選擇
             .alert("匯入模式", isPresented: $showImportModeAlert) {
                 Button("合併（保留現有資料）") {
-                    performImport(mode: .merge)
+                    runImportAfterAlert(.merge)
                 }
                 Button("取代（覆蓋全部資料）", role: .destructive) {
-                    performImport(mode: .replace)
+                    runImportAfterAlert(.replace)
                 }
                 Button("取消", role: .cancel) {
                     pendingImportData = nil
                     if let u = pendingBackupURL { try? FileManager.default.removeItem(at: u) }
                     pendingBackupURL = nil
+                    importStatus = "沒有匯入（按了取消）"
                 }
             } message: {
                 Text("請選擇匯入方式。合併會跳過已存在的紀錄；取代會刪除現有資料並以匯入檔案覆蓋。")
@@ -525,8 +528,8 @@ struct SettingsView: View {
                     Button(c.label + "（" + restoreShortTime(c.snapshot.date) + "）") {
                         restoreCandidate = (c.snapshot.url, c.snapshot.date)
                         restoreCandidateCounts = c.snapshot.counts
-                        // 等選單收完再問「確定要復原嗎」
-                        DispatchQueue.main.async { showRestoreConfirm = true }
+                        // 等選單收完再問「確定要復原嗎」（[v25.670] 馬上跳會被 iOS 26 吞掉：等選單收好）
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { showRestoreConfirm = true }
                     }
                 }
                 Button("取消", role: .cancel) {}
@@ -1913,6 +1916,7 @@ struct SettingsView: View {
 
             // 匯入
             Button {
+                importStatus = nil
                 showImporter = true
             } label: {
                 settingsActionRow(
@@ -1923,6 +1927,12 @@ struct SettingsView: View {
                 )
             }
             .foregroundStyle(.primary)
+            // [v25.670] 匯入走到哪、結果（提示框萬一沒跳出來，這裡也看得到）
+            if let s = importStatus {
+                Label(s, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         } header: {
             Text("資料管理")
         } footer: {
@@ -2175,7 +2185,8 @@ struct SettingsView: View {
         restoreResultMessage = success
             ? "已成功復原至 \(formatRestoreDate(candidate.date)) 的資料。"
             : "復原失敗，快照資料可能已損壞。"
-        showRestoreResult = true
+        // [v25.670] 「確定要復原嗎」還在收：等它收好再跳結果
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { showRestoreResult = true }
         loadRestoreChoices()
     }
 
@@ -2585,13 +2596,14 @@ struct SettingsView: View {
 
     // MARK: - 匯入
 
+    /// [v25.670] 檔案選單收起來的那一下馬上跳提示框，iOS 26 會把它吞掉（使用者 12/10：按了匯入什麼反應都沒有）：
+    /// 選好檔案之後、按了合併／取代之後，都等前一個畫面收好再跳下一個
     private func handleFileImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
             guard url.startAccessingSecurityScopedResource() else {
-                importResultMessage = "無法存取選取的檔案"
-                showImportResult = true
+                finishImport("無法存取選取的檔案", afterDelay: true)
                 return
             }
             defer { url.stopAccessingSecurityScopedResource() }
@@ -2604,21 +2616,40 @@ struct SettingsView: View {
                     try? FileManager.default.removeItem(at: tmp)
                     try FileManager.default.copyItem(at: url, to: tmp)
                     pendingBackupURL = tmp
-                    showImportModeAlert = true
                 } else {
                     let data = try Data(contentsOf: url)
                     pendingImportData = data
-                    showImportModeAlert = true
                 }
+                importStatus = "已選好檔案，等你選合併或取代"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { showImportModeAlert = true }
             } catch {
-                importResultMessage = "讀取檔案失敗：\(error.localizedDescription)"
-                showImportResult = true
+                finishImport("讀取檔案失敗：\(error.localizedDescription)", afterDelay: true)
             }
         case .failure(let error):
-            importResultMessage = "選取檔案失敗：\(error.localizedDescription)"
+            finishImport("選取檔案失敗：\(error.localizedDescription)", afterDelay: true)
+        }
+    }
+
+    /// [v25.670] 按了合併／取代：等「匯入模式」收好再匯入、再跳結果（提示框接提示框太快，後面那個會被吞掉）
+    private func runImportAfterAlert(_ mode: UnifiedImporter.Mode) {
+        importStatus = "匯入中…"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { performImport(mode: mode) }
+    }
+
+    /// [v25.670] 匯入結果：寫在〔匯入資料〕下面（含時間），再跳「匯入結果」。afterDelay：前一個畫面還在收的時候用
+    private func finishImport(_ message: String, afterDelay: Bool = false) {
+        importResultMessage = message
+        importStatus = Self.importTimeFormatter.string(from: Date()) + " " + message
+        if afterDelay {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { showImportResult = true }
+        } else {
             showImportResult = true
         }
     }
+
+    private static let importTimeFormatter: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "HH:mm"; return f
+    }()
 
     /// [v25.669] 三份資料排隊中的存檔先寫完（比哪幾類變了之前）
     private func flushStoreSaves() {
@@ -2639,40 +2670,56 @@ struct SettingsView: View {
         let before = SyncSafety.guardedData()
         // 完整備份檔（含照片）
         if let backupURL = pendingBackupURL {
+            let message: String
             do {
                 let summary = try FullBackup.restore(from: backupURL, mode: mode,
                                                      expense: store, finance: financeStore, life: lifeStore)
-                importResultMessage = (mode == .merge ? "已合併匯入完整備份：" : "已取代為完整備份：") + summary
+                message = (mode == .merge ? "已合併匯入完整備份：" : "已取代為完整備份：") + summary
                 importSucceeded(since: before)
             } catch {
-                importResultMessage = "完整備份匯入失敗：\(error.localizedDescription)"
+                message = "完整備份匯入失敗：\(error.localizedDescription)"
             }
             try? FileManager.default.removeItem(at: backupURL)
             pendingBackupURL = nil
-            showImportResult = true
+            finishImport(message)
             return
         }
-        guard let data = pendingImportData else { return }
+        guard let data = pendingImportData else {
+            finishImport("沒有匯入：找不到剛剛選的檔案，請再選一次")
+            return
+        }
         // 自動辨識：部屬資料檔走部屬匯入，否則走三模式完整匯入
+        let message: String
         if SubordinateImporter.isSubordinateExport(data) {
             let r = SubordinateImporter.importData(data: data, mode: mode, life: lifeStore)
-            importResultMessage = (mode == .merge ? "已合併匯入部屬資料：" : "已取代部屬資料：") + r.summary
+            message = (mode == .merge ? "已合併匯入部屬資料：" : "已取代部屬資料：") + r.summary
             importSucceeded(since: before)
         } else {
             let result = UnifiedImporter.importData(
                 data: data, mode: mode,
                 expense: store, finance: financeStore, life: lifeStore
             )
-            switch mode {
-            case .merge:
-                importResultMessage = "成功合併匯入：\(result.summary)"
-            case .replace:
-                importResultMessage = "已取代為匯入資料：\(result.summary)"
+            if result.isEmpty {
+                // [v25.670] 一筆都沒進來：說清楚（以前寫「成功合併匯入：沒有資料」，看不出是沒匯入）
+                if let f = result.failure {
+                    message = "沒有匯入任何資料：\(f)"
+                } else if mode == .merge {
+                    message = "沒有新增的資料：檔案裡的這台都已經有了"
+                } else {
+                    message = "沒有匯入任何資料：檔案裡沒有資料"
+                }
+            } else {
+                switch mode {
+                case .merge:
+                    message = "成功合併匯入：\(result.summary)"
+                case .replace:
+                    message = "已取代為匯入資料：\(result.summary)"
+                }
+                importSucceeded(since: before)
             }
-            if !result.isEmpty { importSucceeded(since: before) }
         }
         pendingImportData = nil
-        showImportResult = true
+        finishImport(message)
     }
 
     // MARK: - Helpers

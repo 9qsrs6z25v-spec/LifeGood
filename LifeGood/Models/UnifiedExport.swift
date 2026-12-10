@@ -823,6 +823,9 @@ enum UnifiedImporter {
         /// [v25.552] 運動紀錄
         var workouts: Int = 0
 
+        /// [v25.670] 檔案讀不懂時，哪一格讀不懂（只寫欄位的路徑，不寫內容）
+        var failure: String?
+
         /// [v25.669] 一筆都沒進來（檔案看不懂、或裡面沒有這幾類）
         var isEmpty: Bool {
             let a = expenses + incomes + insurances + stocks + vehicles
@@ -863,7 +866,16 @@ enum UnifiedImporter {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
-        if let payload = try? decoder.decode(UnifiedExport.self, from: data) {
+        // [v25.670] 讀不懂時記下是哪一格（最後回傳的「沒有匯入任何資料」會寫出來）
+        var unifiedError: Error?
+        let decoded: UnifiedExport?
+        do {
+            decoded = try decoder.decode(UnifiedExport.self, from: data)
+        } catch {
+            decoded = nil
+            unifiedError = error
+        }
+        if let payload = decoded {
             // [v25.669] 取代（含復原快照）：整份變空是這份檔案要的，三份資料的「整份突然變成 0 筆」存檔檢查這段期間不擋
             guard mode == .replace else {
                 return applyUnified(payload, mode: mode, expense: expense, finance: finance, life: life)
@@ -895,7 +907,27 @@ enum UnifiedImporter {
             return result
         }
 
-        return ImportResult()
+        var none = ImportResult()
+        none.failure = unifiedError.map(describeDecodeError) ?? "檔案不是 LifeGood 的備份"
+        return none
+    }
+
+    /// [v25.670] 讀不懂的那一格：「檔案讀不懂（life › workouts › 第 3 筆 › date）」。只寫欄位名稱和第幾筆，不寫內容
+    static func describeDecodeError(_ error: Error) -> String {
+        guard let e = error as? DecodingError else { return "檔案讀不懂" }
+        func path(_ keys: [CodingKey]) -> String {
+            keys.map { k in k.intValue.map { "第 \($0 + 1) 筆" } ?? k.stringValue }.joined(separator: " › ")
+        }
+        switch e {
+        case .typeMismatch(_, let c), .valueNotFound(_, let c), .dataCorrupted(let c):
+            let p = path(c.codingPath)
+            return p.isEmpty ? "檔案讀不懂（不是 JSON，或檔案不完整）" : "檔案讀不懂（\(p)）"
+        case .keyNotFound(let key, let c):
+            let p = path(c.codingPath + [key])
+            return "檔案少了一格（\(p)）"
+        @unknown default:
+            return "檔案讀不懂"
+        }
     }
 
     private static func applyUnified(
