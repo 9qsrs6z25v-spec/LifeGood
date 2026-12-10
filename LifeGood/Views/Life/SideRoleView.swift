@@ -1408,15 +1408,25 @@ struct SideRoleWorkspaceView: View {
                           isCollapsed: hasActiveFilter ? nil : $collapseResolutions) {
             if resolutions.isEmpty {
                 emptyRow("還沒有重大決議。定案的事放這裡，之後在「我的行事曆」搜尋得到。")
-            } else {
-                let shown = hasActiveFilter ? resolutions : Array(resolutions.prefix(resolutionLimit))
+            } else if hasActiveFilter {
                 // [v25.356] 重大決議刻意不給左滑刪除：決議是定案紀錄，誤刪的代價太高。
                 // 要刪請點進決議 → 編輯 → 最下方的「刪除此決議」。
-                ForEach(shown) { r in
+                // 用分類或發起人篩選時：照舊一張一張列出來（膠囊、跑馬燈標題都在）
+                ForEach(resolutions) { r in
                     resolutionRow(r)
                 }
-                if !hasActiveFilter {
-                    showMoreRow(total: resolutions.count, limit: $resolutionLimit, color: .indigo)
+            } else {
+                // [v25.671] 使用者 12/11：「我的行事曆與兼任的項目能像公司組織這樣用共用功能摺疊嗎」——
+                // 照月份分組，一個月一列，收成「重大決議 N 項 ›」（共用的 ItemRow 摺疊，同公司組織）
+                let months = resolutionMonths(resolutions)
+                ForEach(Array(months.enumerated()), id: \.element.id) { idx, m in
+                    ItemRow(chips: [ItemChip(id: "n", text: "\(m.items.count) 則決議", color: .purple)],
+                            title: m.title,
+                            disclosures: m.items.map { resolutionLine($0) },
+                            disclosureLabel: "重大決議",
+                            disclosureColor: .indigo,
+                            leading: { ItemIconDisc(icon: "calendar", color: .indigo, size: 30, iconSize: 12) })
+                    if idx < months.count - 1 { Divider().padding(.leading, 54) }
                 }
             }
         }
@@ -1439,6 +1449,41 @@ struct SideRoleWorkspaceView: View {
             disclosureColor: .indigo,
             onTap: { viewingResolution = r }
         )
+    }
+
+    /// [v25.671] 一個月一組（新到舊；resolutions 已經照日期新到舊排好）
+    private struct ResolutionMonth: Identifiable {
+        let id: String
+        let title: String
+        var items: [SideRoleResolution]
+    }
+
+    private func resolutionMonths(_ resolutions: [SideRoleResolution]) -> [ResolutionMonth] {
+        let cal = Calendar(identifier: .gregorian)
+        var out: [ResolutionMonth] = []
+        for r in resolutions {
+            let c = cal.dateComponents([.year, .month], from: r.date)
+            let key = String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+            if let i = out.firstIndex(where: { $0.id == key }) {
+                out[i].items.append(r)
+            } else {
+                out.append(ResolutionMonth(id: key, title: "\(c.year ?? 0) 年 \(c.month ?? 0) 月", items: [r]))
+            }
+        }
+        return out
+    }
+
+    /// 收在月份底下的一則決議：前面寫流水號、右邊寫日期（和廠區）；點標題看內容，〔開啟這筆決議〕打開卡片
+    private func resolutionLine(_ r: SideRoleResolution) -> ItemDisclosure {
+        var meta = SideRoleFormat.date(r.date)
+        if !r.site.isEmpty { meta += "・" + r.site }
+        return ItemDisclosure(id: r.id.uuidString,
+                              badge: r.serialLabel.isEmpty ? nil : r.serialLabel,
+                              title: r.title,
+                              meta: meta,
+                              body: r.previewLine(fields: resolutionSchema.usableContentFields),
+                              actionLabel: "開啟這筆決議",
+                              action: { viewingResolution = r })
     }
 
     /// 決議列的膠囊：流水號／日期／第一欄／分類／發起人（欄位名稱由職務設定決定）。

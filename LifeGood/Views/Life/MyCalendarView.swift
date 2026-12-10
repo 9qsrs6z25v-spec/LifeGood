@@ -1369,35 +1369,33 @@ struct MyCalendarView: View {
 
             agendaGroupDivider
 
+            // [v25.671] 使用者 12/11：「我的行事曆與兼任的項目能像公司組織這樣用共用功能摺疊嗎」——
+            // 未完成會議條目、未完成任務照部屬分組，一位一列，收成「會議條目／任務 N 項 ›」（共用的 ItemRow 摺疊）。
+            // 展開後前面的圈照樣能打勾（一樣走 LateCompletionGate），點標題看內容；會議條目另有〔改開會時間〕
             subAgendaCard("未完成會議條目", "person.3.sequence.fill", .indigo,
                           count: allIncompleteMeetings.count, empty: "沒有未完成的會議條目") {
-                ForEach(Array(allIncompleteMeetings.enumerated()), id: \.element.ctx.id) { _, it in
-                    subAgendaCheckRow(name: it.sub.name,
-                                      text: it.ctx.item.content.isEmpty ? "未填內容" : it.ctx.item.content,
-                                      detail: (it.meeting.topic.isEmpty ? "會議" : it.meeting.topic)
-                                            + (it.ctx.item.dueDate.map { "・截止 " + subAgendaTime($0) } ?? ""),
-                                      done: it.ctx.item.isCompleted, accent: .indigo,
-                                      // [v25.443] 開會時間另外一列，點了可以改期或另外加開一場。
-                                      // 截止是「什麼時候要交」，開會是「什麼時候談」，兩件事。
-                                      extra: AnyView(sessionChip(it.sub, it.meeting, it.ctx)),
-                                      onOpen: { openTarget = .meeting(subId: it.sub.id, meeting: it.meeting) }) {
-                        lateRequest = LateCompletionGate.meetingItem(
-                            lifeStore, subordinateId: it.sub.id, meetingId: it.meeting.id,
-                            item: it.ctx.item)
-                    }
+                let groups = groupedBySubordinate(allIncompleteMeetings) { $0.sub }
+                ForEach(Array(groups.enumerated()), id: \.element.sub.id) { idx, g in
+                    ItemRow(chips: meetingGroupChips(g.items.map { $0.ctx.item }),
+                            title: g.sub.name.isEmpty ? "未命名" : g.sub.name,
+                            disclosures: g.items.map { meetingItemLine($0.sub, $0.meeting, $0.ctx) },
+                            disclosureLabel: "會議條目",
+                            disclosureColor: .indigo,
+                            leading: { ItemIconDisc(icon: "person.fill", color: .indigo, size: 30, iconSize: 12) })
+                    if idx < groups.count - 1 { Divider().padding(.leading, 54) }
                 }
             }
             subAgendaCard("未完成任務", "tray.full.fill", .orange,
                           count: allIncompleteTasks.count, empty: "沒有未完成任務") {
-                ForEach(Array(allIncompleteTasks.enumerated()), id: \.element.task.id) { _, it in
-                    subAgendaCheckRow(name: it.sub.name,
-                                      text: it.task.topic.isEmpty ? "未命名任務" : it.task.topic,
-                                      detail: it.task.dueDate.map { "截止 " + subAgendaTime($0) },
-                                      done: it.task.isCompleted, accent: .orange,
-                                      onOpen: { openTarget = .task(subId: it.sub.id, task: it.task) }) {
-                        lateRequest = LateCompletionGate.task(
-                            lifeStore, subordinateId: it.sub.id, task: it.task)
-                    }
+                let groups = groupedBySubordinate(allIncompleteTasks) { $0.sub }
+                ForEach(Array(groups.enumerated()), id: \.element.sub.id) { idx, g in
+                    ItemRow(chips: taskGroupChips(g.items.map { $0.task }),
+                            title: g.sub.name.isEmpty ? "未命名" : g.sub.name,
+                            disclosures: g.items.map { taskLine($0.sub, $0.task) },
+                            disclosureLabel: "任務",
+                            disclosureColor: .orange,
+                            leading: { ItemIconDisc(icon: "person.fill", color: .orange, size: 30, iconSize: 12) })
+                    if idx < groups.count - 1 { Divider().padding(.leading, 54) }
                 }
             }
             // 所有已勾選完成的項目（報告/會議項目/任務）收合於最下方
@@ -1406,6 +1404,108 @@ struct MyCalendarView: View {
                                      title: "已完成")
         }
         .padding(.horizontal)
+    }
+
+    // MARK: - [v25.671] 未完成會議條目、未完成任務：照部屬分組收起來
+
+    /// 照部屬分組；部屬的順序＝第一次出現的順序（呼叫端已經排好：任務照截止日、會議條目照開會日）
+    private func groupedBySubordinate<T>(_ items: [T], sub: (T) -> Subordinate) -> [(sub: Subordinate, items: [T])] {
+        var order: [UUID] = []
+        var map: [UUID: (sub: Subordinate, items: [T])] = [:]
+        for it in items {
+            let s = sub(it)
+            if map[s.id] == nil {
+                order.append(s.id)
+                map[s.id] = (sub: s, items: [])
+            }
+            map[s.id]?.items.append(it)
+        }
+        return order.compactMap { map[$0] }
+    }
+
+    private static let subDayFmt: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "M/d"; return f
+    }()
+    private static let subHourFmt: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "HH:mm"; return f
+    }()
+
+    /// 截止日已經過了（以「日」為單位，同打勾時的逾期判斷）
+    private func isPastDue(_ due: Date?) -> Bool {
+        guard let due else { return false }
+        return calendar.startOfDay(for: due) < calendar.startOfDay(for: Date())
+    }
+
+    /// 一位部屬那一列的膠囊：幾項、逾期幾項、最早哪天截止
+    private func taskGroupChips(_ tasks: [SubordinateTask]) -> [ItemChip] {
+        var out = [ItemChip(id: "n", text: "\(tasks.count) 項", color: .orange)]
+        let late = tasks.filter { isPastDue($0.dueDate) }.count
+        if late > 0 { out.append(ItemChip(id: "late", text: "逾期 \(late)", color: .red)) }
+        if let first = tasks.compactMap(\.dueDate).min() {
+            out.append(ItemChip(id: "first", text: "最早截止 " + Self.subDayFmt.string(from: first), color: .secondary))
+        }
+        return out
+    }
+
+    private func meetingGroupChips(_ items: [MeetingItem]) -> [ItemChip] {
+        var out = [ItemChip(id: "n", text: "\(items.count) 項", color: .indigo)]
+        let late = items.filter { isPastDue($0.dueDate) }.count
+        if late > 0 { out.append(ItemChip(id: "late", text: "逾期 \(late)", color: .red)) }
+        if let first = items.compactMap(\.dueDate).min() {
+            out.append(ItemChip(id: "first", text: "最早截止 " + Self.subDayFmt.string(from: first), color: .secondary))
+        }
+        return out
+    }
+
+    /// 收在部屬底下的一筆任務：前面的圈可以打勾；點標題看截止、內容、備註；〔打開這筆任務〕進任務
+    private func taskLine(_ sub: Subordinate, _ task: SubordinateTask) -> ItemDisclosure {
+        var body: [String] = []
+        if let due = task.dueDate {
+            body.append("截止 " + subAgendaTime(due) + (isPastDue(due) ? "（已經過了）" : ""))
+        }
+        let content = task.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !content.isEmpty { body.append(content) }
+        let note = task.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !note.isEmpty { body.append("備註：" + note) }
+        return ItemDisclosure(id: task.id.uuidString,
+                              badge: task.dueDate.map { Self.subDayFmt.string(from: $0) },
+                              title: task.topic.isEmpty ? "未命名任務" : task.topic,
+                              meta: task.dueDate.map { Self.subHourFmt.string(from: $0) },
+                              body: body.isEmpty ? "沒有寫內容" : body.joined(separator: "\n"),
+                              actionLabel: "打開這筆任務",
+                              action: { openTarget = .task(subId: sub.id, task: task) },
+                              isChecked: task.isCompleted,
+                              onCheck: {
+                                  lateRequest = LateCompletionGate.task(lifeStore, subordinateId: sub.id, task: task)
+                              })
+    }
+
+    /// 收在部屬底下的一個會議條目：前面的圈可以打勾；點標題看會議、開會時間、截止；
+    /// 〔打開這場會議〕進會議、〔改開會時間〕同以前那顆開會時間膠囊（改期、另外加開一場）
+    private func meetingItemLine(_ sub: Subordinate, _ meeting: SubordinateMeeting,
+                                 _ ctx: SubordinateMeeting.ItemContext) -> ItemDisclosure {
+        var session = "開會 " + subAgendaTime(ctx.sessionDate)
+        if ctx.isCancelled { session += "（取消了）" } else if ctx.isAdHoc { session += "（臨時加開）" } else if ctx.isRescheduled { session += "（改過時間）" }
+        var body = [(meeting.topic.isEmpty ? "會議" : meeting.topic), session]
+        if let due = ctx.item.dueDate {
+            body.append("截止 " + subAgendaTime(due) + (isPastDue(due) ? "（已經過了）" : ""))
+        }
+        return ItemDisclosure(id: ctx.item.id.uuidString,
+                              badge: ctx.item.dueDate.map { Self.subDayFmt.string(from: $0) },
+                              title: ctx.item.content.isEmpty ? "未填內容" : ctx.item.content,
+                              meta: meeting.topic.isEmpty ? nil : meeting.topic,
+                              body: body.joined(separator: "\n"),
+                              actionLabel: "打開這場會議",
+                              action: { openTarget = .meeting(subId: sub.id, meeting: meeting) },
+                              isChecked: ctx.item.isCompleted,
+                              onCheck: {
+                                  lateRequest = LateCompletionGate.meetingItem(
+                                      lifeStore, subordinateId: sub.id, meetingId: meeting.id, item: ctx.item)
+                              },
+                              secondaryActionLabel: "改開會時間",
+                              secondaryAction: {
+                                  sessionEdit = SessionEditTarget(subId: sub.id, meetingId: meeting.id, itemId: ctx.item.id)
+                              })
     }
 
     /// 全部已完成的部屬項目（不限日期），供底部收合卡使用；點一下開啟該項目
@@ -1726,30 +1826,6 @@ struct MyCalendarView: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
         .opacity(done ? 0.7 : 1)
-    }
-
-    /// [v25.443] 開會時間膠囊。點一下開「開會時間」表單（改期／另外加開一場）。
-    private func sessionChip(_ sub: Subordinate, _ meeting: SubordinateMeeting,
-                             _ ctx: SubordinateMeeting.ItemContext) -> some View {
-        Button {
-            sessionEdit = SessionEditTarget(subId: sub.id, meetingId: meeting.id,
-                                            itemId: ctx.item.id)
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: ctx.isAdHoc ? "calendar.badge.plus" : "calendar")
-                    .font(.system(size: 8, weight: .semibold))
-                Text(subAgendaTime(ctx.sessionDate))
-                if ctx.isRescheduled {
-                    Image(systemName: "arrow.triangle.swap").font(.system(size: 8, weight: .bold))
-                }
-            }
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(ctx.isCancelled ? Color.secondary : Color.teal)
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background((ctx.isCancelled ? Color.secondary : Color.teal).opacity(0.12))
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - 輔助元件

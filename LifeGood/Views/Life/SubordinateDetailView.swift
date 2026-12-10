@@ -361,13 +361,90 @@ struct MeetingSessionTimeSheet: View {
 }
 
 /// 已完成項目收合卡：可展開 / 收合，列出報告 / 會議 / 任務的完成項目 + 完成時間戳。
+/// [v25.671] 使用者 12/11：「已完成 3 百多筆展開會 lag」——以前一展開就一次畫出全部（每一列還有跑馬燈）。
+/// 改成照完成的月份分組（共用的 ItemRow 摺疊，同公司組織的「重大決議 N 項」）：展開只畫月份那幾列，
+/// 點開哪個月才畫那個月的
 struct CompletedCollapsibleCard: View {
     let entries: [CompletedEntry]
     @Binding var expanded: Bool
     var title: String = "已完成"
 
-    private var sorted: [CompletedEntry] {
-        entries.sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
+    /// 一個月一組（新到舊）；沒有完成時間的排最後
+    private struct MonthGroup: Identifiable {
+        let id: String
+        let title: String
+        let entries: [CompletedEntry]
+    }
+
+    private var groups: [MonthGroup] {
+        let cal = Calendar(identifier: .gregorian)
+        var buckets: [String: [CompletedEntry]] = [:]
+        for e in entries {
+            var key = "none"
+            if let d = e.completedAt {
+                let c = cal.dateComponents([.year, .month], from: d)
+                key = String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+            }
+            buckets[key, default: []].append(e)
+        }
+        let keys = buckets.keys.sorted { a, b in
+            if a == "none" { return false }
+            if b == "none" { return true }
+            return a > b
+        }
+        return keys.map { k in
+            let list = (buckets[k] ?? []).sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
+            var name = "沒有完成時間"
+            if k != "none" {
+                let parts = k.split(separator: "-")
+                if parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) { name = "\(y) 年 \(m) 月" }
+            }
+            return MonthGroup(id: k, title: name, entries: list)
+        }
+    }
+
+    private static let stampFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "zh_Hant_TW")
+        f.dateFormat = "M/d HH:mm"
+        return f
+    }()
+    private static let dayFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "zh_Hant_TW")
+        f.dateFormat = "M/d"
+        return f
+    }()
+
+    /// 月份那一列的膠囊：幾筆、各類幾筆
+    private func chips(_ g: MonthGroup) -> [ItemChip] {
+        var out = [ItemChip(id: "n", text: "\(g.entries.count) 筆", color: .green)]
+        for kind in [CompletedEntry.Kind.task, .report, .meeting] {
+            let n = g.entries.filter { $0.kind == kind }.count
+            if n > 0 { out.append(ItemChip(id: "k-\(kind.label)", text: "\(kind.label) \(n)", color: kind.color)) }
+        }
+        return out
+    }
+
+    /// 收在月份底下的一筆：標題前面寫類別，右邊寫完成日；點標題看誰、完成時間、準不準時
+    private func line(_ e: CompletedEntry) -> ItemDisclosure {
+        var body: [String] = []
+        if let sub = e.subtitle, !sub.isEmpty { body.append(sub) }
+        if let done = e.completedAt {
+            var s = "完成 " + Self.stampFmt.string(from: done)
+            if let t = completionTiming(completedAt: done, due: e.due) { s += "（\(t.label)）" }
+            body.append(s)
+        }
+        if let due = e.due { body.append("目標 " + Self.stampFmt.string(from: due)) }
+        return ItemDisclosure(id: e.id.uuidString,
+                              badge: e.kind.label,
+                              title: e.title.isEmpty ? "未命名\(e.kind.label)" : e.title,
+                              meta: e.completedAt.map { Self.dayFmt.string(from: $0) },
+                              body: body.joined(separator: "\n"),
+                              actionLabel: "打開這一項",
+                              action: e.onTap)
     }
 
     var body: some View {
@@ -406,46 +483,16 @@ struct CompletedCollapsibleCard: View {
                 .buttonStyle(.plain)
 
                 if expanded {
-                    // 先捕捉一次，避免下方 idx < sorted.count - 1 每列都重新呼叫 sorted
-                    // 造成整份 entries 重排一次（O(n log n) × n）。
-                    let sortedEntries = sorted
-                    ForEach(Array(sortedEntries.enumerated()), id: \.element.id) { idx, e in
-                        Button(action: e.onTap) {
-                            HStack(spacing: 11) {
-                                ZStack {
-                                    Circle()
-                                        .fill(LinearGradient(colors: [e.kind.color.opacity(0.20), e.kind.color.opacity(0.08)],
-                                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                                        .frame(width: 32, height: 32)
-                                    Image(systemName: e.kind.icon).font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(e.kind.color)
-                                }
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        // [v25.520] 標題過長改跑馬燈（原本 lineLimit(1) 切成「…」）
-                                        MarqueeText(e.title.isEmpty ? "未命名\(e.kind.label)" : e.title)
-                                            .font(.subheadline.weight(.medium))
-                                            .strikethrough(true, color: .secondary)
-                                            .foregroundStyle(.secondary)
-                                        Text(e.kind.label)
-                                            .font(.caption2.weight(.bold))
-                                            .padding(.horizontal, 6).padding(.vertical, 1.5)
-                                            .background(e.kind.color.opacity(0.14))
-                                            .foregroundStyle(e.kind.color)
-                                            .clipShape(Capsule())
-                                    }
-                                    if let sub = e.subtitle, !sub.isEmpty {
-                                        Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    CompletionStamp(completedAt: e.completedAt, due: e.due)
-                                }
-                                Spacer(minLength: 4)
-                            }
-                            .padding(.horizontal, 14).padding(.vertical, 9)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        if idx < sortedEntries.count - 1 { Divider().padding(.leading, 57) }
+                    // 先算一次分組（不要每一列重算）
+                    let monthGroups = groups
+                    ForEach(Array(monthGroups.enumerated()), id: \.element.id) { idx, g in
+                        ItemRow(chips: chips(g),
+                                title: g.title,
+                                disclosures: g.entries.map { line($0) },
+                                disclosureLabel: title,
+                                disclosureColor: .green,
+                                leading: { ItemIconDisc(icon: "calendar", color: .green, size: 30, iconSize: 12) })
+                        if idx < monthGroups.count - 1 { Divider().padding(.leading, 54) }
                     }
                     .padding(.bottom, 6)
                 }

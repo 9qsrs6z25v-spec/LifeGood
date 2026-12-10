@@ -69,12 +69,22 @@ struct ItemDisclosure: Identifiable {
     var body: String
     var actionLabel: String?
     var action: (() -> Void)?
+    /// [v25.671] 子項目前面的勾選圈（onCheck 是 nil 就不畫）：我的行事曆收起來的任務、會議條目照樣能直接打勾
+    var isChecked: Bool
+    var onCheck: (() -> Void)?
+    /// [v25.671] 展開後第二顆動作（例：會議條目的〔改開會時間〕）
+    var secondaryActionLabel: String?
+    var secondaryAction: (() -> Void)?
 
     init(id: String, badge: String? = nil, title: String, meta: String? = nil,
-         body: String, actionLabel: String? = nil, action: (() -> Void)? = nil) {
+         body: String, actionLabel: String? = nil, action: (() -> Void)? = nil,
+         isChecked: Bool = false, onCheck: (() -> Void)? = nil,
+         secondaryActionLabel: String? = nil, secondaryAction: (() -> Void)? = nil) {
         self.id = id; self.badge = badge; self.title = title
         self.meta = meta; self.body = body
         self.actionLabel = actionLabel; self.action = action
+        self.isChecked = isChecked; self.onCheck = onCheck
+        self.secondaryActionLabel = secondaryActionLabel; self.secondaryAction = secondaryAction
     }
 }
 
@@ -424,6 +434,18 @@ struct ItemRow<Leading: View, Accessory: View>: View {
         let isHit = d.id == highlightId
         let open = openBodies.contains(d.id) || isHit
         VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 6) {
+            // [v25.671] 勾選圈放在標題那顆按鈕外面（放進去的話點圈會先被「展開內文」吃掉）
+            if let onCheck = d.onCheck {
+                Button(action: onCheck) {
+                    Image(systemName: d.isChecked ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(d.isChecked ? Color.green : disclosureColor)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
             Button {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                     if open { openBodies.remove(d.id) } else { openBodies.insert(d.id) }
@@ -466,6 +488,7 @@ struct ItemRow<Leading: View, Accessory: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+          }
 
             if open {
                 Text(d.body.isEmpty ? "（未填內容）" : d.body)
@@ -476,16 +499,30 @@ struct ItemRow<Leading: View, Accessory: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(.tertiarySystemFill))
                     .clipShape(RoundedRectangle(cornerRadius: 7))
-                if let label = d.actionLabel, let action = d.action {
-                    Button(action: action) {
-                        HStack(spacing: 4) {
-                            Text(label).font(.system(size: 10, weight: .bold))
-                            Image(systemName: "arrow.up.forward.app").font(.system(size: 10, weight: .bold))
+                HStack(spacing: 14) {
+                    if let label = d.actionLabel, let action = d.action {
+                        Button(action: action) {
+                            HStack(spacing: 4) {
+                                Text(label).font(.system(size: 10, weight: .bold))
+                                Image(systemName: "arrow.up.forward.app").font(.system(size: 10, weight: .bold))
+                            }
+                            .foregroundStyle(disclosureColor)
+                            .contentShape(Rectangle())
                         }
-                        .foregroundStyle(disclosureColor)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    // [v25.671] 第二顆動作（例：〔改開會時間〕）
+                    if let label = d.secondaryActionLabel, let action = d.secondaryAction {
+                        Button(action: action) {
+                            HStack(spacing: 4) {
+                                Text(label).font(.system(size: 10, weight: .bold))
+                                Image(systemName: "calendar").font(.system(size: 10, weight: .bold))
+                            }
+                            .foregroundStyle(disclosureColor)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }
