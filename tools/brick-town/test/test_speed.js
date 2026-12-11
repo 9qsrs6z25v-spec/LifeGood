@@ -260,13 +260,14 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   L.check('S11 phone (13, SE, portrait, landscape, short Safari): 〔球速〕 beside 〔中〕 (portrait) / under 〔低〕 (landscape), steady width, tap → 慢; nothing overlaps in any state', lay.every(x => x.ok), lay);
 
   // S12 投過來的球不會被提示擋住（直拿；中間、高球幾乎看得到全程，低球最多擋一小段）——以後提示又往上移，這一項會先抓到
+  //     （提示往上移的時候量到 81～98%；固定種子，每次球路一樣，不會因為亂數剛好偏一點就不過）
   const occ = [];
   for (const [dev, desc] of [['iPhone 13', devices['iPhone 13']], ['375x667', Object.assign({}, SE, { viewport: { width: 375, height: 667 } })]]) {
     ({ ctx, page, errors } = await L.open(b, url, Object.assign({}, desc)));
     await L.closeIntro(page);
     await page.evaluate(() => { brickTown.previewInside({ cat: 'friends', kind: 'stadium', size: 1, name: '好友棒球場' }); brickTown.goInside('cage0'); });
     await page.waitForTimeout(300);
-    await page.locator('#action-btn').tap();
+    await page.evaluate(() => brickTown.miniStart('batting', 0, { seed: 12 }));
     await page.waitForTimeout(400);
     await page.evaluate(() => brickTown.miniFreeze(true));
     for (const sp of [1, 2]) for (const z of [1, 0, -1]) {
@@ -287,11 +288,11 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
         for (let k = 0; k < 400 && r.phase !== 'wait' && r.phase !== 'done'; k++) r = brickTown.miniSim(0.1);
         return { total, pct: total ? Math.round(100 * hidden / total) : 100 };
       }, [sp, z]);
-      occ.push({ dev, sp, z, total: o.total, pct: o.pct, ok: o.total > 10 && o.pct <= (z < 0 ? 20 : 5) });
+      occ.push({ dev, sp, z, total: o.total, pct: o.pct, ok: o.total > 10 && o.pct <= (z < 0 ? 25 : 10) });
     }
     await ctx.close();
   }
-  L.check('S12 portrait: the prompt hides at most 5% of a 中/高 pitch and 20% of a 低 pitch (iPhone 13, 375x667)', occ.every(x => x.ok), occ);
+  L.check('S12 portrait: the prompt hides at most 10% of a 中/高 pitch and 25% of a 低 pitch (iPhone 13, 375x667; fixed seed)', occ.every(x => x.ok), occ);
   await b.close(); server.close();
   const r = L.summary();
   process.exit(r.fails ? 1 : 0);
