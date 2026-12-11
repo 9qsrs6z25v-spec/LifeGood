@@ -367,7 +367,7 @@ struct MeetingSessionTimeSheet: View {
 /// 改成照完成的月份分組（共用的 ItemRow 摺疊，同公司組織的「重大決議 N 項」）：展開只畫月份那幾列，
 /// 點開哪個月才畫那個月的
 /// [v25.675] 使用者 12/11：「已完成的右上角給我勾選，勾月份、周別就可以月份展開、再用周別展開，最多到年摺疊（Y2026、M601、W602）」——
-/// 展開後右上角〔年〕〔月〕〔週〕，照勾的層級一層層收起來（ItemRowTemplate 的 TimeFoldList；部屬卡片、我的行事曆、
+/// 展開後標題列下面靠右〔年〕〔月〕〔週〕，照勾的層級一層層收起來（ItemRowTemplate 的 TimeFoldList；部屬卡片、我的行事曆、
 /// 部屬總覽三個地方都是這張卡，勾選共用、只存這台）。點開哪一組才畫下一層，最底層照舊是〔已完成 N 項 ›〕
 struct CompletedCollapsibleCard: View {
     let entries: [CompletedEntry]
@@ -436,80 +436,50 @@ struct CompletedCollapsibleCard: View {
                               action: e.onTap)
     }
 
-    private func toggle() {
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { expanded.toggle() }
-    }
-
-    /// 左邊：側條、圖示、標題（點了展開／收起）
-    private var titleButton: some View {
-        Button(action: toggle) {
-            HStack(spacing: 10) {
-                Capsule()
-                    .fill(LinearGradient(colors: [.green, .green.opacity(0.55)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: 4, height: 18)
-                ZStack {
-                    Circle()
-                        .fill(LinearGradient(colors: [Color.green.opacity(0.20), Color.green.opacity(0.08)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 28, height: 28)
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.green)
-                }
-                Text(title).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title + "，" + String(entries.count) + " 筆")
-        .accessibilityHint(expanded ? "點一下收起來" : "點一下展開")
-    }
-
-    /// 右邊：筆數、箭頭（點了也是展開／收起）
-    private var countButton: some View {
-        Button(action: toggle) {
-            HStack(spacing: 8) {
-                Text("\(entries.count) 筆")
-                    .font(.caption2.weight(.semibold)).foregroundStyle(.green)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Color.green.opacity(0.10)).clipShape(Capsule())
-                    .overlay(Capsule().stroke(Color.green.opacity(0.22), lineWidth: 0.75))
-                Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHidden(true)
-    }
-
-    /// 標題列。展開時右上角多〔年〕〔月〕〔週〕；同一行放不下（字放很大）就換到標題下面靠右
-    private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                titleButton
-                if expanded { TimeFoldLevelPicker(tint: .green) }
-                countButton
-            }
-            VStack(alignment: .trailing, spacing: 6) {
-                HStack(spacing: 8) {
-                    titleButton
-                    countButton
-                }
-                if expanded { TimeFoldLevelPicker(tint: .green) }
-            }
-        }
-        .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, expanded ? 9 : 13)
-    }
-
     var body: some View {
         if entries.isEmpty {
             EmptyView()
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                header
+                // 標題列：整列點了展開／收起（同 25.671）
+                Button {
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 10) {
+                        Capsule()
+                            .fill(LinearGradient(colors: [.green, .green.opacity(0.55)], startPoint: .top, endPoint: .bottom))
+                            .frame(width: 4, height: 18)
+                        ZStack {
+                            Circle()
+                                .fill(LinearGradient(colors: [Color.green.opacity(0.20), Color.green.opacity(0.08)],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 28, height: 28)
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.green)
+                        }
+                        Text(title).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
+                        Spacer()
+                        Text("\(entries.count) 筆")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(.green)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Color.green.opacity(0.10)).clipShape(Capsule())
+                            .overlay(Capsule().stroke(Color.green.opacity(0.22), lineWidth: 0.75))
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, expanded ? 9 : 13)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
                 if expanded {
+                    // [v25.675] 右上〔年〕〔月〕〔週〕：放在標題列下面靠右（三張卡、各種字級都同一個位置，不會擠掉標題）
+                    HStack {
+                        Spacer(minLength: 0)
+                        TimeFoldLevelPicker(tint: .green)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 6)
                     TimeFoldList(entries: foldEntries, newestFirst: true, noDateTitle: "沒有完成時間",
                                  disclosureLabel: title, color: .green, chips: chips)
                         .padding(.bottom, 6)

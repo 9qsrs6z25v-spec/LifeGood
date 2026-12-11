@@ -867,6 +867,9 @@ struct SubordinateOverviewView: View {
                     emptyHint("沒有未完成的會議條目", icon: "person.3.sequence.fill", color: .indigo)
                 } else {
                     let now = Date()
+                    // 每一筆是誰的（最底層那一列寫有誰、點名字只看這位）
+                    let people: [String: Subordinate] = Dictionary(items.map { ($0.ctx.item.id.uuidString, $0.sub) },
+                                                                   uniquingKeysWith: { a, _ in a })
                     TimeFoldList(entries: items.map { it in
                                      TimeFoldEntry(id: it.ctx.item.id.uuidString,
                                                    date: it.ctx.item.dueDate ?? it.ctx.sessionDate,
@@ -875,7 +878,7 @@ struct SubordinateOverviewView: View {
                                  },
                                  newestFirst: false, noDateTitle: "沒有日期",
                                  disclosureLabel: "會議條目", color: .indigo,
-                                 chips: { foldGroupChips($0, color: .indigo) })
+                                 chips: { foldGroupChips($0, color: .indigo, people: people) })
                         .padding(.bottom, 6)
                 }
             }
@@ -894,6 +897,8 @@ struct SubordinateOverviewView: View {
                     emptyHint("沒有未完成任務", icon: "tray.full.fill", color: .orange)
                 } else {
                     let now = Date()
+                    let people: [String: Subordinate] = Dictionary(items.map { ($0.task.id.uuidString, $0.sub) },
+                                                                   uniquingKeysWith: { a, _ in a })
                     TimeFoldList(entries: items.map { it in
                                      TimeFoldEntry(id: it.task.id.uuidString,
                                                    date: it.task.dueDate ?? it.task.date,
@@ -902,18 +907,45 @@ struct SubordinateOverviewView: View {
                                  },
                                  newestFirst: false, noDateTitle: "沒有日期",
                                  disclosureLabel: "任務", color: .orange,
-                                 chips: { foldGroupChips($0, color: .orange) })
+                                 chips: { foldGroupChips($0, color: .orange, people: people) })
                         .padding(.bottom, 6)
                 }
             }
         }
     }
 
-    /// [v25.675] 最底層那一組的膠囊：幾項、逾期幾項
-    private func foldGroupChips(_ list: [TimeFoldEntry], color: Color) -> [ItemChip] {
-        var out = [ItemChip(id: "n", text: "\(list.count) 項", color: color)]
+    /// [v25.675] 最底層那一組的膠囊：幾筆、逾期幾筆、每位幾筆（名字膠囊點了只看這位，再點一次取消；同以前每一列的名字膠囊）。
+    /// 名字膠囊的 id 用「p-部屬 id」：同一排好幾顆，id 不能撞（personItemChip 的 id 都是 "person"）
+    private func foldGroupChips(_ list: [TimeFoldEntry], color: Color, people: [String: Subordinate]) -> [ItemChip] {
+        var out = [ItemChip(id: "n", text: "\(list.count) 筆", color: color)]
         let late = list.filter(\.late).count
         if late > 0 { out.append(ItemChip(id: "late", text: "逾期 \(late)", color: .red)) }
+        var counts: [UUID: Int] = [:]
+        var subs: [UUID: Subordinate] = [:]
+        for e in list {
+            guard let s = people[e.id] else { continue }
+            counts[s.id, default: 0] += 1
+            if subs[s.id] == nil { subs[s.id] = s }
+        }
+        let order: [UUID] = counts.keys.sorted { a, b in
+            let ca: Int = counts[a] ?? 0
+            let cb: Int = counts[b] ?? 0
+            if ca != cb { return ca > cb }
+            return (subs[a]?.name ?? "") < (subs[b]?.name ?? "")
+        }
+        for pid in order {
+            guard let s = subs[pid] else { continue }
+            let active: Bool = filterPersonId == pid
+            let name: String = s.name.isEmpty ? "未命名" : s.name
+            out.append(ItemChip(id: "p-" + pid.uuidString, text: name + " " + String(counts[pid] ?? 0),
+                                color: active ? .indigo : .secondary,
+                                isActive: active,
+                                onTap: {
+                                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                                        filterPersonId = active ? nil : pid
+                                    }
+                                }))
+        }
         return out
     }
 
@@ -940,7 +972,10 @@ struct SubordinateOverviewView: View {
         }
         let note = ctx.item.note.trimmingCharacters(in: .whitespacesAndNewlines)
         if !note.isEmpty { body.append("備註：" + note) }
+        let late: Bool = ctx.item.dueDate.map { $0 < now } ?? false
         return ItemDisclosure(id: ctx.item.id.uuidString,
+                              badge: late ? "逾期" : nil,
+                              badgeColor: late ? .red : nil,
                               title: ctx.item.content.isEmpty ? "未填內容" : ctx.item.content,
                               meta: meta.joined(separator: "・"),
                               body: body.joined(separator: "\n"),
@@ -982,8 +1017,12 @@ struct SubordinateOverviewView: View {
         if !content.isEmpty { body.append(content) }
         let note = task.note.trimmingCharacters(in: .whitespacesAndNewlines)
         if !note.isEmpty { body.append("備註：" + note) }
+        // 標題前的小膠囊：逾期、缺失（應做未作為）寫紅色，打開那一組一眼看得到是哪幾筆
+        var badge: String? = nil
+        if task.isDereliction { badge = late ? "缺失・逾期" : "缺失" } else if late { badge = "逾期" }
         return ItemDisclosure(id: task.id.uuidString,
-                              badge: task.isDereliction ? "缺失" : nil,
+                              badge: badge,
+                              badgeColor: badge == nil ? nil : .red,
                               title: task.topic.isEmpty ? "未命名任務" : task.topic,
                               meta: meta.joined(separator: "・"),
                               body: body.joined(separator: "\n"),
@@ -1455,30 +1494,22 @@ struct SubordinateOverviewView: View {
     // MARK: - 輔助元件
 
     /// 區塊標題列：漸層 Capsule 左條 + 彩色圖示圓 + 計數徽章膠囊
-    /// [v25.675] fold：右上角多〔年〕〔月〕〔週〕（未完成會議條目、未完成任務；跟已完成同一個勾選）。
-    /// 同一行放不下（標題長、字放很大）就換到標題下面靠右
-    @ViewBuilder
+    /// [v25.675] fold：標題列下面靠右多一排〔年〕〔月〕〔週〕（未完成會議條目、未完成任務；跟已完成同一個勾選、同一個位置）
     private func sectionHeader(_ title: String, icon: String, color: Color, count: Int, fold: Bool = false) -> some View {
-        if fold {
-            ViewThatFits(in: .horizontal) {
-                sectionHeaderRow(title, icon: icon, color: color, count: count, picker: true)
-                VStack(alignment: .trailing, spacing: 6) {
-                    sectionHeaderRow(title, icon: icon, color: color, count: count, picker: false)
+        VStack(alignment: .leading, spacing: 0) {
+            sectionHeaderRow(title, icon: icon, color: color, count: count)
+            if fold {
+                HStack {
+                    Spacer(minLength: 0)
                     TimeFoldLevelPicker(tint: color)
                 }
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 13)
-            .padding(.bottom, 9)
-        } else {
-            sectionHeaderRow(title, icon: icon, color: color, count: count, picker: false)
                 .padding(.horizontal, 14)
-                .padding(.top, 13)
-                .padding(.bottom, 9)
+                .padding(.bottom, 6)
+            }
         }
     }
 
-    private func sectionHeaderRow(_ title: String, icon: String, color: Color, count: Int, picker: Bool) -> some View {
+    private func sectionHeaderRow(_ title: String, icon: String, color: Color, count: Int) -> some View {
         HStack(spacing: 10) {
             // 漸層 Capsule 左側條（對齊 LifeOverviewView / OverviewView 規格）
             Capsule()
@@ -1511,14 +1542,8 @@ struct SubordinateOverviewView: View {
             Text(title)
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(.primary)
-                .lineLimit(1)
 
-            Spacer(minLength: 6)
-
-            // [v25.675] 〔年〕〔月〕〔週〕
-            if picker {
-                TimeFoldLevelPicker(tint: color)
-            }
+            Spacer()
 
             // 計數徽章膠囊
             Text(count > 0 ? "\(count) 筆" : "無")
@@ -1532,6 +1557,9 @@ struct SubordinateOverviewView: View {
                         .stroke(count > 0 ? color.opacity(0.22) : Color.clear, lineWidth: 0.75)
                 )
         }
+        .padding(.horizontal, 14)
+        .padding(.top, 13)
+        .padding(.bottom, 9)
     }
 
     /// 空狀態提示：小型圖示圓 + 說明文字（對齊 OverviewView.emptyPlaceholder 精簡版）
