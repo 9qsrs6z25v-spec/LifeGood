@@ -816,8 +816,8 @@ struct SubordinateOverviewView: View {
             meetingItemsCard(meetingItems)
 
             // 未完成任務（跨所有日期 / 部屬的待辦總清單，逾期排最前）
-            taskGroupCard(title: "未完成任務", icon: "tray.full.fill", color: .orange,
-                          items: tasks, emptyText: "沒有未完成任務")
+            // [v25.675] 照截止日分年／月／週收起來（右上角勾；同已完成）
+            incompleteTaskFoldCard(tasks)
 
             // 已完成（報告 / 會議項目 / 任務，可收合；無已完成時不顯示）
             CompletedCollapsibleCard(entries: completedEntries, expanded: $showCompleted)
@@ -853,22 +853,146 @@ struct SubordinateOverviewView: View {
     }
 
     /// 未完成會議條目卡
+    /// [v25.675] 使用者 12/11：「部屬總覽的已完成及未完成也用相同規格」——右上角勾〔年〕〔月〕〔週〕，
+    /// 照截止日（沒有截止日看那一場開會那天）一層層收起來，最早的在上面；點開哪一組才畫下一層。
+    /// 每一筆前面的圈照樣能打勾、點標題看會議和時間，〔打開這場會議〕〔改開會時間〕同以前那一列（我的行事曆 25.671 同一套）。
+    /// 出圖（teamExportItems）照舊一筆一列（meetingItemOverviewRow forExport），不受影響
     private func meetingItemsCard(_ items: [(sub: Subordinate, meeting: SubordinateMeeting,
                                              ctx: SubordinateMeeting.ItemContext)]) -> some View {
         cardWrap {
             VStack(alignment: .leading, spacing: 0) {
                 sectionHeader("未完成會議條目", icon: "person.3.sequence.fill", color: .indigo,
-                              count: items.count)
+                              count: items.count, fold: !items.isEmpty)
                 if items.isEmpty {
                     emptyHint("沒有未完成的會議條目", icon: "person.3.sequence.fill", color: .indigo)
                 } else {
-                    ForEach(Array(items.enumerated()), id: \.element.ctx.id) { idx, it in
-                        meetingItemOverviewRow(it.sub, it.meeting, it.ctx)
-                        if idx < items.count - 1 { Divider().padding(.leading, 62) }
-                    }
+                    let now = Date()
+                    TimeFoldList(entries: items.map { it in
+                                     TimeFoldEntry(id: it.ctx.item.id.uuidString,
+                                                   date: it.ctx.item.dueDate ?? it.ctx.sessionDate,
+                                                   line: { meetingItemFoldLine(it.sub, it.meeting, it.ctx) },
+                                                   late: it.ctx.item.dueDate.map { $0 < now } ?? false)
+                                 },
+                                 newestFirst: false, noDateTitle: "沒有日期",
+                                 disclosureLabel: "會議條目", color: .indigo,
+                                 chips: { foldGroupChips($0, color: .indigo) })
+                        .padding(.bottom, 6)
                 }
             }
         }
+    }
+
+    /// [v25.675] 未完成任務卡：照截止日（沒有截止日看任務日期，同以前的排序）分年／月／週收起來，最早的在上面。
+    /// 每一筆前面的圈照樣能打勾（逾期才打勾一樣先問）、點標題看截止、內容、備註，〔打開這筆任務〕進任務。
+    /// 出圖照舊一筆一列（taskRow forExport）
+    private func incompleteTaskFoldCard(_ items: [(sub: Subordinate, task: SubordinateTask)]) -> some View {
+        cardWrap {
+            VStack(alignment: .leading, spacing: 0) {
+                sectionHeader("未完成任務", icon: "tray.full.fill", color: .orange, count: items.count,
+                              fold: !items.isEmpty)
+                if items.isEmpty {
+                    emptyHint("沒有未完成任務", icon: "tray.full.fill", color: .orange)
+                } else {
+                    let now = Date()
+                    TimeFoldList(entries: items.map { it in
+                                     TimeFoldEntry(id: it.task.id.uuidString,
+                                                   date: it.task.dueDate ?? it.task.date,
+                                                   line: { taskFoldLine(it.sub, it.task) },
+                                                   late: TeamDay.isOverdue(it.task, at: now))
+                                 },
+                                 newestFirst: false, noDateTitle: "沒有日期",
+                                 disclosureLabel: "任務", color: .orange,
+                                 chips: { foldGroupChips($0, color: .orange) })
+                        .padding(.bottom, 6)
+                }
+            }
+        }
+    }
+
+    /// [v25.675] 最底層那一組的膠囊：幾項、逾期幾項
+    private func foldGroupChips(_ list: [TimeFoldEntry], color: Color) -> [ItemChip] {
+        var out = [ItemChip(id: "n", text: "\(list.count) 項", color: color)]
+        let late = list.filter(\.late).count
+        if late > 0 { out.append(ItemChip(id: "late", text: "逾期 \(late)", color: .red)) }
+        return out
+    }
+
+    private static let foldDayFmt: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW"); f.dateFormat = "M/d"; return f
+    }()
+
+    /// [v25.675] 收在年／月／週底下的一個會議條目：右邊寫誰的、截止（沒有截止寫開會那天）；
+    /// 點標題看會議、開會時間、截止；〔打開這場會議〕〔改開會時間〕同以前那一列的開會時間膠囊（改期、另外加開一場）
+    private func meetingItemFoldLine(_ sub: Subordinate, _ meeting: SubordinateMeeting,
+                                     _ ctx: SubordinateMeeting.ItemContext) -> ItemDisclosure {
+        let who = sub.name.isEmpty ? "未命名" : sub.name
+        let now = Date()
+        var meta: [String] = [who]
+        var session = "開會 " + fmtDateTime(ctx.sessionDate)
+        if ctx.isCancelled { session += "（取消了）" } else if ctx.isAdHoc { session += "（臨時加開）" } else if ctx.isRescheduled { session += "（改過時間）" }
+        var body: [String] = [who + "・" + (meeting.topic.isEmpty ? "未命名會議" : meeting.topic), session]
+        if let due = ctx.item.dueDate {
+            meta.append("截止 " + Self.foldDayFmt.string(from: due))
+            if due < now { meta.append("逾期") }
+            body.append("截止 " + fmtDateTime(due) + (due < now ? "（已經過了）" : ""))
+        } else {
+            meta.append("開會 " + Self.foldDayFmt.string(from: ctx.sessionDate))
+        }
+        let note = ctx.item.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !note.isEmpty { body.append("備註：" + note) }
+        return ItemDisclosure(id: ctx.item.id.uuidString,
+                              title: ctx.item.content.isEmpty ? "未填內容" : ctx.item.content,
+                              meta: meta.joined(separator: "・"),
+                              body: body.joined(separator: "\n"),
+                              actionLabel: "打開這場會議",
+                              action: { editTarget = .meeting(subId: sub.id, meeting: meeting) },
+                              isChecked: ctx.item.isCompleted,
+                              onCheck: {
+                                  lateRequest = LateCompletionGate.meetingItem(
+                                      lifeStore, subordinateId: sub.id, meetingId: meeting.id, item: ctx.item)
+                              },
+                              secondaryActionLabel: "改開會時間",
+                              secondaryAction: {
+                                  sessionEdit = SessionEditTarget(subId: sub.id, meetingId: meeting.id, itemId: ctx.item.id)
+                              })
+    }
+
+    /// [v25.675] 收在年／月／週底下的一筆未完成任務：右邊寫誰的、截止（沒有截止寫開始那天）、逾期；
+    /// 點標題看截止、內容、備註、機台；〔打開這筆任務〕進任務
+    private func taskFoldLine(_ sub: Subordinate, _ task: SubordinateTask) -> ItemDisclosure {
+        let who = sub.name.isEmpty ? "未命名" : sub.name
+        let late = TeamDay.isOverdue(task, at: Date())
+        var meta: [String] = [who]
+        var body: [String] = []
+        if let due = task.dueDate {
+            meta.append("截止 " + Self.foldDayFmt.string(from: due))
+            body.append("截止 " + fmtDateTime(due) + (late ? "（已經過了）" : ""))
+        } else {
+            meta.append("開始 " + Self.foldDayFmt.string(from: task.date))
+            body.append("開始 " + fmtDateTime(task.date) + "（沒有截止日）")
+        }
+        if late { meta.append("逾期") }
+        if let link = task.equipmentLink {
+            let eq = lifeStore.equipmentPool.first { $0.id == link.equipmentId }
+            let eqName = eq.map { $0.name.isEmpty ? "未命名設備" : $0.name } ?? link.equipmentName
+            let sys = eq?.system ?? link.system
+            body.append("機台 " + eqName + (sys.isEmpty ? "" : "・" + sys))
+        }
+        let content = task.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !content.isEmpty { body.append(content) }
+        let note = task.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !note.isEmpty { body.append("備註：" + note) }
+        return ItemDisclosure(id: task.id.uuidString,
+                              badge: task.isDereliction ? "缺失" : nil,
+                              title: task.topic.isEmpty ? "未命名任務" : task.topic,
+                              meta: meta.joined(separator: "・"),
+                              body: body.joined(separator: "\n"),
+                              actionLabel: "打開這筆任務",
+                              action: { editTarget = .task(subId: sub.id, task: task) },
+                              isChecked: task.isCompleted,
+                              onCheck: {
+                                  lateRequest = LateCompletionGate.task(lifeStore, subordinateId: sub.id, task: task)
+                              })
     }
 
     /// [v25.459] 改走共用的 ItemRow 模板。
@@ -1331,7 +1455,30 @@ struct SubordinateOverviewView: View {
     // MARK: - 輔助元件
 
     /// 區塊標題列：漸層 Capsule 左條 + 彩色圖示圓 + 計數徽章膠囊
-    private func sectionHeader(_ title: String, icon: String, color: Color, count: Int) -> some View {
+    /// [v25.675] fold：右上角多〔年〕〔月〕〔週〕（未完成會議條目、未完成任務；跟已完成同一個勾選）。
+    /// 同一行放不下（標題長、字放很大）就換到標題下面靠右
+    @ViewBuilder
+    private func sectionHeader(_ title: String, icon: String, color: Color, count: Int, fold: Bool = false) -> some View {
+        if fold {
+            ViewThatFits(in: .horizontal) {
+                sectionHeaderRow(title, icon: icon, color: color, count: count, picker: true)
+                VStack(alignment: .trailing, spacing: 6) {
+                    sectionHeaderRow(title, icon: icon, color: color, count: count, picker: false)
+                    TimeFoldLevelPicker(tint: color)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 13)
+            .padding(.bottom, 9)
+        } else {
+            sectionHeaderRow(title, icon: icon, color: color, count: count, picker: false)
+                .padding(.horizontal, 14)
+                .padding(.top, 13)
+                .padding(.bottom, 9)
+        }
+    }
+
+    private func sectionHeaderRow(_ title: String, icon: String, color: Color, count: Int, picker: Bool) -> some View {
         HStack(spacing: 10) {
             // 漸層 Capsule 左側條（對齊 LifeOverviewView / OverviewView 規格）
             Capsule()
@@ -1364,8 +1511,14 @@ struct SubordinateOverviewView: View {
             Text(title)
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(.primary)
+                .lineLimit(1)
 
-            Spacer()
+            Spacer(minLength: 6)
+
+            // [v25.675] 〔年〕〔月〕〔週〕
+            if picker {
+                TimeFoldLevelPicker(tint: color)
+            }
 
             // 計數徽章膠囊
             Text(count > 0 ? "\(count) 筆" : "無")
@@ -1379,9 +1532,6 @@ struct SubordinateOverviewView: View {
                         .stroke(count > 0 ? color.opacity(0.22) : Color.clear, lineWidth: 0.75)
                 )
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 13)
-        .padding(.bottom, 9)
     }
 
     /// 空狀態提示：小型圖示圓 + 說明文字（對齊 OverviewView.emptyPlaceholder 精簡版）

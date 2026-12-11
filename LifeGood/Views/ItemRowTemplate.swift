@@ -901,3 +901,319 @@ struct ThinProgressBar: View {
         }
     }
 }
+
+// MARK: - [v25.675] 照「年／月／週」分層收起來（已完成、未完成共用）
+//
+// 使用者 12/11：「已完成的右上角給我勾選，勾月份、周別，就可以月份展開、再用周別展開，最多到年摺疊（Y2026、M601、W602）。
+// 我的行事曆的已完成也是這樣，部屬總覽的已完成及未完成也用相同規格。」
+// ・右上角〔年〕〔月〕〔週〕勾選：勾哪幾層就照哪幾層一層層收起來（大到小：年 › 月 › 週）；至少留一層；三個地方共用同一個選擇（只存這台）
+// ・標籤：Y2026＝2026 年；M601＝2026 年 1 月（年份最後一碼＋兩位數月份）；W602＝2026 年第 2 週（ISO：週一到週日，有當年第一個週四的那週是第 1 週）
+// ・最底層那一組是 ItemRow：點〔標籤 N 項 ›〕才展開每一筆（展開前不畫，幾百筆也不會卡）；上面幾層是可以點開的標題列，點開才畫下一層
+// ・沒有日期的（沒有完成時間、沒有截止日）放最後一組
+
+/// 分層
+enum TimeFoldLevel: String, CaseIterable, Identifiable {
+    case year = "Y", month = "M", week = "W"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .year: return "年"
+        case .month: return "月"
+        case .week: return "週"
+        }
+    }
+}
+
+/// 勾了哪幾層（部屬卡片、我的行事曆、部屬總覽共用；只存這台，不同步）
+final class TimeFoldSettings: ObservableObject {
+    static let shared = TimeFoldSettings()
+    static let storageKey = "lifegood_fold_levels_v1"
+    @Published private(set) var levels: Set<TimeFoldLevel>
+
+    private init() {
+        let raw: String = UserDefaults.standard.string(forKey: Self.storageKey) ?? "M"
+        let s = Set(raw.compactMap { TimeFoldLevel(rawValue: String($0)) })
+        levels = s.isEmpty ? [.month] : s
+    }
+
+    /// 由大到小（年 → 月 → 週）
+    var ordered: [TimeFoldLevel] { TimeFoldLevel.allCases.filter { levels.contains($0) } }
+
+    /// 勾／取消；最後一層不能取消（至少留一層，不然幾百筆會一次攤開）
+    func toggle(_ l: TimeFoldLevel) {
+        var s = levels
+        if s.contains(l) {
+            guard s.count > 1 else { return }
+            s.remove(l)
+        } else {
+            s.insert(l)
+        }
+        levels = s
+        let raw: String = TimeFoldLevel.allCases.filter { s.contains($0) }.map(\.rawValue).joined()
+        UserDefaults.standard.set(raw, forKey: Self.storageKey)
+    }
+}
+
+/// 一筆：日期（nil＝沒有日期，排最後一組）；line 等那一組真的畫出來才做（收著的不花時間）
+struct TimeFoldEntry: Identifiable {
+    let id: String
+    let date: Date?
+    let line: () -> ItemDisclosure
+    /// 逾期（每一層那一列寫逾期幾筆）
+    var late: Bool = false
+    /// 種類（「任務」「報告」「會議」；最底層那一列的膠囊寫各類幾筆）
+    var kind: String = ""
+}
+
+/// 一組（某一年、某一月、某一週；或「沒有日期」）
+struct TimeFoldGroup: Identifiable {
+    /// 路徑：「Y2026/M601/W602」（同一層同名的組在不同的上一層底下不會撞）
+    let id: String
+    /// 「Y2026」「M601」「W602」「沒有截止日」
+    let title: String
+    /// 「2026 年」「2026 年 1 月」「1/5～1/11」
+    let subtitle: String
+    var entries: [TimeFoldEntry]
+    var children: [TimeFoldGroup]
+}
+
+enum TimeFold {
+    /// 年、月：西曆、手機現在的時區（手機設成民國曆也一樣是 Y2026）
+    static let greg: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone.autoupdatingCurrent
+        return c
+    }()
+    /// 週：ISO（週一開始；有當年第一個週四的那週是第 1 週）
+    static let iso: Calendar = {
+        var c = Calendar(identifier: .iso8601)
+        c.timeZone = TimeZone.autoupdatingCurrent
+        return c
+    }()
+
+    private static func two(_ n: Int) -> String { n < 10 ? "0" + String(n) : String(n) }
+
+    /// 某一天在某一層的鍵（「M202601」；排序、分組用）
+    static func key(_ d: Date, _ l: TimeFoldLevel) -> String {
+        switch l {
+        case .year:
+            return "Y" + String(greg.component(.year, from: d))
+        case .month:
+            let c = greg.dateComponents([.year, .month], from: d)
+            return "M" + String(c.year ?? 0) + two(c.month ?? 0)
+        case .week:
+            let c = iso.dateComponents([.yearForWeekOfYear, .weekOfYear], from: d)
+            return "W" + String(c.yearForWeekOfYear ?? 0) + two(c.weekOfYear ?? 0)
+        }
+    }
+
+    /// 某一天在某一層的標題、副標（每一組只算一次）
+    static func label(_ d: Date, _ l: TimeFoldLevel) -> (title: String, subtitle: String) {
+        switch l {
+        case .year:
+            let y: Int = greg.component(.year, from: d)
+            return ("Y" + String(y), String(y) + " 年")
+        case .month:
+            let c = greg.dateComponents([.year, .month], from: d)
+            let y: Int = c.year ?? 0
+            let m: Int = c.month ?? 0
+            return ("M" + String(y % 10) + two(m), String(y) + " 年 " + String(m) + " 月")
+        case .week:
+            let c = iso.dateComponents([.yearForWeekOfYear, .weekOfYear], from: d)
+            let y: Int = c.yearForWeekOfYear ?? 0
+            let w: Int = c.weekOfYear ?? 0
+            var range = ""
+            if let iv = iso.dateInterval(of: .weekOfYear, for: d) {
+                let last: Date = iv.end.addingTimeInterval(-1)
+                let a = greg.dateComponents([.month, .day], from: iv.start)
+                let b = greg.dateComponents([.month, .day], from: last)
+                range = String(a.month ?? 0) + "/" + String(a.day ?? 0) + "～" + String(b.month ?? 0) + "/" + String(b.day ?? 0)
+            }
+            return ("W" + String(y % 10) + two(w), range)
+        }
+    }
+
+    /// levels：由大到小；newestFirst：已完成新到舊、未完成舊到新（最早到期的在上面）；沒有日期的放最後一組 noDateTitle
+    static func groups(_ entries: [TimeFoldEntry], levels: [TimeFoldLevel], newestFirst: Bool, noDateTitle: String) -> [TimeFoldGroup] {
+        let dated: [TimeFoldEntry] = entries.filter { $0.date != nil }.sorted { a, b in
+            let da: Date = a.date ?? .distantPast
+            let db: Date = b.date ?? .distantPast
+            return newestFirst ? da > db : da < db
+        }
+        let undated: [TimeFoldEntry] = entries.filter { $0.date == nil }
+        var out: [TimeFoldGroup] = build(dated, levels: levels.isEmpty ? [.month] : levels, path: "")
+        if !undated.isEmpty {
+            out.append(TimeFoldGroup(id: "none", title: noDateTitle, subtitle: "", entries: undated, children: []))
+        }
+        return out
+    }
+
+    /// entries 已經照時間排好：照第一次出現的順序分組，組的順序就跟著對了
+    private static func build(_ entries: [TimeFoldEntry], levels: [TimeFoldLevel], path: String) -> [TimeFoldGroup] {
+        guard let l = levels.first else { return [] }
+        let rest: [TimeFoldLevel] = Array(levels.dropFirst())
+        var order: [String] = []
+        var titles: [String: (title: String, subtitle: String)] = [:]
+        var items: [String: [TimeFoldEntry]] = [:]
+        for e in entries {
+            guard let d = e.date else { continue }
+            let k: String = key(d, l)
+            if items[k] == nil {
+                order.append(k)
+                titles[k] = label(d, l)
+                items[k] = []
+            }
+            items[k]?.append(e)
+        }
+        return order.map { k in
+            let id: String = path.isEmpty ? k : path + "/" + k
+            let list: [TimeFoldEntry] = items[k] ?? []
+            let t: (title: String, subtitle: String) = titles[k] ?? (title: k, subtitle: "")
+            return TimeFoldGroup(id: id, title: t.title, subtitle: t.subtitle, entries: list,
+                                 children: rest.isEmpty ? [] : build(list, levels: rest, path: id))
+        }
+    }
+}
+
+/// 右上角〔年〕〔月〕〔週〕勾選（勾哪幾層就照哪幾層收起來；最後一層取消不掉）
+struct TimeFoldLevelPicker: View {
+    @ObservedObject private var fold = TimeFoldSettings.shared
+    var tint: Color = .green
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(TimeFoldLevel.allCases) { l in
+                levelButton(l, on: fold.levels.contains(l))
+            }
+        }
+        .fixedSize()
+    }
+
+    private func levelButton(_ l: TimeFoldLevel, on: Bool) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { fold.toggle(l) }
+        } label: {
+            HStack(spacing: 2) {
+                Image(systemName: on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(l.label)
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .padding(.horizontal, 6).padding(.vertical, 4)
+            .foregroundStyle(on ? tint : Color.secondary)
+            .background((on ? tint : Color.secondary).opacity(on ? 0.12 : 0.08), in: Capsule())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("照" + l.label + "收起來")
+        .accessibilityAddTraits(on ? AccessibilityTraits.isSelected : AccessibilityTraits())
+    }
+}
+
+/// 照勾的層級一層層收起來的清單（最底層那一組是 ItemRow：點〔disclosureLabel N 項 ›〕展開每一筆）
+struct TimeFoldList: View {
+    @ObservedObject private var fold = TimeFoldSettings.shared
+    let entries: [TimeFoldEntry]
+    var newestFirst: Bool = true
+    var noDateTitle: String = "沒有日期"
+    var disclosureLabel: String
+    var color: Color
+    /// 每一組那一列的膠囊（幾筆、各類幾筆、逾期幾筆…）
+    var chips: ([TimeFoldEntry]) -> [ItemChip]
+    @State private var open: Set<String> = []
+
+    var body: some View {
+        let groups: [TimeFoldGroup] = TimeFold.groups(entries, levels: fold.ordered, newestFirst: newestFirst, noDateTitle: noDateTitle)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(groups.enumerated()), id: \.element.id) { idx, g in
+                TimeFoldNode(group: g, depth: 0, open: $open, label: disclosureLabel, color: color, chips: chips)
+                if idx < groups.count - 1 { Divider().padding(.leading, 54) }
+            }
+        }
+    }
+}
+
+/// 一組：沒有下一層＝ItemRow（子項目收在膠囊裡）；有下一層＝可以點開的標題列，點開才畫下一層
+private struct TimeFoldNode: View {
+    let group: TimeFoldGroup
+    let depth: Int
+    @Binding var open: Set<String>
+    let label: String
+    let color: Color
+    let chips: ([TimeFoldEntry]) -> [ItemChip]
+
+    private var indent: CGFloat { CGFloat(depth) * 14 }
+
+    var body: some View {
+        if group.children.isEmpty {
+            ItemRow(chips: chips(group.entries),
+                    title: group.title,
+                    preview: group.subtitle.isEmpty ? nil : group.subtitle,
+                    previewLineLimit: 1,
+                    disclosures: group.entries.map { $0.line() },
+                    disclosureLabel: label,
+                    disclosureColor: color,
+                    leading: { ItemIconDisc(icon: "calendar", color: color, size: 30, iconSize: 12) })
+                .padding(.leading, indent)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                if open.contains(group.id) {
+                    ForEach(group.children) { c in
+                        Divider().padding(.leading, indent + 54)
+                        TimeFoldNode(group: c, depth: depth + 1, open: $open, label: label, color: color, chips: chips)
+                    }
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        let isOpen: Bool = open.contains(group.id)
+        let late: Int = group.entries.filter(\.late).count
+        let count: String = String(group.entries.count) + " 筆"
+        let a11y: String = group.title + "，" + group.subtitle + "，" + count + (late > 0 ? "，逾期 " + String(late) : "")
+        return Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                if isOpen { open.remove(group.id) } else { open.insert(group.id) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(color)
+                    .frame(width: 14)
+                ItemIconDisc(icon: "calendar", color: color, size: 30, iconSize: 12)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(group.title)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.primary)
+                    if !group.subtitle.isEmpty {
+                        Text(group.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 4)
+                if late > 0 {
+                    Text("逾期 " + String(late))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Color.red.opacity(0.10), in: Capsule())
+                        .foregroundStyle(Color.red)
+                }
+                Text(count)
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(color.opacity(0.10), in: Capsule())
+                    .foregroundStyle(color)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .padding(.leading, indent)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(a11y)
+        .accessibilityHint(isOpen ? "點一下收起來" : "點一下展開")
+    }
+}

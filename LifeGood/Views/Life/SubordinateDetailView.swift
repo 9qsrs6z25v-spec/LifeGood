@@ -366,44 +366,13 @@ struct MeetingSessionTimeSheet: View {
 /// [v25.671] 使用者 12/11：「已完成 3 百多筆展開會 lag」——以前一展開就一次畫出全部（每一列還有跑馬燈）。
 /// 改成照完成的月份分組（共用的 ItemRow 摺疊，同公司組織的「重大決議 N 項」）：展開只畫月份那幾列，
 /// 點開哪個月才畫那個月的
+/// [v25.675] 使用者 12/11：「已完成的右上角給我勾選，勾月份、周別就可以月份展開、再用周別展開，最多到年摺疊（Y2026、M601、W602）」——
+/// 展開後右上角〔年〕〔月〕〔週〕，照勾的層級一層層收起來（ItemRowTemplate 的 TimeFoldList；部屬卡片、我的行事曆、
+/// 部屬總覽三個地方都是這張卡，勾選共用、只存這台）。點開哪一組才畫下一層，最底層照舊是〔已完成 N 項 ›〕
 struct CompletedCollapsibleCard: View {
     let entries: [CompletedEntry]
     @Binding var expanded: Bool
     var title: String = "已完成"
-
-    /// 一個月一組（新到舊）；沒有完成時間的排最後
-    private struct MonthGroup: Identifiable {
-        let id: String
-        let title: String
-        let entries: [CompletedEntry]
-    }
-
-    private var groups: [MonthGroup] {
-        let cal = Calendar(identifier: .gregorian)
-        var buckets: [String: [CompletedEntry]] = [:]
-        for e in entries {
-            var key = "none"
-            if let d = e.completedAt {
-                let c = cal.dateComponents([.year, .month], from: d)
-                key = String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
-            }
-            buckets[key, default: []].append(e)
-        }
-        let keys = buckets.keys.sorted { a, b in
-            if a == "none" { return false }
-            if b == "none" { return true }
-            return a > b
-        }
-        return keys.map { k in
-            let list = (buckets[k] ?? []).sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
-            var name = "沒有完成時間"
-            if k != "none" {
-                let parts = k.split(separator: "-")
-                if parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) { name = "\(y) 年 \(m) 月" }
-            }
-            return MonthGroup(id: k, title: name, entries: list)
-        }
-    }
 
     private static let stampFmt: DateFormatter = {
         let f = DateFormatter()
@@ -424,19 +393,27 @@ struct CompletedCollapsibleCard: View {
         completionTiming(completedAt: e.completedAt, due: e.due) == .overdue
     }
 
-    /// 月份那一列的膠囊：幾筆、各類幾筆、逾期幾筆
-    private func chips(_ g: MonthGroup) -> [ItemChip] {
-        var out = [ItemChip(id: "n", text: "\(g.entries.count) 筆", color: .green)]
+    /// 照完成時間分層（沒有完成時間的放最後一組「沒有完成時間」）；每一筆收在最底層那一組，點開那一組才做
+    private var foldEntries: [TimeFoldEntry] {
+        entries.map { e in
+            TimeFoldEntry(id: e.id.uuidString, date: e.completedAt, line: { line(e) },
+                          late: Self.isLate(e), kind: e.kind.label)
+        }
+    }
+
+    /// 最底層那一組的膠囊：幾筆、各類幾筆、逾期幾筆
+    private func chips(_ list: [TimeFoldEntry]) -> [ItemChip] {
+        var out = [ItemChip(id: "n", text: "\(list.count) 筆", color: .green)]
         for kind in [CompletedEntry.Kind.task, .report, .meeting] {
-            let n = g.entries.filter { $0.kind == kind }.count
+            let n = list.filter { $0.kind == kind.label }.count
             if n > 0 { out.append(ItemChip(id: "k-\(kind.label)", text: "\(kind.label) \(n)", color: kind.color)) }
         }
-        let late = g.entries.filter { Self.isLate($0) }.count
+        let late = list.filter(\.late).count
         if late > 0 { out.append(ItemChip(id: "late", text: "逾期 \(late)", color: .red)) }
         return out
     }
 
-    /// 收在月份底下的一筆：標題前面寫類別，右邊寫誰的、完成日、有沒有逾期；點標題看完成時間、目標時間
+    /// 收在最底層的一筆：標題前面寫類別，右邊寫誰的、完成日、有沒有逾期；點標題看完成時間、目標時間
     private func line(_ e: CompletedEntry) -> ItemDisclosure {
         var meta: [String] = []
         if let who = e.who, !who.isEmpty { meta.append(who) }
@@ -459,54 +436,83 @@ struct CompletedCollapsibleCard: View {
                               action: e.onTap)
     }
 
+    private func toggle() {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { expanded.toggle() }
+    }
+
+    /// 左邊：側條、圖示、標題（點了展開／收起）
+    private var titleButton: some View {
+        Button(action: toggle) {
+            HStack(spacing: 10) {
+                Capsule()
+                    .fill(LinearGradient(colors: [.green, .green.opacity(0.55)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: 4, height: 18)
+                ZStack {
+                    Circle()
+                        .fill(LinearGradient(colors: [Color.green.opacity(0.20), Color.green.opacity(0.08)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 28, height: 28)
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.green)
+                }
+                Text(title).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title + "，" + String(entries.count) + " 筆")
+        .accessibilityHint(expanded ? "點一下收起來" : "點一下展開")
+    }
+
+    /// 右邊：筆數、箭頭（點了也是展開／收起）
+    private var countButton: some View {
+        Button(action: toggle) {
+            HStack(spacing: 8) {
+                Text("\(entries.count) 筆")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(.green)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Color.green.opacity(0.10)).clipShape(Capsule())
+                    .overlay(Capsule().stroke(Color.green.opacity(0.22), lineWidth: 0.75))
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHidden(true)
+    }
+
+    /// 標題列。展開時右上角多〔年〕〔月〕〔週〕；同一行放不下（字放很大）就換到標題下面靠右
+    private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                titleButton
+                if expanded { TimeFoldLevelPicker(tint: .green) }
+                countButton
+            }
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(spacing: 8) {
+                    titleButton
+                    countButton
+                }
+                if expanded { TimeFoldLevelPicker(tint: .green) }
+            }
+        }
+        .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, expanded ? 9 : 13)
+    }
+
     var body: some View {
         if entries.isEmpty {
             EmptyView()
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { expanded.toggle() }
-                } label: {
-                    HStack(spacing: 10) {
-                        Capsule()
-                            .fill(LinearGradient(colors: [.green, .green.opacity(0.55)], startPoint: .top, endPoint: .bottom))
-                            .frame(width: 4, height: 18)
-                        ZStack {
-                            Circle()
-                                .fill(LinearGradient(colors: [Color.green.opacity(0.20), Color.green.opacity(0.08)],
-                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .frame(width: 28, height: 28)
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.green)
-                        }
-                        Text(title).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
-                        Spacer()
-                        Text("\(entries.count) 筆")
-                            .font(.caption2.weight(.semibold)).foregroundStyle(.green)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Color.green.opacity(0.10)).clipShape(Capsule())
-                            .overlay(Capsule().stroke(Color.green.opacity(0.22), lineWidth: 0.75))
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, expanded ? 9 : 13)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
+                header
                 if expanded {
-                    // 先算一次分組（不要每一列重算）
-                    let monthGroups = groups
-                    ForEach(Array(monthGroups.enumerated()), id: \.element.id) { idx, g in
-                        ItemRow(chips: chips(g),
-                                title: g.title,
-                                disclosures: g.entries.map { line($0) },
-                                disclosureLabel: title,
-                                disclosureColor: .green,
-                                leading: { ItemIconDisc(icon: "calendar", color: .green, size: 30, iconSize: 12) })
-                        if idx < monthGroups.count - 1 { Divider().padding(.leading, 54) }
-                    }
-                    .padding(.bottom, 6)
+                    TimeFoldList(entries: foldEntries, newestFirst: true, noDateTitle: "沒有完成時間",
+                                 disclosureLabel: title, color: .green, chips: chips)
+                        .padding(.bottom, 6)
                 }
             }
             .background(Color(.systemBackground))
