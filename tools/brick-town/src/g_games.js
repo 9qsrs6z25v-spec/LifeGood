@@ -206,15 +206,22 @@ function bowlMarks(fr, last) {
 // ---------------- 打擊練習：投球、揮棒時機、打出去的球（純計算） ----------------
 // C：{ x 打擊區中心, hz 本壘板, mz 投球機, sz 護網, tx ty tw th 全壘打看板, hw hd 房間半寬半深 }；北邊（−z）是投球機
 const PITCH_KINDS = [['慢速球', 1.0], ['直球', 0.86], ['快速直球', 0.74]];
+// [12/12] 選球速：混合（每球隨機，原本的樣子）→ 慢（都是慢速球）→ 中（都是直球）→ 快（都是快速直球）。
+// Q 鍵、左下〔球速〕換；從下一球開始算（飛出去的這球不變）。這次開著的時候記住（不寫進存檔）
+const BAT_SPEED = { '-1': '混合', 0: '慢', 1: '中', 2: '快' };
+let batSpeedPick = -1;
 // [12/10] 高低：每一球是高球、中間、低球（到本壘板的高度：起點、範圍）；一輪的第一球一定是中間，之後高、低各四分之一
 const BAT_ZONE = { '-1': '低球', 0: '中間', 1: '高球' }, BAT_ZONE_Y = { '-1': [0.56, 0.1], 0: [0.78, 0.2], 1: [1.08, 0.1] };
-function batNew(C, rng) { return { C, rng, n: 0, hits: 0, homers: 0, log: [], ev: [] }; }
+function batNew(C, rng) { return { C, rng, n: 0, hits: 0, homers: 0, log: [], ev: [], sp: [] }; }
 function batNextZone(g) { if (g.n === 0) return 0; const r = g.rng(); return r < 0.25 ? 1 : r < 0.5 ? -1 : 0; }
-function batPitch(g, zone) {
+// speed：−1 混合（照亂數挑）、0～2 固定那一種。亂數一樣照抽（固定球速時不用），高低、左右的亂數順序跟混合一模一樣
+function batPitch(g, zone, speed) {
   zone = Math.sign(zone || 0);
-  const C = g.C, k = PITCH_KINDS[Math.min(2, Math.floor(g.rng() * 3))], zy = BAT_ZONE_Y[zone];
+  const r = g.rng(), ki = speed >= 0 && speed <= 2 ? Math.round(speed) : Math.min(2, Math.floor(r * 3));
+  const C = g.C, k = PITCH_KINDS[ki], zy = BAT_ZONE_Y[zone];
   const y0 = 1.05, z0 = C.mz + 0.15, y1 = zy[0] + g.rng() * zy[1], x1 = C.x + (g.rng() - 0.5) * 0.1, tf = k[1];
-  return { name: k[0], zone, tf, t: 0, x: C.x, y: y0, z: z0, vx: (x1 - C.x) / tf, vy: (y1 - y0 + 0.5 * MG.GP * tf * tf) / tf, vz: (C.hz - z0) / tf, zc: C.hz - 0.1, homer: false, wall: false };
+  if (g.sp) g.sp[g.n] = speed >= 0 && speed <= 2 ? ki : -1;   // 這一球是照哪一種球速投的（結算卡用）
+  return { name: k[0], kind: ki, zone, tf, t: 0, x: C.x, y: y0, z: z0, vx: (x1 - C.x) / tf, vy: (y1 - y0 + 0.5 * MG.GP * tf * tf) / tf, vz: (C.hz - z0) / tf, zc: C.hz - 0.1, homer: false, wall: false };
 }
 function batPitchStep(b, h) { b.t += h; b.vy -= MG.GP * h; b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h; }
 // 揮到正前方那一刻：球已經過了理想的點（正，晚揮）或還沒到（負，早揮）幾秒
@@ -656,6 +663,7 @@ function bowlSync(m) {
 function batOpen(m, C, rng) {
   m.C = C; m.g = batNew(C, rng); m.ph = 'wait'; m.ball = null; m.swing = -1; m.hold = 0; m.judged = false; m.res = null; m.light = false; m.flashT = -1; m.judge = false;
   m.zone = 0; m.swingZone = 0; m.next = batNextZone(m.g);   // 揮的高低（每一球從中間開始）、下一球的高低
+  m.speed = batSpeedPick;   // [12/12] 球速（−1 混合；這次開著的時候記住上次選的）
   m.spot = [C.x - 0.62, C.hz + 0.3]; m.spotYaw = 0;
   m.bat = mgGeoMesh(m, g => {
     box(g, { x: 0.075, y: -0.026, z: 0, w: 0.03, h: 0.052, d: 0.052, tile: TL.paint, c: lin(0x3A2E25) });
@@ -687,7 +695,7 @@ function batTick(m, h) {
   } else if (m.swing >= 1) { m.hold += h; if (m.hold > 0.45) { m.swing = -1; m.hold = 0; } }
   if (m.ph === 'wait') {
     m.light = m.t > 0.6;
-    if (m.t >= 1.1) { m.ball = batPitch(g, m.next); m.ph = 'pitch'; m.t = 0; m.judged = false; m.res = null; m.light = false; m.msg = ''; mgSound(m, 'machine', 1); }
+    if (m.t >= 1.1) { m.ball = batPitch(g, m.next, m.speed); m.ph = 'pitch'; m.t = 0; m.judged = false; m.res = null; m.light = false; m.msg = ''; mgSound(m, 'machine', 1); }
   } else if (m.ph === 'pitch') {
     batPitchStep(m.ball, h);
     // 球過了本壘板一段才算這球結束：晚揮也算有揮（揮空）；揮到一半球就過去了也是揮空
@@ -1050,6 +1058,17 @@ function miniZone(v, abs) {
   miniSync(m);
   return true;
 }
+// [12/12] 打擊練習換球速：混合 → 慢 → 中 → 快 → 混合（Q 鍵、左下〔球速〕）。打完之前隨時可以換，從下一球開始算
+function miniSpeed() {
+  const m = mini;
+  if (!m || m.kind !== 'batting' || curSheet || m.ph === 'done') return false;
+  m.speed = m.speed === -1 ? 0 : m.speed === 0 ? 1 : m.speed === 1 ? 2 : -1;
+  batSpeedPick = m.speed;
+  beep(SND.tick);
+  if (m.hud) m.hud.key = '';
+  miniSync(m);
+  return true;
+}
 // 保齡球左右移站位（面板上的按鈕、手機用）
 function miniNudge(dir) {
   const m = mini;
@@ -1073,7 +1092,7 @@ function miniTarget() {
     if (m.ph === 'power') return { kind: 'mini', id: 'mini-power', label: '撞球', prompt: pre + '照力道條出桿', action: '出桿' };
     return null;
   }
-  if (m.ph === 'wait' || m.ph === 'pitch') return { kind: 'mini', id: 'mini-swing', label: '打擊練習', prompt: pre + '揮棒（球飛到本壘板前面時；' + (isTouch ? '左下選高低' : 'W／S 選高低') + '）', action: '揮棒' };
+  if (m.ph === 'wait' || m.ph === 'pitch') return { kind: 'mini', id: 'mini-swing', label: '打擊練習', prompt: pre + '揮棒（球飛到本壘板前面時；' + (isTouch ? '左下選高低' : 'W／S 選高低、Q 換球速') + '）', action: '揮棒' };   // 手機的〔球速〕按鈕自己寫著球速，提示不加字（多一行會擋到球）
   return null;
 }
 function miniCamera(dt, snap) {
@@ -1136,11 +1155,15 @@ function miniHudBuild(m) {
     el.hud.append(moves);
   } else if (m.kind === 'batting') {
     // [12/10] 打擊練習：左下直的一排〔高〕〔中〕〔低〕（電腦是 W／S）；選到的變黃，下一球的高低旁邊有一顆白球
-    moves = h('div', { id: 'mini-moves', tid: 'mini-moves', class: 'mh-zones', role: 'group', 'aria-label': '揮棒的高低' }, [1, 0, -1].map(z => {
+    // [12/12] 最下面多一顆〔球速：混合〕（電腦是 Q）：混合 → 慢 → 中 → 快；跟高低那三顆隔開一點，打出去之後也能換（不變淡）
+    const zones = h('div', { class: 'mh-zgrp', role: 'group', 'aria-label': '揮棒的高低' }, [1, 0, -1].map(z => {
       const b = btn(z > 0 ? '高' : z < 0 ? '低' : '中', { tid: 'mini-zone-' + (z > 0 ? 'high' : z < 0 ? 'low' : 'mid'), 'data-zone': String(z), 'aria-pressed': String(z === 0), onclick: () => { miniZone(z, true); miniHudUpdate(m); } }, 'mh-mv mh-zone');
       if (z) b.append(h('span', { class: 'k', text: z > 0 ? 'W' : 'S' }));
       return b;
     }));
+    const spd = btn('', { tid: 'mini-speed', onclick: () => { miniSpeed(); miniHudUpdate(m); } }, 'mh-mv mh-speed');
+    spd.append(h('span', { class: 'sp-v', text: '球速：' + BAT_SPEED[m.speed] }), h('span', { class: 'k', text: 'Q' }));
+    moves = h('div', { id: 'mini-moves', tid: 'mini-moves', class: 'mh-zones' }, zones, spd);
     el.hud.append(moves);
   }
   for (const b of el.hud.querySelectorAll('#mini-hud button, #mini-moves button')) b.addEventListener('mouseup', () => { if (!curSheet) focusCanvas(); });
@@ -1216,13 +1239,15 @@ function miniHudUpdate(m) {
   }
   // 下一球的高低：投球機亮燈之後就看得到
   const g = m.g, nz = m.ph === 'pitch' && m.ball ? m.ball.zone : m.ph === 'wait' && m.light ? m.next : null;
-  const key = g.log.join(',') + '|' + g.n + '|' + m.ph + '|' + m.msg + '|' + (m.ball ? m.ball.name : '') + '|' + m.zone + '|' + nz;
+  const key = g.log.join(',') + '|' + g.n + '|' + m.ph + '|' + m.msg + '|' + (m.ball ? m.ball.name : '') + '|' + m.zone + '|' + nz + '|' + m.speed;
   if (key === H.key) return;
   H.key = key;
   if (H.moves) {
     H.moves.hidden = m.ph === 'done';
     H.moves.classList.toggle('idle', m.ph !== 'wait' && m.ph !== 'pitch');
     for (const b of H.moves.querySelectorAll('.mh-zone')) { const z = Number(b.dataset.zone); b.classList.toggle('on', z === m.zone); b.classList.toggle('ball', z === nz); b.setAttribute('aria-pressed', String(z === m.zone)); }
+    const sv = H.moves.querySelector('.sp-v');
+    if (sv) sv.textContent = '球速：' + BAT_SPEED[m.speed];
   }
   H.board.textContent = '';
   for (let k = 0; k < MG.PITCHES; k++) {
@@ -1231,7 +1256,9 @@ function miniHudUpdate(m) {
   }
   const no = Math.min(g.n + 1, MG.PITCHES);
   H.line.textContent = '';
-  H.line.append(h('span', { tid: 'mini-pitch-line', text: m.ph === 'done' ? '這輪打完了' : '第 ' + no + ' 球／' + MG.PITCHES + (m.ball && m.ph === 'pitch' ? '・' + m.ball.name : '') + (nz ? '・' + BAT_ZONE[nz] : '') }),
+  // 球的名字：投出來之後寫這一球的；固定球速時等球的時候就寫（下一球一定是那一種）
+  const kname = m.ball && m.ph === 'pitch' ? m.ball.name : m.ph === 'wait' && m.speed >= 0 ? PITCH_KINDS[m.speed][0] : '';
+  H.line.append(h('span', { tid: 'mini-pitch-line', text: m.ph === 'done' ? '這輪打完了' : '第 ' + no + ' 球／' + MG.PITCHES + (kname ? '・' + kname : '') + (nz ? '・' + BAT_ZONE[nz] : '') }),
     h('span', { tid: 'mini-count', text: '安打 ' + g.hits + '・全壘打 ' + g.homers }));
   H.msg.textContent = m.msg;
 }
@@ -1254,8 +1281,8 @@ function miniEndCard(m) {
   } else if (m.kind === 'ktv') {
     title = '唱完了！'; big = '剛好 ' + m.perfect + ' 個・不錯 ' + m.good + ' 個'; sub = '這首是「' + m.song.name + '」，一共 ' + m.song.notes.length + ' 個音';
   } else {
-    const g = m.g;
-    title = '這輪打完了'; big = MG.PITCHES + ' 球打出 ' + g.hits + ' 支安打'; sub = '其中全壘打 ' + g.homers + ' 支';
+    const g = m.g, sp = g.sp || [], one = sp.length === MG.PITCHES && sp[0] >= 0 && sp.every(x => x === sp[0]);
+    title = '這輪打完了'; big = MG.PITCHES + ' 球打出 ' + g.hits + ' 支安打'; sub = '其中全壘打 ' + g.homers + ' 支' + (one ? '・這輪都是' + PITCH_KINDS[sp[0]][0] : '');
   }
   openSheet({
     kind: 'mini-end', title,
@@ -1273,7 +1300,7 @@ function miniInfo() {
   const m = mini;
   if (!m) return null;
   const o = { kind: m.kind, lane: m.k, phase: m.ph, t: m.t, msg: m.msg, frozen: m.frozen, hud: !!(m.hud && m.hud.root.isConnected), cam: camera ? { x: camera.position.x, y: camera.position.y, z: camera.position.z } : null,
-    clock: m.clock, snd: Object.assign({}, m.snd), sndAll: Object.assign({}, m.sndAll), sndList: m.sndList.slice() };
+    clock: m.clock, snd: Object.assign({}, m.snd), sndAll: Object.assign({}, m.sndAll), sndList: m.sndList.slice(), speedPick: batSpeedPick };
   if (m.kind === 'bowling') {
     const g = m.g, sc = bowlScore(g.frames);
     Object.assign(o, { frame: Math.min(g.fi, MG.FRAMES - 1) + 1, frames: g.frames.map(f => f.slice()), cum: sc.cum, total: sc.total, pos: m.pos, aim: m.aim, power: m.power,
@@ -1296,8 +1323,8 @@ function miniInfo() {
     let batTip = null;
     if (m.bat) { m.bat.updateMatrixWorld(true); TMP.v3.set(0.57, -0.03, 0); batTip = m.bat.localToWorld(TMP.v3).y; }   // 球棒前段（打到球的地方）多高
     Object.assign(o, { n: g.n, hits: g.hits, homers: g.homers, log: g.log.slice(), res: m.res, swing: m.swing, light: m.light, flash: m.flashT >= 0, swingIn,
-      zone: m.zone, swingZone: m.swingZone, next: m.next, batTip,
-      ball: b ? { x: b.x, y: b.y, z: b.z, name: b.name, homer: b.homer, zone: b.zone } : null, C: Object.assign({}, m.C) });
+      zone: m.zone, swingZone: m.swingZone, next: m.next, batTip, speed: m.speed, speedPick: batSpeedPick, sp: g.sp.slice(),
+      ball: b ? { x: b.x, y: b.y, z: b.z, vx: b.vx, name: b.name, kind: b.kind, tf: b.tf, homer: b.homer, zone: b.zone } : null, C: Object.assign({}, m.C) });
   }
   return o;
 }

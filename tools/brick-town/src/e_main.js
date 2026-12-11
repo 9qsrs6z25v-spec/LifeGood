@@ -264,6 +264,7 @@ const hooks = {
   miniStart(kind, lane, opt) { return startMini(String(kind), Number(lane) || 0, opt || {}); },
   miniAction() { miniAction(); return miniInfo(); },
   miniSpin() { miniSpin(); if (mini) miniHudUpdate(mini); return miniInfo(); },
+  miniSpeed() { miniSpeed(); if (mini) miniHudUpdate(mini); return miniInfo(); },
   miniEnd() { return endMini(); },
   miniSim(sec) { return miniSim(Number(sec) || 0); },
   miniFreeze(on) { if (mini) mini.frozen = !!on; return !!(mini && mini.frozen); },
@@ -281,6 +282,7 @@ const hooks = {
       // 測試用：揮的高低、下一球的高低（−1 低、0 中、1 高）；next 要在等球（wait）的時候設，下一輪等球開始時會重抽
       if (o.zone != null) mini.zone = clamp(Math.round(Number(o.zone)) || 0, -1, 1);
       if (o.next != null) mini.next = clamp(Math.round(Number(o.next)) || 0, -1, 1);
+      if (o.speed != null) { mini.speed = clamp(Math.round(Number(o.speed)), -1, 2); if (!Number.isFinite(mini.speed)) mini.speed = -1; batSpeedPick = mini.speed; if (mini.hud) mini.hud.key = ''; }
     }
     if (mini.kind === 'bowling') {
       if (o.pos != null) mini.pos = clamp(Number(o.pos), -MG.POS_MAX, MG.POS_MAX);

@@ -300,10 +300,14 @@ button, input, select, textarea { font-family: var(--font); }
 .mh-spin.on { background: #F2C14E; color: #1E1714; }
 /* [12/10] 打擊練習〔高〕〔中〕〔低〕：直的一排（高在上面）；選到的變黃、下一球的高低旁邊有一顆白球；打出去到下一球之前淡一點 */
 #mini-moves.mh-zones { flex-direction: column; flex-wrap: nowrap; }
+#mini-moves.mh-zones .mh-zgrp { display: flex; flex-direction: column; gap: 8px; }
 .mh-zones .mh-mv { min-height: 44px; min-width: 84px; }
+/* [12/12]〔球速：混合〕在〔低〕下面、隔開一點（電腦寫 Q） */
+#mini-moves.mh-zones .mh-speed { margin-top: 6px; font-size: 14px; white-space: nowrap; }
+#mini-moves.mh-zones .sp-v { display: inline-block; min-width: 5em; }   /* 混合（5 個字）跟慢／中／快一樣寬：換的時候按鈕不會一下寬一下窄 */
 .mh-zone.on { background: #F2C14E; color: #1E1714; }
 .mh-zone.ball::after { content: ''; display: inline-block; width: 10px; height: 10px; margin-left: 8px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 0 0 2px #3B82C4; vertical-align: middle; }
-#mini-moves.mh-zones.idle { opacity: 0.6; }
+#mini-moves.mh-zones.idle .mh-zone { opacity: 0.6; }   /* 打出去到下一球之前：高低那三顆淡一點，〔球速〕照樣能換 */
 #mini-moves .k { margin-left: 6px; font-size: 11px; color: var(--ink2); font-weight: 500; }
 .touch #mini-moves .k { display: none; }
 #mini-meter { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); width: min(320px, calc(100% - 48px)); box-sizing: border-box;
@@ -320,6 +324,9 @@ button, input, select, textarea { font-family: var(--font); }
 .compact #mini-moves { bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
 .compact.mini-on #hud:has(#mini-moves:not([hidden]) .mh-spin) > #prompt-wrap { bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
 .compact.mini-on #hud:has(#mini-moves.mh-zones:not([hidden])) > #prompt-wrap { bottom: calc(184px + env(safe-area-inset-bottom, 0px)); }
+/* [12/12] 手機直拿：〔球速〕放在〔中〕右邊，左下那排跟以前一樣高（提示不用往上移：往上移會擋到飛過來的球、也會跟上面的面板疊在一起） */
+.compact #mini-moves.mh-zones { display: grid; grid-template-columns: auto auto; column-gap: 8px; align-items: center; }
+.compact #mini-moves.mh-zones .mh-speed { margin-top: 0; }
 .compact #mini-meter { bottom: calc(118px + env(safe-area-inset-bottom, 0px)); }
 @media (max-height: 500px) {
   .compact #mini-hud { top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(170px + env(safe-area-inset-left, 0px)); }
@@ -327,7 +334,10 @@ button, input, select, textarea { font-family: var(--font); }
   /* 橫拿：左下有按鈕時（保齡球、撞球、打擊），提示放在按鈕右邊、貼底，不往上疊到上面的面板 */
   .compact.mini-on #hud > #prompt-wrap:has(~ #mini-moves:not([hidden])), .compact.mini-on #hud:has(#mini-moves:not([hidden])) > #prompt-wrap,
   .compact.mini-on #hud:has(#mini-moves:not([hidden]) .mh-spin) > #prompt-wrap { bottom: calc(28px + env(safe-area-inset-bottom, 0px)); left: calc(292px + env(safe-area-inset-left, 0px)); }
-  .compact.mini-on #hud:has(#mini-moves.mh-zones:not([hidden])) > #prompt-wrap { bottom: calc(28px + env(safe-area-inset-bottom, 0px)); left: calc(124px + env(safe-area-inset-left, 0px)); }
+  .compact.mini-on #hud:has(#mini-moves.mh-zones:not([hidden])) > #prompt-wrap { bottom: calc(28px + env(safe-area-inset-bottom, 0px)); left: calc(140px + env(safe-area-inset-left, 0px)); }
+  /* 橫拿：直的一排四顆（提示在右邊），間距小一點：很矮的畫面（Safari 有網址列）最上面那顆才不會跑到左上角的字下面 */
+  .compact #mini-moves.mh-zones { display: flex; }
+  .compact #mini-moves.mh-zones, .compact #mini-moves.mh-zones .mh-zgrp { gap: 6px; }
 }
 .mini-big { font-size: 26px; font-weight: 700; margin: 0; }
 .row-btns { display: flex; flex-wrap: wrap; gap: 8px; }
