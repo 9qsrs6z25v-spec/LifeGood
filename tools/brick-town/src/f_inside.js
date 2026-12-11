@@ -225,7 +225,30 @@ function makeInThemes() { return {
       ibw(P, 'N', ckx, 2.0, -hd + 0.03, 0.46, 0.46, 0.06, TL.plank, 0x8A6A45);
       ibw(P, 'N', ckx, 2.04, -hd + 0.07, 0.38, 0.38, 0.02, TL.white, 0xFFFFFF);
       ibw(P, 'N', ckx, 2.22, -hd + 0.09, 0.03, 0.14, 0.02, TL.paint, 0x2B2F3A); ibw(P, 'N', ckx + 0.075, 2.22, -hd + 0.09, 0.12, 0.03, 0.02, TL.paint, 0x2B2F3A);
+      // [12/12] 再補：畫架下面的防塵布（滴了幾點顏料）、畫架旁的筆刷桶、油漆罐矮櫃上面的草稿板、門口左邊靠著南牆的三幅畫
+      inRug(P, ex, ez + 0.15, 1.2, 1.0, 0xEFE6D3);
+      for (const [dx, dz, c] of [[-0.38, -0.28, IN_COLORS[0]], [0.34, 0.36, IN_COLORS[1]], [0.12, -0.32, IN_COLORS[2]], [-0.2, 0.38, IN_COLORS[5]]]) ib(P, ex + dx, 0.02, ez + 0.15 + dz, 0.12, 0.004, 0.1, TL.paint, c);
+      const bx = ex + 0.85, bz = ez - 0.1;
+      ib(P, bx, 0, bz, 0.26, 0.3, 0.26, TL.metal, 0x9AA3AE, true);
+      ib(P, bx, 0.3, bz, 0.3, 0.03, 0.3, TL.metal, 0x7D8794);
+      for (const [dx, dz, hh, c] of [[-0.06, -0.04, 0.36, IN_COLORS[0]], [0.05, 0.03, 0.42, IN_COLORS[1]], [0.0, -0.07, 0.3, IN_COLORS[2]]]) {
+        ib(P, bx + dx, 0.2, bz + dz, 0.03, hh, 0.03, TL.plank, 0xC89B6A);
+        ib(P, bx + dx, 0.2 + hh, bz + dz, 0.045, 0.06, 0.045, TL.paint, c);
+      }
+      const sbx = hw - 0.9;
+      inBoard(P, 'N', sbx, 1.35, 1.0, 0.7, 0x8A6A45, 0xF2EBDD);
+      for (const [px, py, c] of [[-0.24, 1.66, IN_COLORS[0]], [0.2, 1.7, IN_COLORS[2]], [0.0, 1.45, IN_COLORS[5]]]) {
+        ibw(P, 'N', sbx + px, py, -hd + 0.11, 0.3, 0.22, 0.02, TL.white, 0xFFFFFF);
+        ibw(P, 'N', sbx + px, py + 0.05, -hd + 0.125, 0.16, 0.1, 0.01, TL.paint, c);
+      }
+      const cvx = -(hw - 1.3);
+      for (const [dz, w, hh, dx, c] of [[0.09, 0.8, 1.0, 0, IN_COLORS[4]], [0.16, 0.65, 0.8, 0.05, IN_COLORS[1]], [0.23, 0.5, 0.6, -0.05, IN_COLORS[3]]]) {
+        ib(P, cvx + dx, 0, hd - dz, w, hh, 0.04, TL.plank, 0xD9BF94);
+        ib(P, cvx + dx, 0.08, hd - dz - 0.025, w - 0.12, hh - 0.16, 0.01, TL.paint, c);
+      }
+      P.cols.push({ minx: cvx - 0.45, maxx: cvx + 0.45, minz: hd - 0.3, maxz: hd });
       P.feats.add('workbench');
+      P.feats.add('studioProps');
     } },
   vehicle: { floor: TL.concrete, floorC: 0xB8BCC2, wallC: 0xE6E9EE, accent: 0x5D6D7E, sign: '#5D6D7E', counterC: 0x5D6D7E,
     furnish(P, R) {
@@ -298,8 +321,8 @@ function makeInThemes() { return {
   tax: { floor: TL.slab, floorC: 0xE6E8EC, wallC: 0xF7F8FA, accent: 0x8A94A6, sign: '#6E7890', counterC: 0xC8CDD6,
     furnish(P, R) {
       const hw = R.w / 2, hd = R.d / 2, x = sideX(R);
-      // 叫號燈（北牆左邊）
-      P.signs.push({ side: 'N', text: '請稍候', bg: '#2B2F3A', w: 1.3, h: 0.5, x: -(hw - 1.1), y: 2.1, z: -hd + 0.04, ry: 0 });
+      // 叫號燈（北牆左邊）。[12/12] 號碼會一號一號往上跳（insideLive）；門口左邊的抽號碼機可以抽一張，叫到會提醒
+      P.signs.push({ side: 'N', text: '請稍候', bg: '#2B2F3A', w: 1.3, h: 0.5, x: -(hw - 1.1), y: 2.1, z: -hd + 0.04, ry: 0, role: 'queue' });
       for (const sx of [-1, 1]) for (const z of spread(R.size, -hd + 2.6, hd - 1.4)) for (let k = 0; k < 3; k++) inChair(P, sx * x - 0.55 + k * 0.55, z, 'N', 0x8A94A6);
       ib(P, hw - 0.45, 0, hd - 0.9, 0.5, 1.3, 0.8, TL.plank, 0xC8CDD6, true);
       for (let k = 0; k < 3; k++) ib(P, hw - 0.71, 0.4 + k * 0.3, hd - 0.9, 0.02, 0.22, 0.6, TL.white, IN_COLORS[k]);
@@ -309,6 +332,8 @@ function makeInThemes() { return {
       ib(P, tx, 1.25, tz, 0.46, 0.08, 0.4, TL.paint, 0x6E7890);
       ib(P, tx + 0.22, 0.85, tz, 0.02, 0.26, 0.26, TL.paint, 0x8EC5F0);
       ib(P, tx + 0.22, 0.55, tz, 0.02, 0.04, 0.18, TL.paint, 0x2B2F3A);
+      P.ticket = { x: tx, z: tz, spot: [tx + 0.62, tz] };   // 站在螢幕前面（走道那邊）抽號碼
+      P.feats.add('queue');
       const nx = hw - 1.2;
       inBoard(P, 'N', nx, 1.15, 1.2, 0.85, 0x8A6A45, 0xD9BF94);
       for (const [px, py, c] of [[-0.33, 1.55, 0xFFFFFF], [0.02, 1.5, 0xFFF3B0], [0.34, 1.56, 0xFFFFFF], [-0.15, 1.27, 0xDDEBFF], [0.25, 1.26, 0xFFFFFF]]) {
@@ -534,7 +559,7 @@ function insideBuild(sh) {
     (walls[s.side] || group).add(m);
     signs.push(m);
   }
-  return { R, th, group, walls, ceil, signs, cols: P.cols, counter: P.counter, feats: [...P.feats], lanes: P.lanes, cages: P.cages, tables: P.tables, screens: P.screens, extras };
+  return { R, th, group, walls, ceil, signs, cols: P.cols, counter: P.counter, feats: [...P.feats], lanes: P.lanes, cages: P.cages, tables: P.tables, screens: P.screens, extras, ticket: P.ticket || null };
 }
 function disposeInside(S) {
   S.group.traverse(o => { if (o.isMesh && o.geometry && !o.userData.sign) o.geometry.dispose(); });
@@ -556,8 +581,12 @@ function enterShop(id, opt) {
   const B = insideBuild(sh);
   const ret = { x: player.x, z: player.z, yaw: player.yaw, camYaw: cam.yaw, fpYaw: fpv.yaw, fpPitch: fpv.pitch };
   inShop = { id: sh.id, sh, room: B.R, group: B.group, walls: B.walls, ceil: B.ceil, signs: B.signs, cols: B.cols, counter: B.counter, feats: B.feats,
-    lanes: B.lanes, cages: B.cages, tables: B.tables, screens: B.screens, extras: B.extras,
+    lanes: B.lanes, cages: B.cages, tables: B.tables, screens: B.screens, extras: B.extras, ticket: B.ticket,
     exit: [0, B.R.d / 2 - 0.45], ret, saved: [], townCols: colliders, bg: scene.background, fog: scene.fog, preview: !!(opt && opt.preview) };
+  // [12/12] 稅務的叫號燈：從這間店自己的號碼開始（每間不一樣，走出去就丟掉，不存）
+  const qs = B.signs.find(m => m.userData.signRole === 'queue');
+  inShop.queue = qs ? { sign: qs, now: queueStart(sh.id), t: 0, mine: null, called: null, k: 0 } : null;
+  if (qs) setSignText(qs, queueText(inShop.queue.now));
   colliders = B.cols;
   scene.add(B.group);
   scene.background = new THREE.Color(IN.BG); scene.fog = null;
@@ -591,6 +620,44 @@ function leaveShop(quiet) {
   if (!quiet) { insideFade(); beep(SND.tick); }
   return true;
 }
+// ---------------- [12/12] 稅務叫號：螢幕上的號碼一號一號往上跳；抽了號碼之後跳快一點，叫到你的號碼會提醒 ----------------
+// GAP：平常幾秒跳一號；FAST：手上有號碼時；前面還有 3～5 位。聲音打開時每跳一號「叮咚」一聲。開著對話框時不跳
+const QUEUE = { GAP: 9, FAST: 3, AHEAD: 3 };
+const queuePad = n => String(n).padStart(4, '0');
+const queueText = n => '請 ' + queuePad(n) + ' 號';
+function queueStart(id) {
+  let h = 0;
+  for (const ch of String(id || '')) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return 100 + h % 80;
+}
+// force：測試快轉（insideSim）；frozen：測試把真的時間停住（insideFreeze），只用快轉算
+function insideLive(dt, force) {
+  const S = inShop, Q = S && S.queue;
+  if (!Q || mini || curSheet || (Q.frozen && !force)) return;
+  Q.t += dt;
+  if (Q.t < (Q.mine != null ? QUEUE.FAST : QUEUE.GAP)) return;
+  Q.t = 0; Q.now++;
+  setSignText(Q.sign, queueText(Q.now));
+  sfx('chime', 0.8);
+  if (Q.mine != null && Q.now >= Q.mine) {
+    toast('輪到 ' + queuePad(Q.mine) + ' 號了', '請到櫃台');
+    Q.called = Q.mine; Q.mine = null;
+    lastPromptKey = '#';
+  }
+}
+// 抽號碼機：沒有號碼就抽一張（前面還有 3～5 位）；已經有了就再說一次是幾號
+function insideTakeTicket() {
+  const Q = inShop && inShop.queue;
+  if (!Q) return false;
+  if (Q.mine != null) { toast('你的號碼是 ' + queuePad(Q.mine), '前面還有 ' + (Q.mine - Q.now) + ' 位'); beep(SND.tick); return true; }
+  const ahead = QUEUE.AHEAD + (Q.k++ % 3);
+  Q.mine = Q.now + ahead; Q.t = 0; Q.called = null;
+  toast('抽到 ' + queuePad(Q.mine) + ' 號', '前面還有 ' + ahead + ' 位，叫到會提醒你');
+  beep(SND.tick);
+  lastPromptKey = '#';
+  return true;
+}
+
 // 每一格畫之前：新加到 scene 的小鎮東西也藏起來；鏡頭那一側的牆上半段藏起來；天花板只在第一人稱
 function insideTick() {
   const S = inShop;
@@ -621,11 +688,19 @@ function insideTarget() {
     return { kind: 'game', id: S.id + '#table' + T.k, game: 'billiards', lane: T.k, label: '球台', prompt: pre + '打撞球（把 ' + POOL.BALLS + ' 顆彩球打進洞）', action: '撞球' };
   for (const V of S.screens) if (Math.hypot(player.x - V.spot[0], player.z - V.spot[1]) < 1.0)
     return { kind: 'game', id: S.id + '#screen' + V.k, game: 'ktv', lane: V.k, label: '大螢幕', prompt: pre + '選歌、唱歌（跟著節拍按，一首大約 30 秒）', action: '選歌' };
+  // [12/12] 稅務的抽號碼機（站在螢幕前面；比出口近才算）
+  if (S.ticket && S.queue) {
+    const dTk = Math.hypot(player.x - S.ticket.spot[0], player.z - S.ticket.spot[1]), Q = S.queue;
+    if (dTk < 0.7 && dTk <= dEx) return Q.mine != null
+      ? { kind: 'ticket', id: S.id + '#ticket', label: '抽號碼機', prompt: pre + '看你的號碼（' + queuePad(Q.mine) + ' 號）', action: '號碼' }
+      : { kind: 'ticket', id: S.id + '#ticket', label: '抽號碼機', prompt: pre + '抽號碼', action: '抽號碼' };
+  }
   if (dEx < 1.0) return { kind: 'exit', id: S.id + '#exit', label: '出口', prompt: pre + '走出店外', action: '出去' };
   return null;
 }
 function insideInteract(t) {
   if (t.kind === 'exit') return leaveShop();
+  if (t.kind === 'ticket') return insideTakeTicket();
   if (t.kind === 'counter' && !inShop.preview) return openShopCard(inShop.id);
   if (t.kind === 'game') return t.game === 'ktv' ? openKtvPicker(t.lane, 0) : startMini(t.game, t.lane);   // [12/11] 唱歌先選歌
   return false;
@@ -641,7 +716,7 @@ function insideGo(spot) {
   const S = inShop;
   if (!S) return false;
   const lm = typeof spot === 'string' && /^(lane|cage|table|screen)(\d+)$/.exec(spot), L = lm && lm[1] === 'lane' ? S.lanes[+lm[2]] : null, C = lm && lm[1] === 'cage' ? S.cages[+lm[2]] : null, Tb = lm && lm[1] === 'table' ? S.tables[+lm[2]] : null, Vs = lm && lm[1] === 'screen' ? S.screens[+lm[2]] : null;
-  const p = spot === 'counter' && S.counter ? S.counter.spot : spot === 'exit' ? [S.exit[0], S.exit[1] - 0.2] : spot === 'entry' ? [0, S.room.d / 2 - 1.6] : L ? [L.x, L.z1 + 0.2] : C ? [C.x - 0.6, C.hz + 0.3] : Tb ? [Tb.x, Tb.z + 1.075 + 0.5] : Vs ? Vs.spot.slice() : Array.isArray(spot) ? spot : null;
+  const p = spot === 'counter' && S.counter ? S.counter.spot : spot === 'exit' ? [S.exit[0], S.exit[1] - 0.2] : spot === 'entry' ? [0, S.room.d / 2 - 1.6] : spot === 'ticket' && S.ticket ? S.ticket.spot.slice() : L ? [L.x, L.z1 + 0.2] : C ? [C.x - 0.6, C.hz + 0.3] : Tb ? [Tb.x, Tb.z + 1.075 + 0.5] : Vs ? Vs.spot.slice() : Array.isArray(spot) ? spot : null;
   if (!p) return false;
   player.x = Number(p[0]) || 0; player.z = Number(p[1]) || 0; player.vx = player.vz = 0;
   pushOut();
@@ -658,5 +733,6 @@ function insideInfo() {
   const hidden = ['N', 'S', 'E', 'W'].filter(k => !S.walls[k].visible);
   return { id: S.id, name: S.sh.name, cat: S.sh.cat, kind: S.sh.kind || null, size: S.room.size, w: S.room.w, d: S.room.d, features: S.feats.slice(),
     wallsHidden: hidden, ceiling: S.ceil.visible, counter: S.counter ? S.counter.spot.slice() : null, exit: S.exit.slice(), preview: S.preview,
-    signs: S.signs.map(m => m.userData.signText), colliders: S.cols.length, townHidden: S.saved.length, lanes: S.lanes.length, cages: S.cages.length, tables: S.tables.length, screens: S.screens.length };
+    signs: S.signs.map(m => m.userData.signText), colliders: S.cols.length, townHidden: S.saved.length, lanes: S.lanes.length, cages: S.cages.length, tables: S.tables.length, screens: S.screens.length,
+    ticket: S.ticket ? S.ticket.spot.slice() : null, queue: S.queue ? { now: S.queue.now, mine: S.queue.mine, called: S.queue.called, t: S.queue.t, text: S.queue.sign.userData.signText } : null };
 }

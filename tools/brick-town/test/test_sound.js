@@ -51,9 +51,10 @@ const GAP = { ballpin: 0.05, pin: 0.03, down: 0.04, pit: 0.1, pinpit: 0.1, click
     const kinds = n === 'crack' ? ['homer', 'hit', 'grounder', 'foul'] : n === 'roll' ? [null, 'gut'] : KARG[n] || [null];
     for (const k of kinds) rendered[n + (k && typeof k === 'string' ? ':' + k : '')] = await page.evaluate(([n, k]) => brickTown.sfxRender(n, 1, k), [n, k]);
   }
+  // [12/12] 稅務叫號的「叮咚」是門鈴：每隔幾秒才一聲，尾音留長一點（0.4～1.0 秒）；其他打擊類的照舊要短（≤ 0.4 秒，不然很密的時候會疊在一起）
   const bad2 = Object.entries(rendered).filter(([n, r]) => !r || r.peak < 0.03 || r.peak > 0.5 || r.rms < 0.001 ||
-    (n.startsWith('roll') ? (r.dur < 0.55 || r.dur > 1.0) : (r.dur < 0.02 || r.dur > 0.4)));
-  L.check('S2 every recipe renders through the real bus: audible (≥ 0.03), well below clipping (≤ 0.5), short (≤ 0.4 s); roll lasts while rolling then fades', s0.names.length >= 17 && bad2.length === 0, { names: s0.names.length, bad2 });
+    (n.startsWith('roll') ? (r.dur < 0.55 || r.dur > 1.0) : n === 'chime' ? (r.dur < 0.4 || r.dur > 1.0) : (r.dur < 0.02 || r.dur > 0.4)));
+  L.check('S2 every recipe renders through the real bus: audible (≥ 0.03), well below clipping (≤ 0.5), short (≤ 0.4 s; the queue chime 0.4–1.0 s); roll lasts while rolling then fades', s0.names.length >= 18 && s0.names.includes('chime') && bad2.length === 0, { names: s0.names.length, bad2 });
   const quiet = await page.evaluate(() => brickTown.sfxRender('pin', 0.2)), loud = await page.evaluate(() => brickTown.sfxRender('pin', 1));
   const homer = rendered['crack:homer'], pin = rendered.pin;
   L.check('S2b strength matters (a soft pin knock is quieter), and the home-run crack is the loudest hit', quiet.peak < loud.peak * 0.5 && homer.peak > rendered['crack:foul'].peak && homer.peak > pin.peak, { quiet: quiet.peak, loud: loud.peak, homer: homer.peak, foul: rendered['crack:foul'].peak });

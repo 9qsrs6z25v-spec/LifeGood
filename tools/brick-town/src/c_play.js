@@ -650,7 +650,7 @@ function interact() {
   if (!t) return;
   if (t.kind === 'mini') miniAction();
   else if (t.kind === 'door') openDoor(t.id);
-  else if (t.kind === 'exit' || t.kind === 'counter' || t.kind === 'game') insideInteract(t);
+  else if (t.kind === 'exit' || t.kind === 'counter' || t.kind === 'game' || t.kind === 'ticket') insideInteract(t);   // [12/12] 稅務的抽號碼機
   else if (t.kind === 'tower') openTower();
   else if (t.kind === 'lot') openBuild(t.i);
   else if (t.kind === 'claim') openClaim(t.i);

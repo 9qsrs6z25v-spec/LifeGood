@@ -252,6 +252,8 @@ const SFX = {
   kick: (X, t) => { sfxTone(X, t, { f: 120, f2: 48, dur: 0.13, gain: 0.2 }); },
   hat: (X, t, v) => { sfxNoiseHit(X, t, { type: 'highpass', f: 7000, q: 0.7, dur: 0.03, gain: 0.1 * v }); },
   net: (X, t, v) => { sfxNoiseHit(X, t, { f: 620, q: 0.7, dur: 0.13, gain: 0.45 * v, att: 0.01 }); },
+  // [12/12] 稅務叫號：輕輕的「叮咚」（高音、再低一點的音）
+  chime: (X, t, v) => { sfxTone(X, t, { f: 1047, dur: 0.55, gain: 0.16 * v, att: 0.01 }); sfxTone(X, t + 0.3, { f: 784, dur: 0.8, gain: 0.16 * v, att: 0.01 }); },
 };
 // 播一個聲音（聲音關著、快轉測試中都不播）。v 0～1；k 種類（例：打擊的 homer）；delay 晚幾秒（很密的時候排到下一個空檔）
 function sfx(name, v, k, delay) {

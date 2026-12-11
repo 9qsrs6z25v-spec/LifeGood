@@ -207,6 +207,7 @@ function frame(now) {
   tickFloats(dt);
   frame.mapT = (frame.mapT || 0) + dt;
   if (frame.mapT >= 0.1 || mapDirty) { frame.mapT = 0; drawMinimap(); }
+  insideLive(dt);   // [12/12] 稅務叫號燈
   insideTick();
   renderer.info.reset();
   renderer.render(scene, camera);
@@ -258,6 +259,8 @@ const hooks = {
   getPlayer() { const [c, r] = cellOf(player.x, player.z); return { x: player.x, z: player.z, y: player.y, yaw: player.yaw, c, r, moving: player.moving, speedMul: speedMulAt(player.x, player.z), view: viewMode(), inShop: inShop ? inShop.id : null, mini: mini ? mini.kind : null }; },
   // [第 10 版] 店裡面
   inside() { return insideInfo(); },
+  insideSim(sec) { const n = Math.round((Number(sec) || 0) / 0.05); for (let k = 0; k < n; k++) insideLive(0.05, true); return insideInfo(); },   // 測試用：店裡的時間往前算
+  insideFreeze(on) { const Q = inShop && inShop.queue; if (Q) Q.frozen = !!on; return !!(Q && Q.frozen); },   // 測試用：叫號燈不跟真的時間跳
   goInside(spot) { return insideGo(spot); },
   // [段 3] 小遊戲（保齡球、打擊練習）
   mini() { return miniInfo(); },
