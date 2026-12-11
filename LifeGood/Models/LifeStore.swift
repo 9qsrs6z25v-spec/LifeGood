@@ -2850,6 +2850,8 @@ class LifeStore: ObservableObject {
         var sideRoles: [UUID: (done: Int, total: Int)] = [:]
         /// [v25.334] 部屬 id → 名下已完成議程項目數（看項目指派給誰）
         var itemCredits: [UUID: Int] = [:]
+        /// [v25.674] 部屬 id → 那一年掛名、有開的會議場數（週期會議展開一次就好，不用每個分數都重新展開）
+        var held: [UUID: Int] = [:]
         func mention(_ id: UUID) -> Int { mentions[id] ?? 0 }
         func sideRoleDone(_ id: UUID) -> Int { sideRoles[id]?.done ?? 0 }
         func sideRoleTotal(_ id: UUID) -> Int { sideRoles[id]?.total ?? 0 }
@@ -2857,17 +2859,21 @@ class LifeStore: ObservableObject {
         /// [v25.674] 這一年的三種分數（部屬列表、人才矩陣、部屬卡片、匯出、績效互評都走這裡，同一個人同一年到處一樣）
         func potential(_ s: Subordinate) -> Int { s.potentialScore(year: year) }
         func proactivity(_ s: Subordinate) -> Int {
-            s.proactivityScore(year: year, mentionedCount: mention(s.id), sideRoleDone: sideRoleDone(s.id), itemDone: itemDone(s.id))
+            s.proactivityScore(year: year, mentionedCount: mention(s.id), sideRoleDone: sideRoleDone(s.id), itemDone: itemDone(s.id),
+                               heldMeetings: held[s.id])
         }
         func overall(_ s: Subordinate) -> Int {
-            s.overallScore(year: year, mentionedCount: mention(s.id), sideRoleDone: sideRoleDone(s.id), itemDone: itemDone(s.id))
+            s.overallScore(year: year, mentionedCount: mention(s.id), sideRoleDone: sideRoleDone(s.id), itemDone: itemDone(s.id),
+                           heldMeetings: held[s.id])
         }
     }
 
-    /// [v25.674] 某一年的評分預算（被標註、兼任待辦完成、議程項目完成都只數那一年的）
+    /// [v25.674] 某一年的評分預算（被標註、兼任待辦完成、議程項目完成、會議掛名都只數那一年的）
     func makeScoreContext(year: Int) -> ScoreContext {
-        ScoreContext(year: year, mentions: mentionedCounts(year: year), sideRoles: sideRoleTaskCounts(year: year),
-                     itemCredits: meetingItemCredits(year: year))
+        var held: [UUID: Int] = [:]
+        for s in subordinates { held[s.id] = s.meetings.filter { $0.heldIn(year: year) }.count }
+        return ScoreContext(year: year, mentions: mentionedCounts(year: year), sideRoles: sideRoleTaskCounts(year: year),
+                            itemCredits: meetingItemCredits(year: year), held: held)
     }
 
     /// [v25.334] 會議議程項目的完成分歸屬（使用者定義）：
@@ -2877,7 +2883,7 @@ class LifeStore: ObservableObject {
     /// 整批一次算好往下傳，比照 mentionedCounts()／sideRoleTaskCounts()。
     func meetingItemCredits() -> [UUID: Int] { meetingItemCredits(year: nil) }
 
-    /// [v25.674] year：只數那一年完成的（完成時間；沒有 → 截止日 → 開會那天）；nil＝全部
+    /// [v25.674] year：只數那一年完成的（完成時間；沒有 → 截止日 → 那一場開會那天）；nil＝全部
     func meetingItemCredits(year: Int?) -> [UUID: Int] {
         let subIds = Set(subordinates.map(\.id))
         var viaOrg: [UUID: UUID] = [:]     // orgPerson id → subordinate id
@@ -2894,8 +2900,10 @@ class LifeStore: ObservableObject {
         var out: [UUID: Int] = [:]
         for s in subordinates {
             for m in s.meetings {
-                for item in m.allItems where item.isCompleted && item.sideRoleLink == nil {
-                    if let y = year, !ScoreYear.contains(ScoreYear.itemDate(item, meeting: m), y) { continue }
+                // itemContexts 跟 allItems 同一批項目，多帶「那一場哪天開」（週期會議沒有截止日的項目看那一場）
+                for c in m.itemContexts where c.item.isCompleted && c.item.sideRoleLink == nil {
+                    if let y = year, !ScoreYear.contains(ScoreYear.itemDate(c), y) { continue }
+                    let item = c.item
                     let owners = Set(item.assigneeIds.compactMap(resolve))
                     if owners.isEmpty { out[s.id, default: 0] += 1 }
                     else { for id in owners { out[id, default: 0] += 1 } }

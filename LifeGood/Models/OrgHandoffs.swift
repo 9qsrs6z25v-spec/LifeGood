@@ -163,23 +163,29 @@ enum OrgHandoffIndex {
     /// [v25.590 轉組織 v1a-1] 部屬 id → 那一筆 id →「E-03 腔體漏率改善 → 陳怡君」（〔不要了〕的：「…（不要了）」）。
     /// 主動性明細「交出去時已逾期 ×1（…）」那一行用（judge §3.3：王小明身上已經沒有 T1 還被扣，要看得懂為什麼）
     static var labels: [UUID: [UUID: String]] = [:]
-    /// [v25.674] 那一筆 id → 原本截止在哪一年（西元；部屬評分照年度算，逾期扣分算在原本截止那一年）。
-    /// dueKey 的年份看起來不是西元（手機設成民國曆時寫成「115-…」）就改看按下去那天
-    static var dueYear: [UUID: Int] = [:]
+    /// [v25.674] 部屬 id → 那一筆 id → 原本截止在哪一年（西元；部屬評分照年度算，逾期扣分算在原本截止那一年）。
+    /// 跟 labels 一樣分人記：同一件先後被兩個人逾期交出去，各算各的那一年。同一個人交出去兩次取早的那一年（哪台先同步都一樣）。
+    /// dueKey 的年份看起來不是西元就改看按下去那天
+    static var dueYear: [UUID: [UUID: Int]] = [:]
 
     static func rebuild(_ book: OrgHandoffBook) {
         overdueIds = book.overdueIdsByPerson()
         var out: [UUID: [UUID: String]] = [:]
-        var years: [UUID: Int] = [:]
+        var years: [UUID: [UUID: Int]] = [:]
         for e in book.all where e.wasOverdue != false {
             let t = (e.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let title = t.isEmpty ? "未命名" : t
             let to = (e.toName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             out[e.fromId, default: [:]][e.itemId] = to.isEmpty ? "\(title)（不要了）" : "\(title) → \(to)"
-            if let k = e.dueKey, let y = Int(k.prefix(4)), y >= 1900 {
-                years[e.itemId] = y
+            var y: Int? = nil
+            if let k = e.dueKey, let v = Int(k.prefix(4)), v >= 1900 {
+                y = v
             } else if let at = e.handedAt {
-                years[e.itemId] = ScoreYear.of(at)
+                y = ScoreYear.of(at)
+            }
+            if let y {
+                let old = years[e.fromId]?[e.itemId]
+                years[e.fromId, default: [:]][e.itemId] = old.map { min($0, y) } ?? y
             }
         }
         labels = out

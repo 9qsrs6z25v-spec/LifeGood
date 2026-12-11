@@ -673,8 +673,9 @@ struct SubordinateDetailView: View {
 
     var body: some View {
         // mentionedItems 會對「全部部屬」的 tasks/meetings/reports 做一次全量標註掃描，
-        // 整頁需要用到 5 次（tab 徽章、分數看板 x2、KPI 統計、mentionedSection），
-        // 這裡只算一次快取供全部呼叫點共用，避免同一次 render 重複掃描 5 次。
+        // 整頁需要用到好幾次（mentionedSection 等），
+        // 這裡只算一次快取供全部呼叫點共用，避免同一次 render 重複掃描。
+        //（[v25.674] 看板上的「被標註」改看 sctx 那一年的，跟主動性分數同一個數）
         let mentionedItemsCache = mentionedItems
         // [v25.674] 這一年的分數（被標註、兼任待辦、議程項目也只數這一年的；跟部屬列表同一套，一個 body 只算一次）
         let sctx = lifeStore.makeScoreContext(year: scoreYear.year)
@@ -683,7 +684,7 @@ struct SubordinateDetailView: View {
                 VStack(spacing: 16) {
                     // [v25.593 轉組織 v2] 已轉出：看板上方灰條＋〔回到我的部屬〕（在職的不佔位；OrgMoveCardParts.swift）。要退回這一件：刪這一行
                     SubArchivedBanner(personId: subordinateId, onReturn: askReturnToMine)
-                    AnyView(headerCard(mentionedCount: mentionedItemsCache.count, sctx: sctx))
+                    AnyView(headerCard(sctx: sctx))
 
                     // [v25.590 轉組織 v1a-1] 看板下提示列（原人、接手的人；沒事不佔位，judge §4.7）。要退回這一件：刪這一行
                     OrgMoveHintBars(personId: subordinateId, onOpen: openOrgMoveSheet)
@@ -883,10 +884,18 @@ struct SubordinateDetailView: View {
 
     /// forExport：[v25.588] 匯出改用 SubordinateExportImage 的出圖專用看板，這個參數暫時沒人用
     /// （原本給舊的卡片出圖用：靜態圖跑馬燈捲不動，姓名維持原本的縮字）。
-    private func headerCard(mentionedCount: Int, sctx: LifeStore.ScoreContext, forExport: Bool = false) -> some View {
+    private func headerCard(sctx: LifeStore.ScoreContext, forExport: Bool = false) -> some View {
         let initials = String(subordinate.name.prefix(2))
         // 一次計算所有類型計數，避免 KPI 橫列 5 個 statBadge 各自 O(n) 掃描 records
-        let recordCounts = subordinate.records.reduce(into: [SubordinateRecordType: Int]()) { $0[$1.type, default: 0] += 1 }
+        // [v25.674] 分數下面兩列也只數 sctx.year 那一年的（不然 2027 年的分數下面還掛著 2026 年的缺點、Miss，像是沒重新算）。
+        // 歸年方式跟分數同一套（ScoreYear）；下面的分頁清單照舊列全部
+        let y = sctx.year
+        let recordCounts = subordinate.records.reduce(into: [SubordinateRecordType: Int]()) {
+            if ScoreYear.contains($1.date, y) { $0[$1.type, default: 0] += 1 }
+        }
+        let reportCount = subordinate.weeklyReports.filter { ScoreYear.contains(ScoreYear.reportDate($0), y) }.count
+        let meetingCount = sctx.held[subordinate.id] ?? subordinate.meetings.filter { $0.heldIn(year: y) }.count
+        let taskCount = subordinate.tasks.filter { ScoreYear.contains(ScoreYear.scoreDate($0), y) }.count
         return VStack(spacing: 0) {
             // 頂部：縮寫頭像 + 姓名 + 職等/部門膠囊
             HStack(alignment: .center, spacing: 14) {
@@ -1047,16 +1056,16 @@ struct SubordinateDetailView: View {
 
             // 第二列 KPI：報告 / 會議 / 任務 / 被標註 / 請假
             HStack(spacing: 0) {
-                HeroKpiCell(label: "報告", value: "\(subordinate.weeklyReports.count)",
+                HeroKpiCell(label: "報告", value: "\(reportCount)",
                             icon: "doc.text.fill")
                 HeroKpiDivider()
-                HeroKpiCell(label: "會議", value: "\(subordinate.meetings.count)",
+                HeroKpiCell(label: "會議", value: "\(meetingCount)",
                             icon: "person.3.fill")
                 HeroKpiDivider()
-                HeroKpiCell(label: "任務", value: "\(subordinate.tasks.count)",
+                HeroKpiCell(label: "任務", value: "\(taskCount)",
                             icon: "checklist")
                 HeroKpiDivider()
-                HeroKpiCell(label: "被標註", value: "\(mentionedCount)",
+                HeroKpiCell(label: "被標註", value: "\(sctx.mention(subordinate.id))",
                             icon: "at")
                 HeroKpiDivider()
                 HeroKpiCell(label: "請假", value: "\(recordCounts[.leave] ?? 0)",
@@ -5904,7 +5913,8 @@ extension LifeStore {
     /// 同一項目同一人只計一次。用於主動性加分與看板「被標註」計數。
     func mentionedCounts() -> [UUID: Int] { mentionedCounts(year: nil) }
 
-    /// [v25.674] year：只數那一年的項目（任務、報告看完成時間〔沒有 → 截止日 → 建立／報告日〕、會議看那一年有沒有開）；nil＝全部
+    /// [v25.674] year：只數那一年的項目（任務、報告看完成時間〔沒有 → 截止日 → 建立／報告日〕；
+    /// 會議的備註看那一年有沒有開、議程項目看項目自己的日期——週期會議 2025 年那一場標註的，不會每一年都再算一次）；nil＝全部
     func mentionedCounts(year: Int?) -> [UUID: Int] {
         // 人員清單只排序一次，往下傳給每筆任務/會議/報告的 mentionedIDs，
         // 避免同一份清單在巢狀迴圈中被重複 filter + sort。
@@ -5912,17 +5922,25 @@ extension LifeStore {
         var counts: [UUID: Int] = [:]
         for s in subordinates {
             for t in s.tasks {
-                if let y = year, !ScoreYear.contains(ScoreYear.taskDate(t), y) { continue }
+                if let y = year, !ScoreYear.contains(ScoreYear.scoreDate(t), y) { continue }
                 let ids = MentionText.mentionedIDs(in: t.content, sortedPeople: sortedPeople)
                     .union(MentionText.mentionedIDs(in: t.note, sortedPeople: sortedPeople))
                 for id in ids { counts[id, default: 0] += 1 }
             }
             for m in s.meetings {
-                if let y = year, !m.heldIn(year: y) { continue }
                 var ids = MentionText.mentionedIDs(in: m.note, sortedPeople: sortedPeople)
-                for item in m.allItems {
-                    ids.formUnion(MentionText.mentionedIDs(in: item.content, sortedPeople: sortedPeople))
-                    ids.formUnion(MentionText.mentionedIDs(in: item.note, sortedPeople: sortedPeople))
+                // 備註有標註才查那一年有沒有開（週期會議展開比較花時間）
+                if let y = year, !ids.isEmpty, !m.heldIn(year: y) { ids = [] }
+                if let y = year {
+                    for c in m.itemContexts where ScoreYear.contains(ScoreYear.itemDate(c), y) {
+                        ids.formUnion(MentionText.mentionedIDs(in: c.item.content, sortedPeople: sortedPeople))
+                        ids.formUnion(MentionText.mentionedIDs(in: c.item.note, sortedPeople: sortedPeople))
+                    }
+                } else {
+                    for item in m.allItems {
+                        ids.formUnion(MentionText.mentionedIDs(in: item.content, sortedPeople: sortedPeople))
+                        ids.formUnion(MentionText.mentionedIDs(in: item.note, sortedPeople: sortedPeople))
+                    }
                 }
                 for id in ids { counts[id, default: 0] += 1 }
             }
