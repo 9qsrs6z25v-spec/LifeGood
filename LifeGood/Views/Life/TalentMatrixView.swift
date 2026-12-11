@@ -38,6 +38,148 @@ enum ScoreWeights {
     static var actOverdue: Int    { intValue("score_act_overdue", 0) }
 }
 
+// MARK: - [v25.674] 評分年度
+
+/// 部屬評分照年度算（使用者 12/11：「2027 年的分數應該要重新計算」——去年常常 MO、缺失的人，今年沒有就不該還被扣）。
+/// 每年 1/1 起潛力、主動性都從基礎分重新開始；以前的年度隨時切回去看（紀錄都還在，只是不算進別的年度）。
+///
+/// 每一筆歸到哪一年：
+/// ・紀錄（優點、缺點、成就、進步、缺失、疏失、請假）：紀錄日期
+/// ・完成的任務：完成時間（舊資料沒有完成時間 → 截止日 → 建立那天）；完成的報告：完成時間（沒有 → 報告日）
+/// ・完成的議程項目：完成時間（沒有 → 截止日 → 開會那天）；完成的兼任待辦：完成時間（沒有 → 截止日；都沒有就不算進任何一年）
+/// ・逾期：截止日（報告看報告日）；交出去時已逾期的：原本的截止日
+/// ・會議掛名：那一年有開（週期會議看那一年有沒有沒取消的場次）
+/// ・被標註：那一項的日期（同上；會議看那一年有沒有開）
+/// 年份一律用西曆、這台的時區（手機設成民國曆也一樣是 2027）。
+enum ScoreYear {
+    static let calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone.current
+        return c
+    }()
+    static var current: Int { calendar.component(.year, from: Date()) }
+    static func of(_ d: Date) -> Int { calendar.component(.year, from: d) }
+    static func contains(_ d: Date, _ year: Int) -> Bool { of(d) == year }
+    /// 那一年的 1/1 00:00 到隔年 1/1 00:00
+    static func bounds(_ year: Int) -> (start: Date, end: Date) {
+        let s: Date = calendar.date(from: DateComponents(year: year, month: 1, day: 1)) ?? Date.distantPast
+        let e: Date = calendar.date(from: DateComponents(year: year + 1, month: 1, day: 1)) ?? Date.distantFuture
+        return (s, e)
+    }
+    /// 績效互評的年度是用手機目前的曆法算的（民國曆是 115）：換成西元年
+    static func gregorian(fromCurrent y: Int) -> Int {
+        guard let d = Calendar.current.date(from: DateComponents(year: y, month: 7, day: 1)) else { return y }
+        return of(d)
+    }
+    static func taskDate(_ t: SubordinateTask) -> Date { t.completedAt ?? t.dueDate ?? t.date }
+    static func reportDate(_ r: WeeklyReport) -> Date { r.completedAt ?? r.date }
+    static func itemDate(_ i: MeetingItem, meeting m: SubordinateMeeting) -> Date { i.completedAt ?? i.dueDate ?? m.date }
+    static func sideRoleDate(_ t: SideRoleTask) -> Date? { t.completedAt ?? t.dueDate }
+
+    /// 可以選的年份：今年＋這些人的紀錄、任務、報告、會議出現過的年份（新到舊）
+    static func years(in subs: [Subordinate]) -> [Int] {
+        var ys = Set<Int>([current])
+        for m in subs {
+            for r in m.records { ys.insert(of(r.date)) }
+            for t in m.tasks { ys.insert(of(taskDate(t))) }
+            for r in m.weeklyReports { ys.insert(of(reportDate(r))) }
+            for mt in m.meetings { ys.insert(of(mt.date)) }
+        }
+        return ys.sorted(by: >)
+    }
+}
+
+/// [v25.674] 現在看哪一年的分數（部屬列表、人才矩陣、部屬卡片、匯出共用同一個選擇）。
+/// 不存檔：每次打開 App 都從今年開始；跨年那天沒有特別選過的話自動換成新的一年
+final class ScoreYearStore: ObservableObject {
+    static let shared = ScoreYearStore()
+    /// nil＝跟著今年走
+    @Published var picked: Int?
+    var year: Int { picked ?? ScoreYear.current }
+    func pick(_ y: Int) { picked = (y == ScoreYear.current) ? nil : y }
+}
+
+/// [v25.674]「評分 2026 年 ▾」：換看哪一年的分數。onHero＝放在漸層看板上（白字）
+struct ScoreYearMenu: View {
+    @ObservedObject private var store = ScoreYearStore.shared
+    let years: [Int]
+    var onHero: Bool = false
+
+    static func text(_ y: Int) -> String {
+        y == ScoreYear.current ? String(y) + " 年（今年）" : String(y) + " 年"
+    }
+
+    /// 選單裡的年份（現在看的那一年一定在裡面：例如在列表選了別人才有的年份）
+    private var shown: [Int] { Array(Set(years + [store.year])).sorted(by: >) }
+
+    var body: some View {
+        Menu {
+            ForEach(shown, id: \.self) { y in
+                Button { store.pick(y) } label: {
+                    if y == store.year { Label(Self.text(y), systemImage: "checkmark") } else { Text(Self.text(y)) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 9, weight: .semibold))
+                Text("評分 " + String(store.year) + " 年")
+                    .font(.system(size: 10, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(onHero ? Color.white.opacity(0.20) : Color.indigo.opacity(0.12))
+            .foregroundStyle(onHero ? Color.white : Color.indigo)
+            .clipShape(Capsule())
+        }
+        .accessibilityLabel("評分年度：" + String(store.year) + " 年")
+    }
+}
+
+/// [v25.674] 年度膠囊（人才矩陣、統計圖表共用；點了換整個部屬評分看的年度）
+struct ScoreYearCapsules: View {
+    @ObservedObject private var store = ScoreYearStore.shared
+    let years: [Int]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Text("評分年度")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(Array(Set(years + [store.year])).sorted(by: >), id: \.self) { y in
+                    Button {
+                        store.pick(y)
+                    } label: {
+                        Text(String(y))
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(y == store.year ? Color.indigo : Color(.secondarySystemBackground))
+                            .foregroundStyle(y == store.year ? Color.white : Color.primary)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(ScoreYearMenu.text(y))
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+}
+
+extension SubordinateMeeting {
+    /// [v25.674] 這一年有沒有開：不重複的看開會那天；週期會議看那一年有沒有沒取消的場次（臨時加開的也算）
+    func heldIn(year: Int) -> Bool {
+        if rule == nil, ScoreYear.contains(date, year) { return true }
+        let b = ScoreYear.bounds(year)
+        if date >= b.end && occurrences.isEmpty { return false }   // 那一年之後才開始
+        return expandedOccurrences(from: b.start, horizon: b.end).contains { o in
+            !o.isCancelled && o.date >= b.start && o.date < b.end
+        }
+    }
+}
+
 // MARK: - 部屬評分（潛力 / 主動性）
 
 extension Subordinate {
@@ -49,10 +191,12 @@ extension Subordinate {
     ///    可能是剛好達標，也可能是超標三倍。散布圖的座標軸走 domain()
     ///    依實際最大最小值自動縮放，scoreColor 的 `case 90...` 也是開放區間，
     ///    所以破百不會撐破任何畫面。下限仍保留 0。
-    var potentialScore: Int {
+    ///
+    /// [v25.674] 只算 year 那一年的紀錄（ScoreYear：每年 1/1 從基礎分重新開始）
+    func potentialScore(year: Int) -> Int {
         // 權重走 ScoreWeights（進階設定可調；未調整＝出廠值 80／+2／-2／+3／+1／-3／-1/-2/-4）
         var score = Double(ScoreWeights.potBase)
-        for rec in records {
+        for rec in records where ScoreYear.contains(rec.date, year) {
             switch rec.type {
             case .pro:         score += Double(ScoreWeights.potPro)
             case .con:         score -= Double(ScoreWeights.potCon)
@@ -86,10 +230,18 @@ extension Subordinate {
         return own.count + Self.handedOverdueExtra(personId: id, own: own)
     }
 
+    /// [v25.674] 那一年到期的逾期件數（評分用）：任務看截止日、報告看報告日、交出去時已逾期的看原本的截止日
+    func overdueCount(year: Int) -> Int {
+        overdueOwnIds(year: year).count + overdueHandedCount(year: year)
+    }
+
     /// 自己身上照算逾期的任務、週報 id（原本 overdueOpenCount 的兩段，原封不動）
     /// [v25.590 轉組織 v1a-1] 交接單上待分派、還沒分好的機台：交接之後才到期的警報任務不算這位（人已經調走、機台還沒分；
     /// judge §2.6 pendingEquipment、§3.3、第 5 題）。分好時跟著搬、截止改成分好那天＋3 天（LifeStore.resolveOrgMovePending）
-    private var overdueOwnIds: Set<UUID> {
+    private var overdueOwnIds: Set<UUID> { overdueOwnIds(year: nil) }
+
+    /// year：只算那一年到期的（任務看截止日、報告看報告日）；nil＝全部
+    private func overdueOwnIds(year: Int?) -> Set<UUID> {
         let now = Date()
         let pendingEq: [UUID: Date] = OrgMoveIndex.pendingEquipment[id] ?? [:]
         // [v25.597 轉組織 v4] 留停那一段到期的不算逾期；〔暫停〕的週報這段期間到期的不算（judge §7 v4「留停不算請假、不扣分」）。
@@ -99,6 +251,7 @@ extension Subordinate {
         let pid = id
         let t = tasks.filter { t in
             guard t.sideRoleLink == nil, let due = t.dueDate else { return false }
+            if let y = year, !ScoreYear.contains(due, y) { return false }
             if let eid = t.equipmentLink?.equipmentId, let handed = pendingEq[eid], due >= handed { return false }
             if hasLeave, OrgMoveIndex.onLeave(pid, dayKey: OrgMovePlan.dayKey(due)) { return false }
             if t.isCompleted {
@@ -108,6 +261,7 @@ extension Subordinate {
             return due < now
         }.map(\.id)
         let r = weeklyReports.filter { r in
+            if let y = year, !ScoreYear.contains(r.date, y) { return false }
             if hasLeave || hasPaused {
                 let k = OrgMovePlan.dayKey(r.date)
                 if hasPaused, OrgMoveIndex.reportPaused(r.id, dayKey: k) { return false }
@@ -138,10 +292,20 @@ extension Subordinate {
         Self.handedOverdueExtra(personId: id, own: overdueOwnIds)
     }
 
+    /// [v25.674] 交出去時已逾期、原本截止在 year 那一年的件數（不跟自己身上的重複算）
+    func overdueHandedCount(year: Int) -> Int {
+        handedOverdueIds(year: year).count
+    }
+
+    private func handedOverdueIds(year: Int) -> Set<UUID> {
+        guard let handed = OrgHandoffIndex.overdueIds[id], !handed.isEmpty else { return [] }
+        return handed.subtracting(overdueOwnIds).filter { (OrgHandoffIndex.dueYear[$0] ?? ScoreYear.current) == year }
+    }
+
     /// [v25.590 轉組織 v1a-1] 「（E-03 腔體漏率改善 → 陳怡君）」；兩件以上「（E-03 腔體漏率改善 → 陳怡君 等 2 件）」（只在 App 的明細裡）
-    private var handedOverdueDetail: String {
-        guard let handed = OrgHandoffIndex.overdueIds[id] else { return "" }
-        let ids = handed.subtracting(overdueOwnIds)
+    private func handedOverdueDetail(year: Int) -> String {
+        let ids = handedOverdueIds(year: year)
+        guard !ids.isEmpty else { return "" }
         let names = OrgHandoffIndex.labels[id] ?? [:]
         let shown: [String] = ids.compactMap { names[$0] }.sorted()
         guard let first = shown.first else { return "" }
@@ -166,19 +330,20 @@ extension Subordinate {
     ///   [v25.334] 議程項目的分數看「項目指派給誰」：有指派部屬就計給該部屬（多人各計一次），
     ///   沒指派才計給會議掛名的負責人；掛名本身另有每場固定的基本分（actMeetingOwner）。
     ///   與 sideRoleDone 一樣刻意不給預設值：漏傳會靜默算成 0。
-    func proactivityScore(mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int) -> Int {
+    /// [v25.674] 只算 year 那一年的（ScoreYear）；mentionedCount、sideRoleDone、itemDone 也要是那一年的（LifeStore.makeScoreContext(year:)）
+    func proactivityScore(year: Int, mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int) -> Int {
         // 連到兼任待辦的紀錄跳過：那是「同一件事的另一面」，已由 sideRoleDone
         // 以 +3 計過一次。不跳的話同一件事會被計兩次分（本職 +3／+1 再加兼任 +3）。
         // [v25.294] 任務可帶自訂分數（可正可負）；沒自訂的跟隨全域權重
-        let taskPoints = tasks.filter { $0.isCompleted && $0.sideRoleLink == nil }
+        let taskPoints = tasks.filter { $0.isCompleted && $0.sideRoleLink == nil && ScoreYear.contains(ScoreYear.taskDate($0), year) }
             .reduce(0) { $0 + ($1.customScore ?? ScoreWeights.actTask) }
         let completedItems = itemDone
-        let ownedMeetings = meetings.count
-        let completedReports = weeklyReports.filter { $0.isCompleted }.count
+        let ownedMeetings = meetings.filter { $0.heldIn(year: year) }.count
+        let completedReports = weeklyReports.filter { $0.isCompleted && ScoreYear.contains(ScoreYear.reportDate($0), year) }.count
         // 喪假／公假／病假為非個人意願的假別，不列入扣分（LeaveType.isScoreExempt）
         // [v25.597 轉組織 v4] 留停那一段的請假不算（scoredLeaveRecords）。要退回這一件：改回
         // `records.filter { $0.type == .leave && !($0.leaveType?.isScoreExempt ?? false) }.reduce(…)`
-        let leaveHours = scoredLeaveRecords.reduce(0.0) { $0 + ($1.leaveHours ?? 8) }
+        let leaveHours = scoredLeaveRecords.filter { ScoreYear.contains($0.date, year) }.reduce(0.0) { $0 + ($1.leaveHours ?? 8) }
         // 權重走 ScoreWeights（進階設定可調；出廠值同原本：60／+3／+1／+3／+2／+3／每 8h -2）
         var score = Double(ScoreWeights.actBase)
         score += Double(taskPoints)                                  // 完成任務（含每題自訂分）
@@ -188,24 +353,24 @@ extension Subordinate {
         score += Double(mentionedCount * ScoreWeights.actMention)    // 每被標註一項
         score += Double(sideRoleDone * ScoreWeights.actSideRole)     // 每完成一項兼任待辦（與本職任務同權重）
         score -= leaveHours / 8 * Double(ScoreWeights.actLeavePer8h) // 每請假 8 小時
-        // 逾期 Offset：每項逾期未完成固定扣 X 分（預設 0＝不扣）
-        score -= Double(overdueOpenCount * ScoreWeights.actOverdue)
+        // 逾期 Offset：每項逾期未完成固定扣 X 分（預設 0＝不扣）；[v25.674] 只算那一年到期的
+        score -= Double(overdueCount(year: year) * ScoreWeights.actOverdue)
         return max(0, Int(score.rounded()))
     }
 
     /// 綜合分數＝潛力與主動性的平均（部屬列表左側顯示用）
-    func overallScore(mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int) -> Int {
-        Int(((Double(potentialScore)
-              + Double(proactivityScore(mentionedCount: mentionedCount, sideRoleDone: sideRoleDone, itemDone: itemDone)))
+    func overallScore(year: Int, mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int) -> Int {
+        Int(((Double(potentialScore(year: year))
+              + Double(proactivityScore(year: year, mentionedCount: mentionedCount, sideRoleDone: sideRoleDone, itemDone: itemDone)))
              / 2).rounded())
     }
 
     /// 潛力評分的計算明細（分組條目 + 加減分）
-    var potentialBreakdown: [(label: String, points: Int)] {
+    func potentialBreakdown(year: Int) -> [(label: String, points: Int)] {
         var items: [(String, Int)] = [("基礎分", ScoreWeights.potBase)]
         var pro = 0, con = 0, ach = 0, imp = 0, fault = 0
         var mMinor = 0, mNormal = 0, mSevere = 0
-        for r in records {
+        for r in records where ScoreYear.contains(r.date, year) {
             switch r.type {
             case .pro:         pro += 1
             case .con:         con += 1
@@ -233,21 +398,23 @@ extension Subordinate {
     }
 
     /// 主動性評分的計算明細（分組條目 + 加減分）
-    func proactivityBreakdown(mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int) -> [(label: String, points: Int)] {
+    func proactivityBreakdown(year: Int, mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int) -> [(label: String, points: Int)] {
         var items: [(String, Int)] = [("基礎分", ScoreWeights.actBase)]
         // 連到兼任待辦的紀錄跳過：那是「同一件事的另一面」，已由 sideRoleDone
         // 以 +3 計過一次。不跳的話同一件事會被計兩次分（本職 +3／+1 再加兼任 +3）。
         // [v25.294] 自訂分數的任務獨立成一列（金額＝各任務自訂分加總），與預設分任務分開看
-        let doneTasks = tasks.filter { $0.isCompleted && $0.sideRoleLink == nil }
+        // [v25.674] 每一項只算 year 那一年的（同 proactivityScore(year:)）
+        let doneTasks = tasks.filter { $0.isCompleted && $0.sideRoleLink == nil && ScoreYear.contains(ScoreYear.taskDate($0), year) }
         let defaultTasks = doneTasks.filter { $0.customScore == nil }.count
         let customTasks = doneTasks.compactMap(\.customScore)
         let completedItems = itemDone
-        let completedReports = weeklyReports.filter { $0.isCompleted }.count
+        let completedReports = weeklyReports.filter { $0.isCompleted && ScoreYear.contains(ScoreYear.reportDate($0), year) }.count
         // 喪假／公假／病假為非個人意願的假別，不列入扣分（LeaveType.isScoreExempt）
         // [v25.597 轉組織 v4] 留停那一段的請假不算（scoredLeaveRecords）。要退回這一件：改回
         // `records.filter { $0.type == .leave && !($0.leaveType?.isScoreExempt ?? false) }.reduce(…)`
-        let leaveHours = scoredLeaveRecords.reduce(0.0) { $0 + ($1.leaveHours ?? 8) }
-        if !meetings.isEmpty { items.append(("會議掛名 ×\(meetings.count)", meetings.count * ScoreWeights.actMeetingOwner)) }
+        let leaveHours = scoredLeaveRecords.filter { ScoreYear.contains($0.date, year) }.reduce(0.0) { $0 + ($1.leaveHours ?? 8) }
+        let heldMeetings = meetings.filter { $0.heldIn(year: year) }.count
+        if heldMeetings > 0 { items.append(("會議掛名 ×\(heldMeetings)", heldMeetings * ScoreWeights.actMeetingOwner)) }
         if defaultTasks > 0 { items.append(("完成任務 ×\(defaultTasks)", defaultTasks * ScoreWeights.actTask)) }
         if !customTasks.isEmpty { items.append(("完成任務（自訂分）×\(customTasks.count)", customTasks.reduce(0, +))) }
         if completedItems > 0 { items.append(("完成議程項目（指派給我）×\(completedItems)", completedItems * ScoreWeights.actItem)) }
@@ -260,13 +427,13 @@ extension Subordinate {
         }
         // 逾期 Offset（設定 > 0 時才顯示這一列；含逾期未完成＋逾期才完成）
         // [v25.589 轉組織 v0b] 拆兩列：自己身上的、交出去時已逾期的（任務已經不在這位身上還被扣，要看得懂為什麼）；兩列加起來＝overdueOpenCount
-        let own = overdueOwnIds.count
-        let handed = overdueHandedCount
+        let own = overdueOwnIds(year: year).count
+        let handed = overdueHandedCount(year: year)
         if ScoreWeights.actOverdue > 0 && own > 0 {
             items.append(("逾期（含補完成）×\(own)", -own * ScoreWeights.actOverdue))
         }
         if ScoreWeights.actOverdue > 0 && handed > 0 {
-            items.append(("交出去時已逾期 ×\(handed)" + handedOverdueDetail, -handed * ScoreWeights.actOverdue))
+            items.append(("交出去時已逾期 ×\(handed)" + handedOverdueDetail(year: year), -handed * ScoreWeights.actOverdue))
         }
         return items
     }
@@ -335,6 +502,8 @@ private struct MatrixShareURL: Identifiable { let id = UUID(); let url: URL }
 struct TalentMatrixView: View {
     @EnvironmentObject var lifeStore: LifeStore
     @Environment(\.dismiss) private var dismiss
+    /// [v25.674] 看哪一年的分數（跟部屬列表、部屬卡片同一個選擇）
+    @ObservedObject private var scoreYear = ScoreYearStore.shared
     @AppStorage("talentMatrixDeptFilter") private var deptFilterRaw = ""  // 逗號分隔 UUID；空=全部部門
     @State private var selected: Subordinate?
     @State private var shareItem: MatrixShareURL?
@@ -387,6 +556,8 @@ struct TalentMatrixView: View {
     /// 被圖表/象限統計/圖例/明細卡等十餘處呼叫點各自重新觸發一次全量 mentionedCounts()
     /// 掃描（O(全部部屬 × 任務/會議/報告) 的重複計算，members 數愈多重複次數愈多）。
     private struct AxisContext {
+        /// [v25.674] 這一份是哪一年的分數（西元）
+        let year: Int
         let mentionCounts: [UUID: Int]
         /// 部屬 id → 兼任待辦（完成／總數）。與 mentionCounts 同樣一次算好整批傳入。
         let sideRoleCounts: [UUID: (done: Int, total: Int)]
@@ -402,19 +573,14 @@ struct TalentMatrixView: View {
         var comp: CompMatrixAxis? = nil
     }
     private func makeAxisContext() -> AxisContext {
-        let mentionCounts = lifeStore.mentionedCounts()
-        let sideRoleCounts = lifeStore.sideRoleTaskCounts()
-        let itemCredits = lifeStore.meetingItemCredits()
-        let scores = Dictionary(members.map {
-            ($0.id, $0.proactivityScore(mentionedCount: mentionCounts[$0.id] ?? 0,
-                                        sideRoleDone: sideRoleCounts[$0.id]?.done ?? 0,
-                                        itemDone: itemCredits[$0.id] ?? 0))
-        }, uniquingKeysWith: { first, _ in first })
+        // [v25.674] 只算 scoreYear.year 那一年（被標註、兼任待辦、議程項目也是那一年的）
+        let sctx = lifeStore.makeScoreContext(year: scoreYear.year)
+        let scores = Dictionary(members.map { ($0.id, sctx.proactivity($0)) }, uniquingKeysWith: { first, _ in first })
         let range = domain(members.map { scores[$0.id] ?? 0 })
-        let potentialScores = Dictionary(members.map { ($0.id, $0.potentialScore) }, uniquingKeysWith: { first, _ in first })
+        let potentialScores = Dictionary(members.map { ($0.id, sctx.potential($0)) }, uniquingKeysWith: { first, _ in first })
         let yRange = domain(members.map { potentialScores[$0.id] ?? 0 })
         return AxisContext(
-            mentionCounts: mentionCounts, sideRoleCounts: sideRoleCounts, itemCredits: itemCredits, scores: scores, xRange: range, xMid: (range.lowerBound + range.upperBound) / 2,
+            year: sctx.year, mentionCounts: sctx.mentions, sideRoleCounts: sctx.sideRoles, itemCredits: sctx.itemCredits, scores: scores, xRange: range, xMid: (range.lowerBound + range.upperBound) / 2,
             potentialScores: potentialScores, yRange: yRange, yMid: (yRange.lowerBound + yRange.upperBound) / 2
         )
     }
@@ -438,7 +604,7 @@ struct TalentMatrixView: View {
         let comp: CompMatrixAxis = lifeStore.competencyMatrixAxis(members: members, area: area, proactivity: base.scores,
                                                                   potential: base.potentialScores, xMid: base.xMid,
                                                                   potentialMid: base.yMid)
-        return AxisContext(mentionCounts: base.mentionCounts, sideRoleCounts: base.sideRoleCounts,
+        return AxisContext(year: base.year, mentionCounts: base.mentionCounts, sideRoleCounts: base.sideRoleCounts,
                            itemCredits: base.itemCredits, scores: base.scores, xRange: base.xRange, xMid: base.xMid,
                            potentialScores: base.potentialScores, yRange: comp.range, yMid: comp.mid, comp: comp)
     }
@@ -463,7 +629,7 @@ struct TalentMatrixView: View {
     /// 明細卡頂上那顆膠囊：潛力「潛力 86」（跟以前一樣）；職能「本職學能 58.3」
     private func yCapsuleText(_ m: Subordinate, _ ctx: AxisContext) -> String {
         if let c = ctx.comp { return c.capsuleTexts[m.id] ?? c.axisName }
-        return "潛力 \(m.potentialScore)"
+        return "潛力 \(potential(m, ctx))"
     }
 
     /// 縱軸的字：潛力「潛力（評分系統）」（跟以前一樣）；職能「本職學能（職能評分 0–100）」
@@ -558,6 +724,8 @@ struct TalentMatrixView: View {
                             if !compAxisOptions.isEmpty {
                                 TalentCompAxisPicker(selection: $yAxis, options: compAxisOptions)
                             }
+                            // [v25.674] 評分年度（每年 1/1 從基礎分重新算；跟統計圖表、部屬列表同一個選擇）
+                            ScoreYearCapsules(years: ScoreYear.years(in: members))
                             // [v2] 英雄摘要卡 + section header
                             summaryHeroCard(ctx)
                             chartSectionHeader
@@ -737,7 +905,7 @@ struct TalentMatrixView: View {
                 Image(systemName: "chart.dots.scatter").foregroundStyle(.indigo)
                 Text("人才矩陣").font(.headline)
                 Spacer()
-                Text(exportFilterText).font(.caption).foregroundStyle(.secondary)
+                Text(String(ctx.year) + " 年・" + exportFilterText).font(.caption).foregroundStyle(.secondary)
             }
             if members.isEmpty {
                 Text("尚無部屬資料").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 40)
@@ -1109,10 +1277,11 @@ struct TalentMatrixView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    breakdownGroup("主動性（日常）", color: .blue, total: proactivity(m, ctx), items: m.proactivityBreakdown(mentionedCount: ctx.mentionCounts[m.id] ?? 0,
+                    // [v25.674] 都是 ctx.year 那一年的
+                    breakdownGroup("主動性（日常・\(String(ctx.year)) 年）", color: .blue, total: proactivity(m, ctx), items: m.proactivityBreakdown(year: ctx.year, mentionedCount: ctx.mentionCounts[m.id] ?? 0,
                                                                   sideRoleDone: ctx.sideRoleCounts[m.id]?.done ?? 0,
                                                                   itemDone: ctx.itemCredits[m.id] ?? 0))
-                    breakdownGroup("潛力（評分）", color: .indigo, total: m.potentialScore, items: m.potentialBreakdown)
+                    breakdownGroup("潛力（評分・\(String(ctx.year)) 年）", color: .indigo, total: potential(m, ctx), items: m.potentialBreakdown(year: ctx.year))
                 }
                 .padding(.vertical, 4)
             }
@@ -1223,10 +1392,12 @@ struct TalentStatsView: View {
     @EnvironmentObject var lifeStore: LifeStore
     let members: [Subordinate]
     /// 由矩陣頁一次算好的分數（含被標註加分），避免此處重算造成分數不一致
+    /// [v25.674] 是 ScoreYearStore 那一年的（矩陣頁跟這頁共用同一個年度選擇，換年兩邊一起變）
     let proactivity: [UUID: Int]
     let potential: [UUID: Int]
 
-    @State private var year = Calendar.current.component(.year, from: Date())
+    @ObservedObject private var scoreYear = ScoreYearStore.shared
+    private var year: Int { scoreYear.year }
     @State private var shareItem: MatrixShareURL?
     /// [v25.327] 匯出前的「顯示名字」選擇（chartId nil＝全部圖表）
     @State private var pendingExport: PendingStatExport?
@@ -1245,24 +1416,10 @@ struct TalentStatsView: View {
         let chartId: String?
     }
 
-    private var cal: Calendar { Calendar.current }
+    /// 資料裡出現過的年份，新到舊；保底含今年（[v25.674] 西曆，跟評分年度同一套：ScoreYear.years）
+    private var availableYears: [Int] { ScoreYear.years(in: members) }
 
-    /// 資料裡出現過的年份（請假/任務/報告），新到舊；保底含今年
-    private var availableYears: [Int] {
-        var years = Set<Int>([cal.component(.year, from: Date())])
-        for m in members {
-            for r in m.records { years.insert(cal.component(.year, from: r.date)) }
-            for t in m.tasks {
-                years.insert(cal.component(.year, from: t.completedAt ?? t.date))
-            }
-            for r in m.weeklyReports {
-                years.insert(cal.component(.year, from: r.completedAt ?? r.date))
-            }
-        }
-        return years.sorted(by: >)
-    }
-
-    private func inYear(_ d: Date) -> Bool { cal.component(.year, from: d) == year }
+    private func inYear(_ d: Date) -> Bool { ScoreYear.contains(d, year) }
 
     private func name(_ m: Subordinate) -> String { m.name.isEmpty ? "未命名" : m.name }
 
@@ -1275,10 +1432,10 @@ struct TalentStatsView: View {
     private func tasksDone(_ m: Subordinate) -> Int {
         // [v25.326] 應做未作為（缺失）不算「完成的任務」——那是扣分事項的結案，
         // 混進完成柱狀圖會把缺失多的人墊高成高產出
-        m.tasks.filter { $0.isCompleted && !$0.isDereliction && inYear($0.completedAt ?? $0.date) }.count
+        m.tasks.filter { $0.isCompleted && !$0.isDereliction && inYear(ScoreYear.taskDate($0)) }.count
     }
     private func reportsDone(_ m: Subordinate) -> Int {
-        m.weeklyReports.filter { $0.isCompleted && inYear($0.completedAt ?? $0.date) }.count
+        m.weeklyReports.filter { $0.isCompleted && inYear(ScoreYear.reportDate($0)) }.count
     }
     private func plusRecords(_ m: Subordinate) -> Int {
         m.records.filter { inYear($0.date)
@@ -1317,15 +1474,16 @@ struct TalentStatsView: View {
             StatChart(title: "扣分紀錄（\(year) 年）", icon: "hand.thumbsdown.fill", color: .red,
                       unit: "筆", values: members.map { (name($0), Double(minusRecords($0))) },
                       footer: "缺點＋缺失＋疏失的紀錄筆數。"),
-            StatChart(title: "逾期件數（目前）", icon: "exclamationmark.triangle.fill", color: .pink,
-                      unit: "件", values: members.map { (name($0), Double($0.overdueOpenCount)) },
-                      footer: "逾期未完成＋逾期才完成（與逾期扣分同一套定義）。"),
-            StatChart(title: "主動性分數（目前）", icon: "bolt.fill", color: .indigo,
+            // [v25.674] 逾期、分數也照年度（評分每年 1/1 重新算）
+            StatChart(title: "逾期件數（\(year) 年）", icon: "exclamationmark.triangle.fill", color: .pink,
+                      unit: "件", values: members.map { (name($0), Double($0.overdueCount(year: year))) },
+                      footer: "這一年到期的：逾期未完成＋逾期才完成（與逾期扣分同一套定義）。"),
+            StatChart(title: "主動性分數（\(year) 年）", icon: "bolt.fill", color: .indigo,
                       unit: "分", values: members.map { (name($0), Double(proactivity[$0.id] ?? 0)) }),
-            StatChart(title: "潛力分數（目前）", icon: "star.fill", color: .blue,
+            StatChart(title: "潛力分數（\(year) 年）", icon: "star.fill", color: .blue,
                       unit: "分", values: members.map { (name($0), Double(potential[$0.id] ?? 0)) }),
             // [v25.322] 總分＝主動性與潛力的平均（與部屬列表的綜合分數同一套算法）
-            StatChart(title: "總分（目前）", icon: "trophy.fill",
+            StatChart(title: "總分（\(year) 年）", icon: "trophy.fill",
                       color: Color(red: 0.85, green: 0.65, blue: 0.13),
                       unit: "分",
                       values: members.map {
@@ -1343,7 +1501,7 @@ struct TalentStatsView: View {
                 HStack(spacing: 8) {
                     ForEach(availableYears, id: \.self) { y in
                         Button {
-                            year = y
+                            scoreYear.pick(y)
                         } label: {
                             Text(String(y))
                                 .font(.caption.weight(.semibold))

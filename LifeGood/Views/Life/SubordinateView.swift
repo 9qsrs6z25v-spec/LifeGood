@@ -88,6 +88,8 @@ enum SubordinateSortOption: String, CaseIterable, Identifiable {
 struct SubordinateView: View {
     @EnvironmentObject var lifeStore: LifeStore
     @EnvironmentObject var subscription: SubscriptionManager
+    /// [v25.674] 看哪一年的分數（每年 1/1 重新算；看板右上可以換年）
+    @ObservedObject private var scoreYear = ScoreYearStore.shared
     @State private var showAdd = false
     @State private var editingItem: Subordinate?
     @State private var viewingItem: Subordinate?
@@ -395,7 +397,7 @@ struct SubordinateView: View {
     var body: some View {
         // 一次計算評分所需的整批資料（被標註計數 + 兼任待辦統計，皆為全量掃描），
         // 供頂部統計卡與每一列共用，避免各自重複觸發全量重算。
-        let ctx = lifeStore.makeScoreContext()
+        let ctx = lifeStore.makeScoreContext(year: scoreYear.year)
         return NavigationStack {
             AnyView(List {
                 // 頂部統計摘要卡（有部屬才顯示）
@@ -753,17 +755,21 @@ struct SubordinateView: View {
                         .contentTransition(.numericText())
                 }
                 Spacer()
-                // 當前排序膠囊
-                HStack(spacing: 4) {
-                    Image(systemName: sortOption.icon)
-                        .font(.system(size: 9))
-                    Text(sortOption.rawValue)
-                        .font(.system(size: 10, weight: .semibold))
+                VStack(alignment: .trailing, spacing: 6) {
+                    // 當前排序膠囊
+                    HStack(spacing: 4) {
+                        Image(systemName: sortOption.icon)
+                            .font(.system(size: 9))
+                        Text(sortOption.rawValue)
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.white.opacity(0.20))
+                    .clipShape(Capsule())
+                    .foregroundStyle(.white)
+                    // [v25.674] 分數看哪一年（每年 1/1 從基礎分重新算；以前的年度點這裡換）
+                    ScoreYearMenu(years: ScoreYear.years(in: lifeStore.subordinates), onHero: true)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(.white.opacity(0.20))
-                .clipShape(Capsule())
-                .foregroundStyle(.white)
             }
 
             // KPI 橫列：平均評分 / 優秀人數 / 整體分布
@@ -1230,12 +1236,11 @@ struct SubordinateView: View {
     }
 
     /// 列表顯示分數：潛力與主動性的平均（含被標註加分）。
-    /// ctx 由呼叫端（body）以 lifeStore.makeScoreContext() 算好一次傳入，
+    /// ctx 由呼叫端（body）以 lifeStore.makeScoreContext(year:) 算好一次傳入，
     /// 避免每一列各自重新全量掃描所有部屬的任務/會議/報告與兼任待辦。
+    /// [v25.674] 只算 ctx.year 那一年的
     private func subordinateScore(_ sub: Subordinate, ctx: LifeStore.ScoreContext) -> Int {
-        sub.overallScore(mentionedCount: ctx.mention(sub.id),
-                         sideRoleDone: ctx.sideRoleDone(sub.id),
-                         itemDone: ctx.itemDone(sub.id))
+        ctx.overall(sub)
     }
 
     private func scoreColor(_ score: Int) -> Color {

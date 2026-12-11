@@ -163,17 +163,27 @@ enum OrgHandoffIndex {
     /// [v25.590 轉組織 v1a-1] 部屬 id → 那一筆 id →「E-03 腔體漏率改善 → 陳怡君」（〔不要了〕的：「…（不要了）」）。
     /// 主動性明細「交出去時已逾期 ×1（…）」那一行用（judge §3.3：王小明身上已經沒有 T1 還被扣，要看得懂為什麼）
     static var labels: [UUID: [UUID: String]] = [:]
+    /// [v25.674] 那一筆 id → 原本截止在哪一年（西元；部屬評分照年度算，逾期扣分算在原本截止那一年）。
+    /// dueKey 的年份看起來不是西元（手機設成民國曆時寫成「115-…」）就改看按下去那天
+    static var dueYear: [UUID: Int] = [:]
 
     static func rebuild(_ book: OrgHandoffBook) {
         overdueIds = book.overdueIdsByPerson()
         var out: [UUID: [UUID: String]] = [:]
+        var years: [UUID: Int] = [:]
         for e in book.all where e.wasOverdue != false {
             let t = (e.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let title = t.isEmpty ? "未命名" : t
             let to = (e.toName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             out[e.fromId, default: [:]][e.itemId] = to.isEmpty ? "\(title)（不要了）" : "\(title) → \(to)"
+            if let k = e.dueKey, let y = Int(k.prefix(4)), y >= 1900 {
+                years[e.itemId] = y
+            } else if let at = e.handedAt {
+                years[e.itemId] = ScoreYear.of(at)
+            }
         }
         labels = out
+        dueYear = years
     }
 }
 

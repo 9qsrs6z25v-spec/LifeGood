@@ -2531,16 +2531,12 @@ class LifeStore: ObservableObject {
         }
         // [v25.372] 併入綜合分數：最終分數＝排名分數 × 占比 ＋ 綜合分數 × (1 − 占比)。
         // 三份輸入（被標註／兼任完成／議程項目）各自要掃全庫，所以在迴圈外先算好一次。
+        // [v25.674] 綜合分數用互評那一年的（互評的年度是照手機曆法算的，換成西元年再算分數）
         let share = performanceShare(year: year)
-        let mentions = mentionedCounts()
-        let sideRole = sideRoleTaskCounts()
-        let itemCredits = meetingItemCredits()
+        let sctx = makeScoreContext(year: ScoreYear.gregorian(fromCurrent: year))
         for (personId, var score) in totals {
             if let sub = subordinates.first(where: { $0.id == personId }) {
-                let act = sub.proactivityScore(mentionedCount: mentions[personId] ?? 0,
-                                               sideRoleDone: sideRole[personId]?.done ?? 0,
-                                               itemDone: itemCredits[personId] ?? 0)
-                score.overallScore = (Double(sub.potentialScore) + Double(act)) / 2
+                score.overallScore = (Double(sctx.potential(sub)) + Double(sctx.proactivity(sub))) / 2
                 score.hasOverall = true
             } else {
                 // 已轉出／離職：部屬清單裡沒有這個人，算不出現在的綜合分數
@@ -2848,6 +2844,8 @@ class LifeStore: ObservableObject {
     ///（mentionedCounts 的既有教訓）。打包成一個型別而非兩個平行參數：
     /// 評分因子將來還會增加，每加一個就要動遍所有中間層函式的簽章太脆弱。
     struct ScoreContext {
+        /// [v25.674] 算哪一年的分數（西元；ScoreYear）。下面三份也都只數這一年的
+        var year: Int = ScoreYear.current
         var mentions: [UUID: Int] = [:]
         var sideRoles: [UUID: (done: Int, total: Int)] = [:]
         /// [v25.334] 部屬 id → 名下已完成議程項目數（看項目指派給誰）
@@ -2856,11 +2854,20 @@ class LifeStore: ObservableObject {
         func sideRoleDone(_ id: UUID) -> Int { sideRoles[id]?.done ?? 0 }
         func sideRoleTotal(_ id: UUID) -> Int { sideRoles[id]?.total ?? 0 }
         func itemDone(_ id: UUID) -> Int { itemCredits[id] ?? 0 }
+        /// [v25.674] 這一年的三種分數（部屬列表、人才矩陣、部屬卡片、匯出、績效互評都走這裡，同一個人同一年到處一樣）
+        func potential(_ s: Subordinate) -> Int { s.potentialScore(year: year) }
+        func proactivity(_ s: Subordinate) -> Int {
+            s.proactivityScore(year: year, mentionedCount: mention(s.id), sideRoleDone: sideRoleDone(s.id), itemDone: itemDone(s.id))
+        }
+        func overall(_ s: Subordinate) -> Int {
+            s.overallScore(year: year, mentionedCount: mention(s.id), sideRoleDone: sideRoleDone(s.id), itemDone: itemDone(s.id))
+        }
     }
 
-    func makeScoreContext() -> ScoreContext {
-        ScoreContext(mentions: mentionedCounts(), sideRoles: sideRoleTaskCounts(),
-                     itemCredits: meetingItemCredits())
+    /// [v25.674] 某一年的評分預算（被標註、兼任待辦完成、議程項目完成都只數那一年的）
+    func makeScoreContext(year: Int) -> ScoreContext {
+        ScoreContext(year: year, mentions: mentionedCounts(year: year), sideRoles: sideRoleTaskCounts(year: year),
+                     itemCredits: meetingItemCredits(year: year))
     }
 
     /// [v25.334] 會議議程項目的完成分歸屬（使用者定義）：
@@ -2868,7 +2875,10 @@ class LifeStore: ObservableObject {
     ///（外部名片／組織人員）→ 計給會議掛名的負責人。連到兼任待辦的項目跳過（兼任那邊已計分）。
     /// 指派 id 可能是部屬、組織人員（連結部屬）或名片（經組織人員連結部屬），三種都反查回部屬。
     /// 整批一次算好往下傳，比照 mentionedCounts()／sideRoleTaskCounts()。
-    func meetingItemCredits() -> [UUID: Int] {
+    func meetingItemCredits() -> [UUID: Int] { meetingItemCredits(year: nil) }
+
+    /// [v25.674] year：只數那一年完成的（完成時間；沒有 → 截止日 → 開會那天）；nil＝全部
+    func meetingItemCredits(year: Int?) -> [UUID: Int] {
         let subIds = Set(subordinates.map(\.id))
         var viaOrg: [UUID: UUID] = [:]     // orgPerson id → subordinate id
         var viaCard: [UUID: UUID] = [:]    // businessCard id → subordinate id
@@ -2885,6 +2895,7 @@ class LifeStore: ObservableObject {
         for s in subordinates {
             for m in s.meetings {
                 for item in m.allItems where item.isCompleted && item.sideRoleLink == nil {
+                    if let y = year, !ScoreYear.contains(ScoreYear.itemDate(item, meeting: m), y) { continue }
                     let owners = Set(item.assigneeIds.compactMap(resolve))
                     if owners.isEmpty { out[s.id, default: 0] += 1 }
                     else { for id in owners { out[id, default: 0] += 1 } }
@@ -2955,7 +2966,10 @@ class LifeStore: ObservableObject {
     ///
     /// 只計入 linkedPersonId 有值的成員：手打姓名的外部人員不是部屬，
     /// 不該影響任何人的評分。
-    func sideRoleTaskCounts() -> [UUID: (done: Int, total: Int)] {
+    func sideRoleTaskCounts() -> [UUID: (done: Int, total: Int)] { sideRoleTaskCounts(year: nil) }
+
+    /// [v25.674] year：done 只數那一年完成的（完成時間；沒有 → 截止日；都沒有就不算進任何一年）；total 照舊是全部；nil＝全部
+    func sideRoleTaskCounts(year: Int?) -> [UUID: (done: Int, total: Int)] {
         var out: [UUID: (done: Int, total: Int)] = [:]
         for role in milestones where role.isSideRole {
             let members = role.sideRoleMembers ?? []
@@ -2971,7 +2985,13 @@ class LifeStore: ObservableObject {
                     guard let pid = linkOf[mid] else { continue }
                     var cur = out[pid] ?? (0, 0)
                     cur.total += 1
-                    if t.isCompleted { cur.done += 1 }
+                    if t.isCompleted {
+                        if let y = year {
+                            if let d = ScoreYear.sideRoleDate(t), ScoreYear.contains(d, y) { cur.done += 1 }
+                        } else {
+                            cur.done += 1
+                        }
+                    }
                     out[pid] = cur
                 }
             }

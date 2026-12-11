@@ -565,6 +565,8 @@ struct SubordinateDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     let subordinateId: UUID
+    /// [v25.674] 看哪一年的分數（跟部屬列表、人才矩陣同一個選擇；看板上可以換）
+    @ObservedObject private var scoreYear = ScoreYearStore.shared
     @State private var showEdit = false
     @State private var showPromotion = false   // 升職表單
     @State private var showBirthdayReminder = false   // 生日提醒設定（看板鈴鐺）
@@ -674,12 +676,14 @@ struct SubordinateDetailView: View {
         // 整頁需要用到 5 次（tab 徽章、分數看板 x2、KPI 統計、mentionedSection），
         // 這裡只算一次快取供全部呼叫點共用，避免同一次 render 重複掃描 5 次。
         let mentionedItemsCache = mentionedItems
+        // [v25.674] 這一年的分數（被標註、兼任待辦、議程項目也只數這一年的；跟部屬列表同一套，一個 body 只算一次）
+        let sctx = lifeStore.makeScoreContext(year: scoreYear.year)
         return NavigationStack {
             AnyView(ScrollView {
                 VStack(spacing: 16) {
                     // [v25.593 轉組織 v2] 已轉出：看板上方灰條＋〔回到我的部屬〕（在職的不佔位；OrgMoveCardParts.swift）。要退回這一件：刪這一行
                     SubArchivedBanner(personId: subordinateId, onReturn: askReturnToMine)
-                    AnyView(headerCard(mentionedCount: mentionedItemsCache.count))
+                    AnyView(headerCard(mentionedCount: mentionedItemsCache.count, sctx: sctx))
 
                     // [v25.590 轉組織 v1a-1] 看板下提示列（原人、接手的人；沒事不佔位，judge §4.7）。要退回這一件：刪這一行
                     OrgMoveHintBars(personId: subordinateId, onOpen: openOrgMoveSheet)
@@ -687,7 +691,7 @@ struct SubordinateDetailView: View {
                     // 自訂 Capsule Pill Tab 切換器（matchedGeometryEffect 讓指示器平滑滑動）
                     // [v25.599 職能雷達 v1a-1] 四顆放不下：整段搬到 tabBar（ViewThatFits 三種寬度，judge §4.2）。
                     // 要退回這一件：把 tabBar／tabRow／tabButton／selectTab 的內容搬回這裡、刪這一行
-                    AnyView(tabBar(mentionedCount: mentionedItemsCache.count))
+                    AnyView(tabBar(sctx: sctx))
 
                     if detailTab == .daily {
                         // [v25.590 轉組織 v1a-1] 「從王小明接手（4）・11/2」（還在交接中才有，judge §4.6）。要退回這一件：刪這一行
@@ -874,28 +878,12 @@ struct SubordinateDetailView: View {
 
     // MARK: - 英雄頭部卡片
 
-    /// [v25.334] 這位部屬名下的已完成議程項目數（看項目指派給誰；沒指派才算會議負責人）。
-    /// 別人會議裡指派給他的項目也算，所以必須全量掃一次（比照 mentionedCounts）。
-    private var itemCredit: Int { lifeStore.meetingItemCredits()[subordinateId] ?? 0 }
-
-    /// 這位部屬在兼任職務裡的待辦統計（完成／總數）。
-    /// 只看一個人，直接查自己的即可，不必跑整批 sideRoleTaskCounts()。
-    private var sideRoleStat: (done: Int, total: Int) {
-        var done = 0, total = 0
-        for role in lifeStore.sideRoles {
-            guard let m = role.sideRoleMembers?.first(where: { $0.linkedPersonId == subordinate.id })
-            else { continue }
-            for t in role.sideRoleTasks ?? [] where t.assigneeIds?.contains(m.id) == true {
-                total += 1
-                if t.isCompleted { done += 1 }
-            }
-        }
-        return (done, total)
-    }
+    // [v25.674] 原本的 itemCredit（議程項目完成數）、sideRoleStat（兼任待辦完成數）只給分數用：
+    // 改成 body 算好一次的 sctx（LifeStore.makeScoreContext(year:)，只數那一年的），跟部屬列表、人才矩陣同一套
 
     /// forExport：[v25.588] 匯出改用 SubordinateExportImage 的出圖專用看板，這個參數暫時沒人用
     /// （原本給舊的卡片出圖用：靜態圖跑馬燈捲不動，姓名維持原本的縮字）。
-    private func headerCard(mentionedCount: Int, forExport: Bool = false) -> some View {
+    private func headerCard(mentionedCount: Int, sctx: LifeStore.ScoreContext, forExport: Bool = false) -> some View {
         let initials = String(subordinate.name.prefix(2))
         // 一次計算所有類型計數，避免 KPI 橫列 5 個 statBadge 各自 O(n) 掃描 records
         let recordCounts = subordinate.records.reduce(into: [SubordinateRecordType: Int]()) { $0[$1.type, default: 0] += 1 }
@@ -1008,21 +996,27 @@ struct SubordinateDetailView: View {
             }
 
             // 分數看板：主動性 / 潛力性 / 綜合
+            // [v25.674] 只算 sctx.year 那一年（每年 1/1 重新算）；右上「評分 2026 年 ▾」可以換年
+            HStack {
+                Spacer(minLength: 0)
+                ScoreYearMenu(years: ScoreYear.years(in: [subordinate]), onHero: true)
+            }
+            .padding(.top, 12)
             HStack(spacing: 0) {
-                HeroKpiCell(label: "主動性", value: "\(subordinate.proactivityScore(mentionedCount: mentionedCount, sideRoleDone: sideRoleStat.done, itemDone: itemCredit))",
+                HeroKpiCell(label: "主動性", value: "\(sctx.proactivity(subordinate))",
                             icon: "bolt.fill")
                 HeroKpiDivider()
-                HeroKpiCell(label: "潛力性", value: "\(subordinate.potentialScore)",
+                HeroKpiCell(label: "潛力性", value: "\(sctx.potential(subordinate))",
                             icon: "arrow.up.right.circle.fill")
                 HeroKpiDivider()
-                HeroKpiCell(label: "綜合", value: "\(subordinate.overallScore(mentionedCount: mentionedCount, sideRoleDone: sideRoleStat.done, itemDone: itemCredit))",
+                HeroKpiCell(label: "綜合", value: "\(sctx.overall(subordinate))",
                             icon: "star.fill")
             }
             .padding(.vertical, 10)
             .background(.white.opacity(0.12))
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.18), lineWidth: 0.75))
-            .padding(.top, 14)
+            .padding(.top, 6)
 
             // 分隔線
             Rectangle()
@@ -2394,10 +2388,11 @@ struct SubordinateDetailView: View {
 
     /// Tab 徽章數字：主動性/潛力性顯示分數，執掌顯示設備台數
     /// [v25.599 職能雷達 v1a-1] 改回傳 Int?：〔職能〕沒有徽章（nil）。要退回這一件：改回 Int、刪 .skill 那一行
-    private func tabBadgeValue(_ tab: DetailTab, mentionedCount: Int) -> Int? {
+    /// [v25.674] 分數是 sctx.year 那一年的（同看板）
+    private func tabBadgeValue(_ tab: DetailTab, sctx: LifeStore.ScoreContext) -> Int? {
         switch tab {
-        case .daily: return subordinate.proactivityScore(mentionedCount: mentionedCount, sideRoleDone: sideRoleStat.done, itemDone: itemCredit)
-        case .rating: return subordinate.potentialScore
+        case .daily: return sctx.proactivity(subordinate)
+        case .rating: return sctx.potential(subordinate)
         case .skill: return nil
         case .duty:   // [v25.643] 只算使用中的機台（同執掌分頁標題）
             let retired = lifeStore.retiredEquipmentIds
@@ -2412,13 +2407,13 @@ struct SubordinateDetailView: View {
     /// ③ iconOnly：選中那顆圖示＋字＋徽章、其他只剩圖示（SE、字放大）
     private enum TabBarMode: String { case full, compact, iconOnly }
 
-    private func tabBar(mentionedCount: Int) -> some View {
+    private func tabBar(sctx: LifeStore.ScoreContext) -> some View {
         ViewThatFits(in: .horizontal) {
             if horizontalSizeClass == .regular {
-                tabRow(.full, mentionedCount: mentionedCount)
+                tabRow(.full, sctx: sctx)
             }
-            tabRow(.compact, mentionedCount: mentionedCount)
-            tabRow(.iconOnly, mentionedCount: mentionedCount)
+            tabRow(.compact, sctx: sctx)
+            tabRow(.iconOnly, sctx: sctx)
         }
         .padding(4)
         .background(Color(.tertiarySystemFill))
@@ -2436,10 +2431,10 @@ struct SubordinateDetailView: View {
         }
     }
 
-    private func tabRow(_ mode: TabBarMode, mentionedCount: Int) -> some View {
+    private func tabRow(_ mode: TabBarMode, sctx: LifeStore.ScoreContext) -> some View {
         HStack(spacing: 0) {
             ForEach(DetailTab.allCases, id: \.self) { tab in
-                tabButton(tab, mode: mode, badge: tabBadgeValue(tab, mentionedCount: mentionedCount))
+                tabButton(tab, mode: mode, badge: tabBadgeValue(tab, sctx: sctx))
             }
         }
     }
@@ -5907,18 +5902,23 @@ extension LifeStore {
 
     /// 一次掃描所有部屬的任務/會議/報告，統計每個人被 @ 標註到的「項目數」。
     /// 同一項目同一人只計一次。用於主動性加分與看板「被標註」計數。
-    func mentionedCounts() -> [UUID: Int] {
+    func mentionedCounts() -> [UUID: Int] { mentionedCounts(year: nil) }
+
+    /// [v25.674] year：只數那一年的項目（任務、報告看完成時間〔沒有 → 截止日 → 建立／報告日〕、會議看那一年有沒有開）；nil＝全部
+    func mentionedCounts(year: Int?) -> [UUID: Int] {
         // 人員清單只排序一次，往下傳給每筆任務/會議/報告的 mentionedIDs，
         // 避免同一份清單在巢狀迴圈中被重複 filter + sort。
         let sortedPeople = MentionText.sortedByNameLengthDescending(mentionPeople())
         var counts: [UUID: Int] = [:]
         for s in subordinates {
             for t in s.tasks {
+                if let y = year, !ScoreYear.contains(ScoreYear.taskDate(t), y) { continue }
                 let ids = MentionText.mentionedIDs(in: t.content, sortedPeople: sortedPeople)
                     .union(MentionText.mentionedIDs(in: t.note, sortedPeople: sortedPeople))
                 for id in ids { counts[id, default: 0] += 1 }
             }
             for m in s.meetings {
+                if let y = year, !m.heldIn(year: y) { continue }
                 var ids = MentionText.mentionedIDs(in: m.note, sortedPeople: sortedPeople)
                 for item in m.allItems {
                     ids.formUnion(MentionText.mentionedIDs(in: item.content, sortedPeople: sortedPeople))
@@ -5927,6 +5927,7 @@ extension LifeStore {
                 for id in ids { counts[id, default: 0] += 1 }
             }
             for r in s.weeklyReports {
+                if let y = year, !ScoreYear.contains(ScoreYear.reportDate(r), y) { continue }
                 for id in MentionText.mentionedIDs(in: r.note, sortedPeople: sortedPeople) { counts[id, default: 0] += 1 }
             }
         }

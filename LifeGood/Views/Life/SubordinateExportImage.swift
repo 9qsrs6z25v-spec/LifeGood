@@ -873,12 +873,12 @@ struct SubExportBoardView: View {
         }
     }
 
-    /// 分數三格（至今累計，不跟期間）＋右上小字
+    /// 分數三格（[v25.674] 那一年的分數，不跟期間）＋右上小字「2026 年」
     private var scoreBox: some View {
         VStack(spacing: 2) {
             HStack {
                 Spacer(minLength: 0)
-                Text("至今累計")
+                Text(String(m.snapshot.scoreYear) + " 年")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.7))
             }

@@ -13,6 +13,10 @@ struct ChangelogEntry: Identifiable {
 /// 慣例：**每次改版在最上面新增一筆**（新到舊）。
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "25.674", build: 1427, date: "2026/12/11", notes: [
+            "【調整】**部屬的分數照年度算**：潛力、主動性、綜合每年 1/1 從基礎分重新開始，去年的 MO、缺失不會帶到新的一年。",
+            "【新增】部屬列表、部屬卡片、人才矩陣點〔評分 2026 年〕可以切回去看以前年度的分數，紀錄都還在。",
+        ]),
         ChangelogEntry(version: "25.673", build: 1426, date: "2026/12/11", notes: [
             "【新增】**KTV 可以選歌**：大螢幕前先選一首，六首小鎮原創短曲，寫著快慢和大約幾秒；唱完〔再唱一首〕會停在下一首。",
             "【新增】唱歌多了伴奏：前奏數拍子、每小節的低音和拍子（聲音打開才聽得到）。",

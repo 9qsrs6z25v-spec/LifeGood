@@ -566,8 +566,9 @@ struct SubExportSnapshot {
     var seniority: String? = nil
     /// 「3/14・雙魚座」（只有月日；年份永遠不放）
     var birthdayText: String? = nil
-    /// 至今累計（不跟期間）
+    /// [v25.674] scoreYear 那一年的分數（評分照年度算；不跟匯出的期間）
     var scores: (proactivity: Int, potential: Int, overall: Int) = (0, 0, 0)
+    var scoreYear: Int = ScoreYear.current
     var tasks: [SubordinateTask] = []
     var meetings: [SubordinateMeeting] = []
     var reports: [WeeklyReport] = []
@@ -654,18 +655,10 @@ struct SubExportSnapshot {
             snap.birthdayText = "\(c.month ?? 1)/\(c.day ?? 1)・\(zodiacSign(for: bd))"
         }
 
-        // 分數：同卡片看板（至今累計）
-        var sideRoleDone = 0
-        for role in store.sideRoles {
-            guard let member = role.sideRoleMembers?.first(where: { $0.linkedPersonId == subordinateId }) else { continue }
-            for t in role.sideRoleTasks ?? [] where t.isCompleted && t.assigneeIds?.contains(member.id) == true {
-                sideRoleDone += 1
-            }
-        }
-        let itemDone = store.meetingItemCredits()[subordinateId] ?? 0
-        let proactivity = sub.proactivityScore(mentionedCount: mentioned.count, sideRoleDone: sideRoleDone, itemDone: itemDone)
-        let overall = sub.overallScore(mentionedCount: mentioned.count, sideRoleDone: sideRoleDone, itemDone: itemDone)
-        snap.scores = (proactivity, sub.potentialScore, overall)
+        // 分數：同卡片看板（[v25.674] 現在看的那一年；ScoreYearStore）
+        let sctx = store.makeScoreContext(year: ScoreYearStore.shared.year)
+        snap.scores = (sctx.proactivity(sub), sctx.potential(sub), sctx.overall(sub))
+        snap.scoreYear = sctx.year
 
         snap.tasks = sub.tasks
         snap.meetings = sub.meetings
@@ -1767,7 +1760,7 @@ enum SubExportComposer {
         }
         if o.boardBirthday, let bd = s.birthdayText { L.append("🎂 生日：" + bd) }
         if o.boardScores {
-            L.append("📊 主動性 \(s.scores.proactivity)｜潛力性 \(s.scores.potential)｜綜合 \(s.scores.overall)（至今累計，不跟期間）")
+            L.append("📊 主動性 \(s.scores.proactivity)｜潛力性 \(s.scores.potential)｜綜合 \(s.scores.overall)（\(String(s.scoreYear)) 年的分數，不跟期間）")
         }
         let cells = m.boardCells
         if !cells.isEmpty {
