@@ -46,15 +46,18 @@ const GAP = { ballpin: 0.05, pin: 0.03, down: 0.04, pit: 0.1, pinpit: 0.1, click
   // S2 每一種聲音畫進離線 AudioContext（跟遊戲裡同一條總線、同一套滾動聲）：聽得到、不破音、很快收掉；滾動聲一直響到收掉為止
   const rendered = {};
   // 唱歌的旋律、低音要帶音高（note：[音高, 長度]；bass：音高）；其他的 k 是種類
-  const KARG = { note: [[392, 0.25]], bass: [98] };
+  const KARG = { note: [[392, 0.25]], bass: [98], chime: [null, 'call'] };
   for (const n of s0.names.concat(['roll'])) {
     const kinds = n === 'crack' ? ['homer', 'hit', 'grounder', 'foul'] : n === 'roll' ? [null, 'gut'] : KARG[n] || [null];
     for (const k of kinds) rendered[n + (k && typeof k === 'string' ? ':' + k : '')] = await page.evaluate(([n, k]) => brickTown.sfxRender(n, 1, k), [n, k]);
   }
   // [12/12] 稅務叫號的「叮咚」是門鈴：每隔幾秒才一聲，尾音留長一點（0.4～1.0 秒）；其他打擊類的照舊要短（≤ 0.4 秒，不然很密的時候會疊在一起）
-  const bad2 = Object.entries(rendered).filter(([n, r]) => !r || r.peak < 0.03 || r.peak > 0.5 || r.rms < 0.001 ||
-    (n.startsWith('roll') ? (r.dur < 0.55 || r.dur > 1.0) : n === 'chime' ? (r.dur < 0.4 || r.dur > 1.0) : (r.dur < 0.02 || r.dur > 0.4)));
-  L.check('S2 every recipe renders through the real bus: audible (≥ 0.03), well below clipping (≤ 0.5), short (≤ 0.4 s; the queue chime 0.4–1.0 s); roll lasts while rolling then fades', s0.names.length >= 18 && s0.names.includes('chime') && bad2.length === 0, { names: s0.names.length, bad2 });
+  //     叮咚在 2 秒的窗裡量（r.win）：聲音拖到窗的尾巴＝被切掉、量不準，也算錯；叮咚要輕（≤ 0.2，每隔幾秒一聲）
+  const bad2 = Object.entries(rendered).filter(([n, r]) => !r || r.peak < 0.03 || r.peak > 0.5 || r.rms < 0.001 || (r.win && r.dur > r.win - 0.05) ||
+    (n.startsWith('roll') ? (r.dur < 0.55 || r.dur > 1.0) : n.startsWith('chime') ? (r.dur < 0.4 || r.dur > 1.3 || r.peak > 0.2) : (r.dur < 0.02 || r.dur > 0.4)));
+  L.check('S2 every recipe renders through the real bus: audible (≥ 0.03), well below clipping (≤ 0.5), short (≤ 0.4 s; the queue chime 0.4–1.3 s and soft ≤ 0.2, call variant too); roll lasts while rolling then fades',
+    s0.names.length >= 18 && s0.names.includes('chime') && rendered.chime && rendered['chime:call'] && rendered['chime:call'].dur > rendered.chime.dur && bad2.length === 0,
+    { names: s0.names.length, bad2, chime: rendered.chime, call: rendered['chime:call'] });
   const quiet = await page.evaluate(() => brickTown.sfxRender('pin', 0.2)), loud = await page.evaluate(() => brickTown.sfxRender('pin', 1));
   const homer = rendered['crack:homer'], pin = rendered.pin;
   L.check('S2b strength matters (a soft pin knock is quieter), and the home-run crack is the loudest hit', quiet.peak < loud.peak * 0.5 && homer.peak > rendered['crack:foul'].peak && homer.peak > pin.peak, { quiet: quiet.peak, loud: loud.peak, homer: homer.peak, foul: rendered['crack:foul'].peak });

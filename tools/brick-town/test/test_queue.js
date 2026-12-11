@@ -1,4 +1,4 @@
-// [12/12] 稅務叫號：北牆的叫號燈一號一號往上跳（平常 9 秒、手上有號碼時 3 秒）；門口左邊的抽號碼機可以抽一張（前面還有 3～5 位），叫到會提醒；
+// [12/12] 稅務叫號：北牆的叫號燈（四位數）一號一號往上跳（平常 9 秒、手上有號碼時 3 秒）；門口左邊的抽號碼機可以抽一張（前面還有 3～5 位），叫到會提醒，到櫃台按一下辦好；
 // 開著對話框時不跳；走出去就丟掉（不存）。工作室多了畫架下的防塵布、筆刷桶、草稿板、靠在南牆的三幅畫
 // node test/test_queue.js（MAC=1 跑電腦版的檔）
 const L = require('../test_lib.js');
@@ -26,15 +26,16 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   await page.evaluate(() => brickTown.previewInside({ cat: 'tax', size: 1, name: '稅務小站', id: 'tax-a' }) && brickTown.insideFreeze(true));
   q = await inside();
   texts.push(q1 && q1.text);
-  L.check('Q1 tax office: queue sign reads 請 0xxx 號 (start depends on the shop), ticket machine spot, feature queue',
-    !!q1 && /^請 0\d{3} 號$/.test(q1.text) && q1.now >= 100 && q1.now < 180 && q.queue.now === start && other && other.now !== undefined && Array.isArray(q.ticket) && q.features.includes('queue') && q.signs.includes(q1.text),
+  L.check('Q1 tax office: queue sign shows four digits 0xxx (start depends on the shop), 抽號碼 label on the machine, ticket spot, feature queue',
+    !!q1 && /^0\d{3}$/.test(q1.text) && q1.now >= 100 && q1.now < 180 && q.queue.now === start && other && other.now !== start && Array.isArray(q.ticket) && q.features.includes('queue') && q.signs.includes(q1.text) &&
+    q.signs.filter(x => x === '抽號碼').length === 2,
     { q1, other, ticket: q.ticket, features: q.features });
 
   // Q2 平常 9 秒跳一號：8.5 秒還沒、9.5 秒跳了（叫號燈的字跟著換）
   await page.evaluate(() => brickTown.setSound(false));
   const a = await sim(8.5), b2 = await sim(1.0);
   texts.push(b2.queue.text);
-  L.check('Q2 the number goes up by one every 9 s (sign text follows)', a.queue.now === start && b2.queue.now === start + 1 && b2.queue.text === '請 ' + String(start + 1).padStart(4, '0') + ' 號', { a: a.queue, b: b2.queue });
+  L.check('Q2 the number goes up by one every 9 s (sign text follows)', a.queue.now === start && b2.queue.now === start + 1 && b2.queue.text === String(start + 1).padStart(4, '0'), { a: a.queue, b: b2.queue });
 
   // Q3 聲音打開：每跳一號「叮咚」一聲；聲音關著：照樣跳、不出聲
   await page.evaluate(() => brickTown.setSound(true));
@@ -45,10 +46,23 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   const c1 = await page.evaluate(() => brickTown.sfxInfo().count);
   const q3 = await sim(9.1);
   const c2 = await page.evaluate(() => brickTown.sfxInfo().count);
-  const chimes = s1.log.filter(x => x.n === 'chime').length;
-  L.check('Q3 sound on: one 叮咚 (chime) per number; sound off: still counts up, no sound', s1.count === c0 + 1 && chimes >= 1 && s1.names.includes('chime') && q3.queue.now === start + 3 && c2 === c1, { c0, c1, c2, count: s1.count, chimes, now: q3.queue.now });
+  const chimes = s1.log.filter(x => x.n === 'chime');
+  L.check('Q3 sound on: one soft 叮咚 (chime, 0.3) per number without a ticket; sound off: still counts up, no sound',
+    s1.count === c0 + 1 && chimes.length >= 1 && chimes[chimes.length - 1].v === 0.3 && !chimes[chimes.length - 1].k && s1.names.includes('chime') && q3.queue.now === start + 3 && c2 === c1,
+    { c0, c1, c2, count: s1.count, chimes, now: q3.queue.now });
+
+  // Q4a 從抽號碼機的東、北、西三面靠過去都有「抽號碼」；門口（西半邊）照舊是「走出店外」
+  const faces = await page.evaluate(() => {
+    const I = brickTown.inside(), hd = I.d / 2, tx = I.ticket[0] - 0.62, tz = I.ticket[1], out = {};
+    const at = (k, x, z) => { brickTown.goInside([x, z]); const p = brickTown.getPlayer(); out[k] = { p: document.getElementById('prompt').textContent, x: +p.x.toFixed(2), z: +p.z.toFixed(2) }; };
+    at('east', tx + 0.21 + 0.4, tz); at('north', tx, tz - 0.18 - 0.4); at('west', tx - 0.21 - 0.4, tz); at('door', -0.65, hd - 0.45); at('door2', -0.75, hd - 0.6);
+    return out;
+  });
+  L.check('Q4a 抽號碼 from the east, north and west faces; the west half of the doorway still says 走出店外',
+    faces.east.p.includes('抽號碼') && faces.north.p.includes('抽號碼') && faces.west.p.includes('抽號碼') && faces.door.p.includes('走出店外') && faces.door2.p.includes('走出店外'), faces);
 
   // Q4 站到抽號碼機前面：提示寫抽號碼；按空白鍵 → 抽到「0xxx 號」，前面還有 3～5 位；再按一次只說一次號碼，不會再抽
+  await page.evaluate(() => brickTown.setSound(true));
   await page.evaluate(() => brickTown.goInside('ticket'));
   await page.click('canvas');
   const p4 = await prompt();
@@ -71,14 +85,30 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   // Q5 手上有號碼時 3 秒跳一號；叫到時提醒「輪到 0xxx 號了・請到櫃台」，號碼收回去
   await page.evaluate(() => { for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); });
   const n0 = (await inside()).queue.now;
-  const f1 = await sim(3.1);
+  const f0 = await sim(2.9), f1 = await sim(0.2);
   let called = null, tCalled = 0;
   for (let k = 0; k < 40 && !called; k++) { const r = await sim(0.5); tCalled += 0.5; if (r.queue.called != null) called = r.queue; }
   const t5 = await toasts();
+  const log5 = await page.evaluate(() => brickTown.sfxInfo().log.filter(x => x.n === 'chime'));
   texts.push(...t5);
-  L.check('Q5 with a ticket the number moves every 3 s; when it is yours: 輪到 0xxx 號了・請到櫃台, ticket cleared',
-    f1.queue.now === n0 + 1 && called && called.called === mine && called.mine == null && called.now === mine && t5.some(x => x.includes('輪到 ' + String(mine).padStart(4, '0') + ' 號了') && x.includes('請到櫃台')),
-    { n0, f1: f1.queue, called, tCalled, t5 });
+  L.check('Q5 with a ticket the number moves every 3 s (0.8 chime); when it is yours: 叮咚叮 (call) + 輪到 0xxx 號了・請到櫃台, ticket cleared',
+    f0.queue.now === n0 && f1.queue.now === n0 + 1 && called && called.called === mine && called.mine == null && called.now === mine &&
+    t5.some(x => x.includes('輪到 ' + String(mine).padStart(4, '0') + ' 號了') && x.includes('請到櫃台')) &&
+    log5.some(x => x.v === 0.8 && !x.k) && log5[log5.length - 1].k === 'call',
+    { n0, f0: f0.queue.now, f1: f1.queue, called, tCalled, t5, log5: log5.slice(-4) });
+
+  // Q5b 叫到之後到櫃台：提示「到櫃台辦事（0xxx 號）」；按一下「0xxx 號辦好了」；之後櫃台回到平常的樣子
+  await page.evaluate(() => { for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); });
+  await page.evaluate(() => brickTown.goInside('counter'));
+  const p5b = await prompt();
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(100);
+  const t5b = await toasts(), q5b = (await inside()).queue, p5c = await prompt();
+  texts.push(p5b, ...t5b);
+  L.check('Q5b after being called the counter says 到櫃台辦事（0xxx 號）; Space → 0xxx 號辦好了; then the counter is back to normal',
+    p5b.includes('到櫃台辦事（' + String(mine).padStart(4, '0') + ' 號）') && t5b.some(x => x.includes(String(mine).padStart(4, '0') + ' 號辦好了')) && q5b.called == null && !p5c.includes('辦事'),
+    { p5b, t5b, q5b, p5c });
+  await page.evaluate(() => brickTown.setSound(false));
 
   // Q6 開著對話框（地圖）的時候不跳
   const before6 = (await inside()).queue.now;
@@ -119,16 +149,17 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   for (const size of [1, 2, 3]) {
     await page.evaluate(s => brickTown.previewInside({ cat: 'other', size: s, name: '小工作室' }), size);
     const r = await inside();
+    const west = await page.evaluate(() => { const S = brickTown.debugInsideCols(), hw = S.room.w / 2; return S.cols.some(c => Math.abs(c.minx + hw) < 1e-6 && Math.abs(c.maxx - (-hw + 0.3)) < 1e-6 && c.minz > 1.5); });
     const okC = await page.evaluate(() => brickTown.goInside('counter'));
     const pc = await prompt();
-    studio.push({ size, feats: r.features, okC, pc });
+    studio.push({ size, feats: r.features, okC, pc, west });
     if (size === 2) {
       await page.evaluate(() => brickTown.goInside('entry'));
       await page.waitForTimeout(200);
       await page.screenshot({ path: SHOT('studio_props') });
     }
   }
-  L.check('Q9 workshop has the new props (studioProps) at all sizes and the counter is still there', studio.every(x => x.feats.includes('studioProps') && x.feats.includes('workbench') && x.okC && x.pc.includes('櫃台')), studio);
+  L.check('Q9 workshop has the new props (studioProps; canvases against the west wall south of the bench) at all sizes and the counter is still there', studio.every(x => x.feats.includes('studioProps') && x.feats.includes('workbench') && x.west && x.okC && x.pc.includes('櫃台')), studio);
 
   // 截圖：稅務的叫號燈、抽號碼機
   await page.evaluate(() => brickTown.previewInside({ cat: 'tax', size: 2, name: '稅務小站', id: 'tax-a' }));
@@ -139,6 +170,18 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   const pe = errors.filter(e => !/fonts\.(googleapis|gstatic)|Failed to load resource/.test(e));
   const bad = BANNED.filter(w => texts.join('\n').includes(w));
   L.check('Q10 no page errors, no banned words', pe.length === 0 && bad.length === 0, { pe, bad, texts });
+  await ctx.close();
+
+  // Q12 真的時間（不快轉、不停住）、而且打開「減少動態效果」：抽了號碼之後號碼自己會跳（叫號燈不算動畫）
+  ({ ctx, page, errors } = await L.open(b, url, { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }));
+  await L.closeIntro(page);
+  await page.evaluate(() => { brickTown.previewInside({ cat: 'tax', size: 1, name: '稅務小站', id: 'tax-a' }); brickTown.goInside('ticket'); });
+  await page.click('canvas');
+  await page.keyboard.press('Space');
+  const n12 = await page.evaluate(() => brickTown.inside().queue.now);
+  const moved = await page.waitForFunction(n => brickTown.inside().queue.now > n, n12, { timeout: 20000 }).then(() => true, () => false);
+  const rm12 = await page.evaluate(() => document.documentElement.classList.contains('reduce-motion'));
+  L.check('Q12 with reduce-motion on and the real clock, the number moves by itself', moved && rm12, { moved, rm12, n12 });
   await ctx.close();
 
   // Q11 手機：站到抽號碼機前面，右下按鈕寫「抽號碼」，點一下抽到

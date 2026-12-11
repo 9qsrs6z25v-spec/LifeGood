@@ -252,8 +252,12 @@ const SFX = {
   kick: (X, t) => { sfxTone(X, t, { f: 120, f2: 48, dur: 0.13, gain: 0.2 }); },
   hat: (X, t, v) => { sfxNoiseHit(X, t, { type: 'highpass', f: 7000, q: 0.7, dur: 0.03, gain: 0.1 * v }); },
   net: (X, t, v) => { sfxNoiseHit(X, t, { f: 620, q: 0.7, dur: 0.13, gain: 0.45 * v, att: 0.01 }); },
-  // [12/12] 稅務叫號：輕輕的「叮咚」（高音、再低一點的音）
-  chime: (X, t, v) => { sfxTone(X, t, { f: 1047, dur: 0.55, gain: 0.16 * v, att: 0.01 }); sfxTone(X, t + 0.3, { f: 784, dur: 0.8, gain: 0.16 * v, att: 0.01 }); },
+  // [12/12] 稅務叫號：輕輕的「叮咚」（高音、再低一點的音）；叫到你（k＝call）是「叮咚叮」三聲
+  chime: (X, t, v, k) => {
+    sfxTone(X, t, { f: 1047, dur: 0.5, gain: 0.16 * v, att: 0.01 });
+    sfxTone(X, t + 0.28, { f: 784, dur: k === 'call' ? 0.45 : 0.8, gain: 0.16 * v, att: 0.01 });
+    if (k === 'call') sfxTone(X, t + 0.56, { f: 1047, dur: 0.6, gain: 0.16 * v, att: 0.01 });
+  },
 };
 // 播一個聲音（聲音關著、快轉測試中都不播）。v 0～1；k 種類（例：打擊的 homer）；delay 晚幾秒（很密的時候排到下一個空檔）
 function sfx(name, v, k, delay) {
@@ -311,7 +315,8 @@ function sfxStopLoops() { sfxRoll(0); }
 async function sfxRender(name, v, k) {
   const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   if (!OAC) return null;
-  const roll = name === 'roll', sec = roll ? 1.2 : 0.8, ctx = new OAC(1, Math.floor(44100 * sec), 44100);
+  // 叫號的叮咚比較長：給 2 秒的窗（回傳 win，測試看有沒有被窗切掉）
+  const roll = name === 'roll', sec = roll ? 1.2 : name === 'chime' ? 2.0 : 0.8, ctx = new OAC(1, Math.floor(44100 * sec), 44100);
   const X = { ctx, out: sfxMakeBus(ctx, ctx.destination), noise: sfxNoiseBuf(ctx), seq: 1 };
   if (roll) {
     // 球道上滾 0.6 秒（level v）再收掉：用遊戲裡同一套（sfxRollNodes／Set／Stop）
@@ -325,7 +330,7 @@ async function sfxRender(name, v, k) {
   const buf = await ctx.startRendering(), d = buf.getChannelData(0);
   let peak = 0, sum = 0, last = 0;
   for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; sum += a * a; if (a > 0.003) last = i; }
-  return { peak, rms: Math.sqrt(sum / d.length), dur: last / 44100 };
+  return { peak, rms: Math.sqrt(sum / d.length), dur: last / 44100, win: sec };
 }
 
 // ---------------- 對話框 ----------------

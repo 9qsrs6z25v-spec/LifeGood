@@ -241,12 +241,13 @@ function makeInThemes() { return {
         ibw(P, 'N', sbx + px, py, -hd + 0.11, 0.3, 0.22, 0.02, TL.white, 0xFFFFFF);
         ibw(P, 'N', sbx + px, py + 0.05, -hd + 0.125, 0.16, 0.1, 0.01, TL.paint, c);
       }
-      const cvx = -(hw - 1.3);
-      for (const [dz, w, hh, dx, c] of [[0.09, 0.8, 1.0, 0, IN_COLORS[4]], [0.16, 0.65, 0.8, 0.05, IN_COLORS[1]], [0.23, 0.5, 0.6, -0.05, IN_COLORS[3]]]) {
-        ib(P, cvx + dx, 0, hd - dz, w, hh, 0.04, TL.plank, 0xD9BF94);
-        ib(P, cvx + dx, 0.08, hd - dz - 0.025, w - 0.12, hh - 0.16, 0.01, TL.paint, c);
+      // 三幅畫靠在西牆（工作台南邊）、畫面朝東：預設鏡頭從南邊看得到畫的那一面
+      const cvz = Math.max(2.1, hd - 1.0);
+      for (const [dx, w, hh, dz, c] of [[0.09, 0.8, 1.0, 0, IN_COLORS[4]], [0.16, 0.65, 0.8, 0.05, IN_COLORS[1]], [0.23, 0.5, 0.6, -0.05, IN_COLORS[3]]]) {
+        ib(P, -hw + dx, 0, cvz + dz, 0.04, hh, w, TL.plank, 0xD9BF94);
+        ib(P, -hw + dx + 0.025, 0.08, cvz + dz, 0.01, hh - 0.16, w - 0.12, TL.paint, c);
       }
-      P.cols.push({ minx: cvx - 0.45, maxx: cvx + 0.45, minz: hd - 0.3, maxz: hd });
+      P.cols.push({ minx: -hw, maxx: -hw + 0.3, minz: cvz - 0.45, maxz: cvz + 0.45 });
       P.feats.add('workbench');
       P.feats.add('studioProps');
     } },
@@ -322,7 +323,8 @@ function makeInThemes() { return {
     furnish(P, R) {
       const hw = R.w / 2, hd = R.d / 2, x = sideX(R);
       // 叫號燈（北牆左邊）。[12/12] 號碼會一號一號往上跳（insideLive）；門口左邊的抽號碼機可以抽一張，叫到會提醒
-      P.signs.push({ side: 'N', text: '請稍候', bg: '#2B2F3A', w: 1.3, h: 0.5, x: -(hw - 1.1), y: 2.1, z: -hd + 0.04, ry: 0, role: 'queue' });
+      // [12/12 審查] 只寫四位數、牌子放大（1.4×0.75）：手機上第三人稱也看得清楚號碼（放在店名招牌左邊，三種大小都不碰到）
+      P.signs.push({ side: 'N', text: '請稍候', bg: '#2B2F3A', w: 1.4, h: 0.75, x: -(hw - 1.1), y: 2.1, z: -hd + 0.04, ry: 0, role: 'queue' });
       for (const sx of [-1, 1]) for (const z of spread(R.size, -hd + 2.6, hd - 1.4)) for (let k = 0; k < 3; k++) inChair(P, sx * x - 0.55 + k * 0.55, z, 'N', 0x8A94A6);
       ib(P, hw - 0.45, 0, hd - 0.9, 0.5, 1.3, 0.8, TL.plank, 0xC8CDD6, true);
       for (let k = 0; k < 3; k++) ib(P, hw - 0.71, 0.4 + k * 0.3, hd - 0.9, 0.02, 0.22, 0.6, TL.white, IN_COLORS[k]);
@@ -333,6 +335,8 @@ function makeInThemes() { return {
       ib(P, tx + 0.22, 0.85, tz, 0.02, 0.26, 0.26, TL.paint, 0x8EC5F0);
       ib(P, tx + 0.22, 0.55, tz, 0.02, 0.04, 0.18, TL.paint, 0x2B2F3A);
       P.ticket = { x: tx, z: tz, spot: [tx + 0.62, tz] };   // 站在螢幕前面（走道那邊）抽號碼
+      // 機器上面一塊「抽號碼」小牌子（南北兩面都有：進門回頭、從等候椅那邊都看得到）
+      for (const [dz, ry] of [[0.006, 0], [-0.006, Math.PI]]) P.signs.push({ side: null, text: '抽號碼', bg: '#6E7890', w: 0.46, h: 0.2, x: tx, y: 1.43, z: tz + dz, ry, role: 'ticket' });
       P.feats.add('queue');
       const nx = hw - 1.2;
       inBoard(P, 'N', nx, 1.15, 1.2, 0.85, 0x8A6A45, 0xD9BF94);
@@ -624,7 +628,7 @@ function leaveShop(quiet) {
 // GAP：平常幾秒跳一號；FAST：手上有號碼時；前面還有 3～5 位。聲音打開時每跳一號「叮咚」一聲。開著對話框時不跳
 const QUEUE = { GAP: 9, FAST: 3, AHEAD: 3 };
 const queuePad = n => String(n).padStart(4, '0');
-const queueText = n => '請 ' + queuePad(n) + ' 號';
+const queueText = n => queuePad(n);   // 叫號燈只寫四位數（字才夠大）
 function queueStart(id) {
   let h = 0;
   for (const ch of String(id || '')) h = (h * 31 + ch.codePointAt(0)) >>> 0;
@@ -638,12 +642,13 @@ function insideLive(dt, force) {
   if (Q.t < (Q.mine != null ? QUEUE.FAST : QUEUE.GAP)) return;
   Q.t = 0; Q.now++;
   setSignText(Q.sign, queueText(Q.now));
-  sfx('chime', 0.8);
   if (Q.mine != null && Q.now >= Q.mine) {
+    // 叫到你：三聲的「叮咚叮」（跟平常的不一樣）；到櫃台按一下才算辦好（Q.called）
+    sfx('chime', 1, 'call');
     toast('輪到 ' + queuePad(Q.mine) + ' 號了', '請到櫃台');
     Q.called = Q.mine; Q.mine = null;
     lastPromptKey = '#';
-  }
+  } else sfx('chime', Q.mine != null ? 0.8 : 0.3);   // 沒抽號碼時小聲一點（站久了不吵）
 }
 // 抽號碼機：沒有號碼就抽一張（前面還有 3～5 位）；已經有了就再說一次是幾號
 function insideTakeTicket() {
@@ -678,6 +683,9 @@ function insideTarget() {
   const S = inShop, pre = isTouch ? '點右下按鈕' : '按空白鍵';
   const dEx = Math.hypot(player.x - S.exit[0], player.z - S.exit[1]);
   const dCo = S.counter ? Math.hypot(player.x - S.counter.spot[0], player.z - S.counter.spot[1]) : 99;
+  // [12/12] 稅務叫到你的號碼之後：櫃台先辦事（按一下就辦好），再按才是店家卡
+  if (dCo < 1.1 && dCo <= dEx && S.queue && S.queue.called != null)
+    return { kind: 'counter', id: S.id + '#counter#q' + S.queue.called, label: '櫃台', prompt: pre + '到櫃台辦事（' + queuePad(S.queue.called) + ' 號）', action: '辦事' };
   if (dCo < 1.1 && dCo <= dEx) return { kind: 'counter', id: S.id + '#counter', label: '櫃台', prompt: pre + (S.preview ? '看看櫃台' : '在櫃台打開店家卡（改名、擴大營業）'), action: '櫃台' };
   // [段 3] 小遊戲：球道前面（犯規線附近）、本壘板旁邊
   for (const L of S.lanes) if (Math.abs(player.x - L.x) < 0.62 && player.z > L.z1 - 1.3 && player.z < L.z1 + 0.6)
@@ -688,10 +696,10 @@ function insideTarget() {
     return { kind: 'game', id: S.id + '#table' + T.k, game: 'billiards', lane: T.k, label: '球台', prompt: pre + '打撞球（把 ' + POOL.BALLS + ' 顆彩球打進洞）', action: '撞球' };
   for (const V of S.screens) if (Math.hypot(player.x - V.spot[0], player.z - V.spot[1]) < 1.0)
     return { kind: 'game', id: S.id + '#screen' + V.k, game: 'ktv', lane: V.k, label: '大螢幕', prompt: pre + '選歌、唱歌（跟著節拍按，一首大約 30 秒）', action: '選歌' };
-  // [12/12] 稅務的抽號碼機（站在螢幕前面；比出口近才算）
+  // [12/12] 稅務的抽號碼機：看離機器（0.42×0.36）多遠，東、北、西三面靠過去都行；門口那一段一律是出口
   if (S.ticket && S.queue) {
-    const dTk = Math.hypot(player.x - S.ticket.spot[0], player.z - S.ticket.spot[1]), Q = S.queue;
-    if (dTk < 0.7 && dTk <= dEx) return Q.mine != null
+    const Q = S.queue, dTk = Math.hypot(Math.max(0, Math.abs(player.x - S.ticket.x) - 0.21), Math.max(0, Math.abs(player.z - S.ticket.z) - 0.18));
+    if (dTk < 0.55 && dTk <= dEx && player.x <= -IN.DOOR / 2) return Q.mine != null
       ? { kind: 'ticket', id: S.id + '#ticket', label: '抽號碼機', prompt: pre + '看你的號碼（' + queuePad(Q.mine) + ' 號）', action: '號碼' }
       : { kind: 'ticket', id: S.id + '#ticket', label: '抽號碼機', prompt: pre + '抽號碼', action: '抽號碼' };
   }
@@ -701,6 +709,14 @@ function insideTarget() {
 function insideInteract(t) {
   if (t.kind === 'exit') return leaveShop();
   if (t.kind === 'ticket') return insideTakeTicket();
+  if (t.kind === 'counter' && inShop.queue && inShop.queue.called != null) {
+    const n = inShop.queue.called;
+    inShop.queue.called = null;
+    toast(queuePad(n) + ' 號辦好了', '謝謝你耐心等候');
+    beep(SND.tick);
+    lastPromptKey = '#';
+    return true;
+  }
   if (t.kind === 'counter' && !inShop.preview) return openShopCard(inShop.id);
   if (t.kind === 'game') return t.game === 'ktv' ? openKtvPicker(t.lane, 0) : startMini(t.game, t.lane);   // [12/11] 唱歌先選歌
   return false;

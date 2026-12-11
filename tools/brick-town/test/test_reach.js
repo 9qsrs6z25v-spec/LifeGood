@@ -32,16 +32,16 @@ const L = require('../test_lib.js');
         }
       }
       const near = (x, z) => { for (let a = -2; a <= 2; a++) for (let c = -2; c <= 2; c++) { const i = toI(x) + a, j = toJ(z) + c; if (i >= 0 && j >= 0 && i <= nx && j <= nz && seen[key(i, j)]) return true; } return false; };
-      const cs = S.counter, ex = S.exit;
+      const cs = S.counter, ex = S.exit, T = brickTown.inside().ticket;   // [12/12] 稅務：抽號碼機前面也要走得到
       let reach = 0; for (const v of seen) reach += v;
       // 反向驗證：櫃台本體（北邊那種在 (0, −hd＋1.0)）一定走不到，免得這個檢查什麼都放行
       const solid = cs && cs[0] === 0 ? !near(0, -hd + 1.0) : true;
-      return { counter: cs ? near(cs[0], cs[1]) : null, exit: ex ? near(ex[0], ex[1] - 0.2) : null, solid, reach };
+      return { counter: cs ? near(cs[0], cs[1]) : null, exit: ex ? near(ex[0], ex[1] - 0.2) : null, solid, reach, ticket: T ? near(T[0], T[1]) : null };
     }, { cat, size, name: '我的店' });
-    if (r.startBlocked || !r.counter || !r.exit || !r.solid) bad.push({ cat, size, r });
+    if (r.startBlocked || !r.counter || !r.exit || !r.solid || (cat === 'tax' && !r.ticket)) bad.push({ cat, size, r });
   }
   await page.evaluate(() => brickTown.leaveShop());
-  L.check('R1 every kind × size: from the entry the player reaches the counter and the exit (and never walks through the counter)', bad.length === 0, bad);
+  L.check('R1 every kind × size: from the entry the player reaches the counter and the exit (and never walks through the counter); tax: also the ticket machine', bad.length === 0, bad);
   await ctx.close(); await b.close(); server.close();
   const res = L.summary();
   process.exit(res.fails ? 1 : 0);
