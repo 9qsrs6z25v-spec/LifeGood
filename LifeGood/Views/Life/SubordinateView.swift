@@ -739,6 +739,8 @@ struct SubordinateView: View {
         let excellent = scores.filter { $0 >= 90 }.count
         let needImprovement = scores.filter { $0 < 70 }.count
         let avgColor: Color = avg >= 90 ? .green : avg >= 80 ? .blue : avg >= 70 ? .orange : .red
+        // [v25.674] 一月、看今年：大家剛從基礎分重新開始，一兩筆就會讓顏色變（寫一行說明，免得以為資料不見）
+        let fresh: Bool = scoreYear.isFreshYear
 
         return VStack(spacing: 0) {
             // 頂部：部屬人數 + 當前排序方式
@@ -809,9 +811,17 @@ struct SubordinateView: View {
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.60))
                     Spacer()
-                    Text(avg >= 90 ? "表現優秀" : avg >= 80 ? "表現良好" : avg >= 70 ? "尚可改善" : "需要關注")
+                    Text(fresh ? "今年剛開始" : (avg >= 90 ? "表現優秀" : avg >= 80 ? "表現良好" : avg >= 70 ? "尚可改善" : "需要關注"))
                         .font(.caption2)
-                        .foregroundStyle(avgColor.opacity(0.90))
+                        .foregroundStyle(fresh ? Color.white.opacity(0.75) : avgColor.opacity(0.90))
+                }
+                if fresh {
+                    Text("每年 1/1 從基礎分重新算，以前的紀錄都還在；年初筆數少，一兩筆就會讓分數跟顏色變動。看去年的分數點右上換年。")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
                 }
             }
             .padding(.top, 10)

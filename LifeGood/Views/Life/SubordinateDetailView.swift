@@ -1033,6 +1033,15 @@ struct SubordinateDetailView: View {
                 .frame(height: 0.5)
                 .padding(.vertical, 14)
 
+            // [v25.674] 下面兩列只數這一年的（下面的分頁清單照舊列全部）
+            HStack {
+                Spacer(minLength: 0)
+                Text(String(y) + " 年的筆數")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            .padding(.bottom, 4)
+
             // KPI 橫列：優點 / 缺點 / 成就 / Miss / 請假
             HStack(spacing: 0) {
                 HeroKpiCell(label: "優點", value: "\(recordCounts[.pro] ?? 0)",

@@ -83,7 +83,8 @@ enum ScoreYear {
     static func itemDate(_ c: SubordinateMeeting.ItemContext) -> Date { c.item.completedAt ?? c.item.dueDate ?? c.sessionDate }
     static func sideRoleDate(_ t: SideRoleTask) -> Date? { t.completedAt ?? t.dueDate }
 
-    /// 可以選的年份：今年＋這些人的紀錄、任務、報告、會議出現過的年份（新到舊）
+    /// 可以選的年份：今年＋這些人的紀錄、任務、報告、會議出現過的年份（新到舊）。
+    /// 明年的不列（明年 1 月截止的任務、排好的會議不會讓 12 月就出現〔2027 年〕）
     static func years(in subs: [Subordinate]) -> [Int] {
         var ys = Set<Int>([current])
         for m in subs {
@@ -92,8 +93,12 @@ enum ScoreYear {
             for r in m.weeklyReports { ys.insert(of(reportDate(r))) }
             for mt in m.meetings { ys.insert(of(mt.date)) }
         }
-        return ys.sorted(by: >)
+        let now: Int = current
+        return ys.filter { $0 <= now }.sorted(by: >)
     }
+
+    /// 一月、而且看的是今年：大家剛從基礎分重新開始，一兩筆就會讓分數、顏色動（列表、人才矩陣寫一行說明，免得以為資料不見）
+    static var freshYear: Bool { calendar.component(.month, from: Date()) == 1 }
 }
 
 /// [v25.674] 現在看哪一年的分數（部屬列表、人才矩陣、部屬卡片、匯出共用同一個選擇）。
@@ -104,6 +109,10 @@ final class ScoreYearStore: ObservableObject {
     @Published var picked: Int?
     var year: Int { picked ?? ScoreYear.current }
     func pick(_ y: Int) { picked = (y == ScoreYear.current) ? nil : y }
+    /// 正在看以前的年度（年份膠囊改成橘色，免得以為是今年的分數）
+    var isPast: Bool { year != ScoreYear.current }
+    /// 一月、看今年（見 ScoreYear.freshYear）
+    var isFreshYear: Bool { picked == nil && ScoreYear.freshYear }
 }
 
 /// [v25.674]「評分 2026 年 ▾」：換看哪一年的分數。onHero＝放在漸層看板上（白字）
@@ -136,11 +145,17 @@ struct ScoreYearMenu: View {
                     .font(.system(size: 8, weight: .bold))
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(onHero ? Color.white.opacity(0.20) : Color.indigo.opacity(0.12))
-            .foregroundStyle(onHero ? Color.white : Color.indigo)
+            .background(labelBackground)
+            .foregroundStyle(onHero ? Color.white : (store.isPast ? Color.orange : Color.indigo))
             .clipShape(Capsule())
         }
-        .accessibilityLabel("評分年度：" + String(store.year) + " 年")
+        .accessibilityLabel("評分年度：" + Self.text(store.year))
+    }
+
+    /// 看以前的年度：橘底（一眼看得出不是今年的分數）
+    private var labelBackground: Color {
+        if store.isPast { return Color.orange.opacity(onHero ? 0.85 : 0.18) }
+        return onHero ? Color.white.opacity(0.20) : Color.indigo.opacity(0.12)
     }
 }
 
@@ -162,7 +177,7 @@ struct ScoreYearCapsules: View {
                         Text(String(y))
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(y == store.year ? Color.indigo : Color(.secondarySystemBackground))
+                            .background(y == store.year ? (store.isPast ? Color.orange : Color.indigo) : Color(.secondarySystemBackground))
                             .foregroundStyle(y == store.year ? Color.white : Color.primary)
                             .clipShape(Capsule())
                     }
@@ -744,6 +759,18 @@ struct TalentMatrixView: View {
                             }
                             // [v25.674] 評分年度（每年 1/1 從基礎分重新算；跟統計圖表、部屬列表同一個選擇）
                             ScoreYearCapsules(years: ScoreYear.years(in: members))
+                            if scoreYear.isFreshYear {
+                                Text("今年剛開始，大家都還在基礎分附近，位置會一直變；看去年點上面的年份。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal)
+                            }
+                            if ctx.comp != nil {
+                                Text("評分年度只換主動性；職能看最新的評分。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal)
+                            }
                             // [v2] 英雄摘要卡 + section header
                             summaryHeroCard(ctx)
                             chartSectionHeader
@@ -923,7 +950,9 @@ struct TalentMatrixView: View {
                 Image(systemName: "chart.dots.scatter").foregroundStyle(.indigo)
                 Text("人才矩陣").font(.headline)
                 Spacer()
-                Text(String(ctx.year) + " 年・" + exportFilterText).font(.caption).foregroundStyle(.secondary)
+                // [v25.674] 縱軸是職能時只有主動性跟年度，職能是最新的評分
+                Text((ctx.comp == nil ? String(ctx.year) + " 年・" : "主動性 " + String(ctx.year) + " 年・職能看最新・") + exportFilterText)
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if members.isEmpty {
                 Text("尚無部屬資料").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 40)

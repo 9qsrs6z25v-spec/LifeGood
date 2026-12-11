@@ -177,7 +177,7 @@ struct SubExportOptions: Equatable, Codable {
     var includeBoard = true
     /// 看板的〔生日〕（只有月日；年份永遠不出去）
     var boardBirthday = false
-    /// 看板的〔分數〕：分數三格（至今累計）＋第一列優點／缺點／成就／Miss／請假小格（期間內）。看板關了不作用
+    /// 看板的〔分數〕：分數三格（[v25.674] 評分年度那一年的，ScoreYearStore）＋第一列優點／缺點／成就／Miss／請假小格（期間內）。看板關了不作用
     var boardScores = false
     var blocks: Set<SubExportBlock> = SubExportBlock.factory
     var period: SubExportPeriod = .last3Months
@@ -2156,7 +2156,7 @@ enum SubExportComposer {
             extra.append("請假（日期、假別、時數" + (reason ? "、事由" : "") + "）")
         }
         if o.includeBoard && o.boardBirthday && s.birthdayText != nil { extra.append("生日") }
-        if o.includeBoard && o.boardScores { extra.append("分數（至今累計）") }
+        if o.includeBoard && o.boardScores { extra.append("分數（" + String(s.scoreYear) + " 年）") }   // [v25.674] 分數照年度算
         if marksWritten(m) { extra.append("逾期、準時標記與自訂分") }
         if derelictionWritten(m) { extra.append("缺失任務") }
         let ev = SubExportBlock.evaluation.filter { m.selectedCount($0) > 0 }.map { $0.label }
@@ -2290,7 +2290,7 @@ extension SubExportComposer {
             caption = "只有月日，年份不出去"
             if m.snapshot.birthdayText == nil { count = 0 }
         case .boardScores:
-            caption = "主動性、潛力性、綜合（至今累計，不跟期間）"
+            caption = "主動性、潛力性、綜合（" + String(m.snapshot.scoreYear) + " 年的分數，不跟期間）"
         case .block(let b):
             count = b == .shifts ? m.shiftDays : m.rowCount(b)
             unit = b == .equipment ? "台" : (b == .shifts ? "天" : "")

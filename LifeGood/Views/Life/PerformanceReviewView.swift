@@ -906,14 +906,15 @@ struct PerformanceSummaryView: View {
             breakdownRow(label: "排名分數", raw: score.total, basis: score.rankBasis,
                          normalized: score.normalizedRank, sharePercent: share.rankPercent,
                          product: score.normalizedRank * share.rank, color: .orange)
-            breakdownRow(label: "綜合分數", raw: score.overallScore, basis: score.overallBasis,
+            // [v25.674] 綜合分數照年度算：用互評那一年的（西元）
+            breakdownRow(label: "綜合分數（" + String(ScoreYear.gregorian(fromCurrent: year)) + " 年）", raw: score.overallScore, basis: score.overallBasis,
                          normalized: score.normalizedOverall, sharePercent: share.overallPercent,
                          product: score.normalizedOverall * share.overall, color: .purple)
             if !score.hasOverall {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 9)).foregroundStyle(.orange)
-                    Text("已不在部屬清單裡，算不出目前的綜合分數，這一項以 0 計。")
+                    Text("已不在部屬清單裡，算不出那一年的綜合分數，這一項以 0 計。")
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                     Spacer()
                 }
@@ -1037,7 +1038,7 @@ struct PerformanceSummaryView: View {
     }
 
     /// 計分說明：整段寫成單一字串常數，不要在 Text(...) 裡用 + 串接
-    private static let scoringNote = "計分三段。①「排名分數」：排名在「同課 × 同職等」的組內進行，某組 N 人時第 1 名基礎分 N、往下每名少 1 分，再乘上評分者職等的績效權重後加總；該職等只有 1 個人時直接算第 1 名、基礎分 1 分。②「正規化」：排名分數與綜合分數（主動性與潛力的平均）的量級差很多，直接加權會讓占比形同虛設，所以兩者各自在同一個職等內除以該職等的最高分再乘 100——每個職等的第一名都是 100 分。基準取整個職等、不分課別，切換課別篩選不會讓分數跳動。③「最終分數」＝正規化排名 × 排名平均占比 ＋ 正規化綜合 ×（1 − 占比）；占比是每張票各自填的百分比再依評分者職等權重取加權平均。每一列右邊顯示「正規化 / 原始」兩個數字：正規化後每個職等的第一名都是 100，跨職等比不出高低，要看低職等實際做了多少事就看原始值。同職等內組人數不同時，人多的組基礎分上限較高，正規化後仍會略占優勢。"
+    private static let scoringNote = "計分三段。①「排名分數」：排名在「同課 × 同職等」的組內進行，某組 N 人時第 1 名基礎分 N、往下每名少 1 分，再乘上評分者職等的績效權重後加總；該職等只有 1 個人時直接算第 1 名、基礎分 1 分。②「正規化」：排名分數與綜合分數（那一年的主動性與潛力的平均，每年 1/1 重新算）的量級差很多，直接加權會讓占比形同虛設，所以兩者各自在同一個職等內除以該職等的最高分再乘 100——每個職等的第一名都是 100 分。基準取整個職等、不分課別，切換課別篩選不會讓分數跳動。③「最終分數」＝正規化排名 × 排名平均占比 ＋ 正規化綜合 ×（1 − 占比）；占比是每張票各自填的百分比再依評分者職等權重取加權平均。每一列右邊顯示「正規化 / 原始」兩個數字：正規化後每個職等的第一名都是 100，跨職等比不出高低，要看低職等實際做了多少事就看原始值。同職等內組人數不同時，人多的組基礎分上限較高，正規化後仍會略占優勢。"
 
     private func rankColor(_ rank: Int) -> Color {
         switch rank {
@@ -1096,7 +1097,7 @@ struct PerformanceExportPicker: View {
         let raters: String = showRaterNames
             ? "，還有每一票給的名次、評分者和還沒送出的人的名字"
             : "，還有每一票給的名次（評分者寫成評分者 A／B／C）"
-        return "匯出的圖會寫出 \(n) 位同仁的名字、評分加總和綜合分數（主動性與潛力的平均）" + raters + "。傳出去就收不回來了，請確認收的人適合看到。"
+        return "匯出的圖會寫出 \(n) 位同仁的名字、評分加總和綜合分數（那一年的主動性與潛力的平均）" + raters + "。傳出去就收不回來了，請確認收的人適合看到。"
     }
 
     var body: some View {
