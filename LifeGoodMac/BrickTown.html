@@ -330,6 +330,9 @@ button, input, select, textarea { font-family: var(--font); }
 .compact #mini-moves { bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
 .compact.mini-on #hud:has(#mini-moves:not([hidden]) .mh-spin) > #prompt-wrap { bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
 .compact.mini-on #hud:has(#mini-moves.mh-zones:not([hidden])) > #prompt-wrap { bottom: calc(184px + env(safe-area-inset-bottom, 0px)); }
+/* [12/13] 打擊練習：球飛過來的時候提示列變淡（手機上提示會擋到球的後半段：直拿在按鈕上面、橫拿的低球打到那一下剛好在提示後面）；點它照樣能揮棒 */
+.compact.mini-on #hud > #prompt-wrap { transition: opacity 0.15s; }
+.compact.mini-on.mini-fly #hud > #prompt-wrap { opacity: 0.3; }
 /* [12/12] 手機直拿：〔球速〕放在〔中〕右邊，左下那排跟以前一樣高（提示不用往上移：往上移會擋到飛過來的球、也會跟上面的面板疊在一起） */
 .compact #mini-moves.mh-zones { display: grid; grid-template-columns: auto auto; column-gap: 8px; align-items: center; }
 .compact #mini-moves.mh-zones .mh-speed { margin-top: 0; }
@@ -6044,6 +6047,10 @@ function batSwingCurve(s, zone) {
 //   白球第一個碰到的是球才算數：碰到之後，碰撞前速度的 SPIN_K 倍慢慢（SPIN_A m/s²）加到白球上，
 //   往前（推）或往後（拉）；拉桿走越遠越拉不回來（走 DRAW_L 公尺剩一半）。先碰到邊框就當作沒有桿法。
 const POOL = { R: 0.035, CAP_C: 0.095, CAP_S: 0.075, FR: 0.35, E_BALL: 0.95, E_RAIL: 0.75, BALLS: 6, SPIN_K: 0.4, SPIN_A: 2.4, DRAW_L: 1.5 };
+// [12/13] 目標球的黃點：最多 N 點、從球邊往外 GAP 起每 STEP 一點；大小到 FULL（切 40° 左右）就畫滿
+const POOL_TGT = { N: 8, GAP: 0.03, STEP: 0.05, FULL: 0.75 };
+// [12/13] 檯面上三排點的高度（離檯面）：白色瞄準線最低、黃點中間、白球的藍點最上面（藍點小，推桿正面撞、拉桿往回時疊在別排上面也看得到；不同高度才不會閃）
+const POOL_DOT_Y = { aim: 0.002, target: 0.0025, after: 0.0035 };
 const POOL_COLS = [0xFFD166, 0x3B82C4, 0x7E57C2, 0xF28C28, 0x2B2B35, 0x2FA36B];   // 黃藍紫橘黑綠（沒有紅、粉）
 function poolRack(T) {
   const R = POOL.R, out = [{ id: 0, x: 0, z: T.HZ * 0.5, vx: 0, vz: 0, sx: 0, sz: 0, on: true, cue: true }];
@@ -6096,18 +6103,36 @@ function poolStep(g, h) {
   for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
     const a = B[i], b = B[j];
     if (!a.on || !b.on) continue;
-    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
-    if (d >= 2 * R || d < 1e-9) continue;
-    const nx = dx / d, nz = dz / d, push = (2 * R - d) / 2;
-    a.x -= nx * push; a.z -= nz * push; b.x += nx * push; b.z += nz * push;
-    const rel = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
-    if (rel <= 0) continue;
-    const q = (1 + POOL.E_BALL) * rel / 2, cue = a.cue ? a : b.cue ? b : null, pvx = cue ? cue.vx : 0, pvz = cue ? cue.vz : 0;
-    a.vx -= q * nx; a.vz -= q * nz; b.vx += q * nx; b.vz += q * nz;
-    g.hit = true;
-    if (ev && rel > 0.03) ev.push(['click', clamp(rel / 2.2, 0.12, 1)]);
-    // 白球第一次碰到球：桿法開始作用（往碰撞前的方向推、或往回拉）
-    if (cue && g.live) { g.live = false; const f = poolSpinK(g.spin, g.dist); cue.sx = pvx * f; cue.sz = pvz * f; }
+    let dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+    if (d < 1e-9) continue;
+    // [12/13] 先退回剛好碰到的那一刻（球心距 2R）再算方向、反彈，再走回來：一步最多走好幾 mm，
+    // 疊進去了才算的話球心連線會偏（切 60° 偏 3～4°、切得越薄偏越多），瞄準的黃點就對不上。
+    // s0＝往回退幾秒兩顆球剛好碰到。還在靠近：退 s0（最多退這一步 h）；已經在分開、但這一步裡才碰到（擦過去）：也退回去算；
+    // 現在沒疊著、可是這一步裡整段擦過去（切得很薄又很大力，一步就跨過去）：一樣退回碰到那一刻（審查量過：切到 87° 都打得到）
+    const rvx = b.vx - a.vx, rvz = b.vz - a.vz, pr = dx * rvx + dz * rvz, A = rvx * rvx + rvz * rvz;
+    const disc = pr * pr - A * (d * d - 4 * R * R), s0 = A > 1e-12 && disc > 0 ? (pr + Math.sqrt(disc)) / A : Infinity;
+    if (d >= 2 * R && !(pr > 0 && s0 <= h)) continue;
+    let back = 0;
+    if (A > 1e-12 && (pr < 0 || s0 <= h)) {
+      back = Math.min(h, s0);
+      a.x -= a.vx * back; a.z -= a.vz * back; b.x -= b.vx * back; b.z -= b.vz * back;
+      dx = b.x - a.x; dz = b.z - a.z; d = Math.hypot(dx, dz);
+    }
+    if (d > 1e-9) {
+      const nx = dx / d, nz = dz / d, rel = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+      if (rel > 0) {
+        const q = (1 + POOL.E_BALL) * rel / 2, cue = a.cue ? a : b.cue ? b : null, pvx = cue ? cue.vx : 0, pvz = cue ? cue.vz : 0;
+        a.vx -= q * nx; a.vz -= q * nz; b.vx += q * nx; b.vz += q * nz;
+        g.hit = true;
+        if (ev && rel > 0.03) ev.push(['click', clamp(rel / 2.2, 0.12, 1)]);
+        // 白球第一次碰到球：桿法開始作用（往碰撞前的方向推、或往回拉）
+        if (cue && g.live) { g.live = false; const f = poolSpinK(g.spin, g.dist); cue.sx = pvx * f; cue.sz = pvz * f; }
+      }
+    }
+    if (back > 0) { a.x += a.vx * back; a.z += a.vz * back; b.x += b.vx * back; b.z += b.vz * back; }
+    // 還疊在一起（擺球時就疊著、或一步退不完）：照舊各推開一半
+    const fx = b.x - a.x, fz = b.z - a.z, fd = Math.hypot(fx, fz);
+    if (fd < 2 * R && fd > 1e-9) { const push = (2 * R - fd) / 2, ux = fx / fd, uz = fz / fd; a.x -= ux * push; a.z -= uz * push; b.x += ux * push; b.z += uz * push; }
   }
 }
 const poolMoving = g => g.balls.some(b => b.on && (b.vx || b.vz || b.sx || b.sz));
@@ -6148,6 +6173,24 @@ function poolAfter(g, ang, spin, hit) {
   const q = (1 + POOL.E_BALL) / 2 * Math.max(0, ux * nx + uz * nz), f = poolSpinK(Math.sign(spin || 0), hit.t);
   const vx = ux - q * nx + f * ux, vz = uz - q * nz + f * uz, mag = Math.hypot(vx, vz);
   return { x: hit.x, z: hit.z, dx: mag > 1e-9 ? vx / mag : 0, dz: mag > 1e-9 ? vz / mag : 0, mag };
+}
+// [12/13] 瞄準時：第一顆會碰到的那顆球被打出去的方向（碰到那一下兩顆球心的連線）和大小
+// （跟出桿速度比：正面撞 (1＋E)/2≈0.98、切得越薄越小，跟 poolStep 的球碰球同一條）；
+// stop＝它往前走多遠會碰到別顆球（球心距 2R；白球不算：碰到那一下白球在它後面），點畫到那裡為止。先碰到邊框、或前面沒有球：null
+function poolTarget(g, ang, hit) {
+  hit = hit || poolAimHit(g, ang);
+  const b = hit.ball == null ? null : g.balls.find(x => x.id === hit.ball);
+  if (!b) return null;
+  const R = POOL.R, ux = Math.sin(ang), uz = -Math.cos(ang), d = Math.hypot(b.x - hit.x, b.z - hit.z) || 1, nx = (b.x - hit.x) / d, nz = (b.z - hit.z) / d;
+  let stop = Infinity;
+  for (const o of g.balls) {
+    if (o === b || o.cue || !o.on) continue;
+    const ox = b.x - o.x, oz = b.z - o.z, bq = ox * nx + oz * nz, disc = bq * bq - (ox * ox + oz * oz - 4 * R * R);
+    if (disc < 0) continue;
+    const t2 = -bq + Math.sqrt(disc);
+    if (t2 > 0) stop = Math.min(stop, Math.max(0, -bq - Math.sqrt(disc)));   // 貼著、就在前面的球：0（一點都不畫）
+  }
+  return { id: b.id, x: b.x, z: b.z, dx: nx, dz: nz, mag: (1 + POOL.E_BALL) / 2 * Math.max(0, ux * nx + uz * nz), stop };
 }
 
 // ---------------- 唱歌：原創短曲、判定（純計算） ----------------
@@ -6256,7 +6299,7 @@ function endMini(quiet) {
   if (m.ghosted) for (const o of m.ghosted) o.material = MAT.atlas;
   if (m.hud) { m.hud.root.remove(); m.hud.meter.remove(); if (m.hud.moves) m.hud.moves.remove(); if (m.hud.lane) m.hud.lane.remove(); }
   player.group.rotation.z = 0;
-  root.classList.remove('mini-on');
+  root.classList.remove('mini-on', 'mini-fly');
   player.armL.rotation.set(0, 0, 0); player.armR.rotation.set(0, 0, 0); player.bob.position.y = 0;
   if (inShop) {
     player.x = m.spot[0]; player.z = m.spot[1]; player.yaw = m.spotYaw; player.vx = player.vz = 0;
@@ -6494,6 +6537,8 @@ function batSync(m) {
   m.bat.position.set(player.x + sw.fwd, sw.y, player.z + sw.side);
   m.bat.rotation.set(0, sw.yaw, sw.tilt, 'YZX');
   const b = m.ball;
+  // [12/13] 球飛過來的時候提示列變淡（手機上提示會擋到球的後半段；CSS 只在手機排版 .compact 變淡，點它照樣能揮棒）
+  root.classList.toggle('mini-fly', !!b && m.ph === 'pitch' && !m.judged);
   m.ballObj.visible = !!b && m.ph !== 'done';
   if (b) m.ballObj.position.set(b.x, b.y, b.z);
   m.lamp.visible = m.light; m.lampOff.visible = !m.light;
@@ -6523,6 +6568,12 @@ function poolOpen(m, T) {
   const ageo = ag.build();
   m.after = [];
   for (let k = 0; k < 6; k++) { const o = mgMesh(m, ageo, MAT.glow, k > 0); o.castShadow = false; m.after.push(o); }
+  // [12/13] 被打到的那顆球大概往哪走：黃色小點（比白球的藍點大一點；綠的在綠色檯面上太淡，比過五種顏色黃的最清楚）
+  const tg = new Geo();
+  box(tg, { x: 0, y: 0, z: 0, w: 0.02, h: 0.004, d: 0.02, tile: TL.white, c: lin(0xFFE066) });
+  const tgeo = tg.build();
+  m.target = [];
+  for (let k = 0; k < POOL_TGT.N; k++) { const o = mgMesh(m, tgeo, MAT.glow, k > 0); o.castShadow = false; m.target.push(o); }
   m.ghost = mgGeoMesh(m, g => { const s = POOL.R * 2, t = 0.008; for (const sz of [-1, 1]) { box(g, { x: 0, y: 0, z: sz * (s / 2 - t / 2), w: s, h: 0.004, d: t, tile: TL.white, c: lin(0xFFF3C4) }); box(g, { x: sz * (s / 2 - t / 2), y: 0, z: 0, w: t, h: 0.004, d: s - 2 * t, tile: TL.white, c: lin(0xFFF3C4) }); } }, MAT.glow);
   m.ghost.castShadow = false;
   // 球桿：本地 −z 朝出桿方向，桿頭在原點、桿尾往 +z 1.1 m
@@ -6593,7 +6644,7 @@ function poolSync(m) {
   m.dots.forEach((o, k) => {
     const t = 0.06 + k * 0.05;
     o.visible = !!hit && m.ph !== 'shoot' && t < hit.t;
-    if (o.visible) o.position.set(T.x + c.x + dx * t, T.y + 0.002, T.z + c.z + dz * t);
+    if (o.visible) o.position.set(T.x + c.x + dx * t, T.y + POOL_DOT_Y.aim, T.z + c.z + dz * t);
   });
   m.ghost.visible = !!hit && m.ph !== 'shoot' && hit.ball != null && hit.t < 0.06 + 18 * 0.05;
   if (m.ghost.visible) m.ghost.position.set(T.x + hit.x, T.y + 0.003, T.z + hit.z);
@@ -6604,9 +6655,29 @@ function poolSync(m) {
     const t = 0.055 + k * 0.045, ax = aft ? aft.x + aft.dx * t : 0, az = aft ? aft.z + aft.dz * t : 0;
     if (k >= na || Math.abs(ax) > T.HX - R || Math.abs(az) > T.HZ - R) cut = true;
     o.visible = !cut;
-    if (o.visible) o.position.set(T.x + ax, T.y + 0.002, T.z + az);
+    if (o.visible) o.position.set(T.x + ax, T.y + POOL_DOT_Y.after, T.z + az);
   });
   m.afterN = m.after.filter(o => o.visible).length;
+  // [12/13] 被打到的那顆球的路：從球的邊緣往外最多 POOL_TGT.N 點；切得越薄越短（正面撞全畫）；
+  // 碰到別顆球、邊框那裡就停；掉進洞的那一點留著、後面不畫（洞口的球也看得到往洞裡走）
+  const tgt = m.ghost.visible ? poolTarget(g, m.aim, hit) : null, nt = tgt ? Math.round(POOL_TGT.N * Math.min(1, tgt.mag / POOL_TGT.FULL)) : 0;
+  const pk = tgt ? poolPockets(T) : null;
+  let tcut = false;
+  m.target.forEach((o, k) => {
+    const t = R + POOL_TGT.GAP + k * POOL_TGT.STEP, tx = tgt ? tgt.x + tgt.dx * t : 0, tz = tgt ? tgt.z + tgt.dz * t : 0;
+    let pocket = false;
+    if (!tcut) {
+      if (k >= nt || t > tgt.stop) tcut = true;
+      else {
+        pocket = pk.some(p => Math.hypot(tx - p[0], tz - p[1]) < p[2]);
+        if (!pocket && (Math.abs(tx) > T.HX - R || Math.abs(tz) > T.HZ - R)) tcut = true;
+      }
+    }
+    o.visible = !tcut;
+    if (o.visible) o.position.set(T.x + tx, T.y + POOL_DOT_Y.target, T.z + tz);
+    if (pocket) tcut = true;
+  });
+  m.targetN = m.target.filter(o => o.visible).length;
   m.cue.visible = aiming;
   if (aiming) {
     let pull = 0.04;
@@ -7060,6 +7131,10 @@ function miniInfo() {
     const g = m.g;
     Object.assign(o, { shots: g.shots, potted: g.potted.slice(), aim: m.aim, power: m.power, cueIn: g.cueIn, T: Object.assign({}, m.T), spin: m.spin,
       balls: g.balls.map(b => ({ id: b.id, x: b.x, z: b.z, on: b.on })), aimHit: poolAimHit(g, m.aim), after: poolAfter(g, m.aim, m.spin), afterDots: m.afterN || 0,
+      target: poolTarget(g, m.aim), targetDots: m.targetN || 0,
+      targetPts: (m.target || []).filter(o => o.visible).map(o => [o.position.x - m.T.x, o.position.z - m.T.z]),
+      afterPts: (m.after || []).filter(o => o.visible).map(o => [o.position.x - m.T.x, o.position.z - m.T.z]),
+      dotY: { aim: m.dots && m.dots[0].position.y - m.T.y, after: m.after && m.after[0].position.y - m.T.y, target: m.target && m.target[0].position.y - m.T.y },
       cueY: m.cue ? m.cue.position.y - m.T.y - POOL.R : null, player: { x: player.x, z: player.z } });
   } else {
     const g = m.g, b = m.ball;
