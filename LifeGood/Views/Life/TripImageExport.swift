@@ -632,9 +632,12 @@ struct TripPlanShareCard: View {
     let sign: String?
     /// 每一站地址切出的城市（index ＝ slot.index；卡底地標用）
     let places: [TripPlaceName.Place?]
+    /// 這一頁開頭那一站是前一晚的住宿、從前一頁帶過來的（一天一張、指定某一天；TripImageExporter.carriesStay）。
+    /// 帶過來只是為了讓這一天的第一段路有起點：不再畫一張卡，只畫「幾點從住宿出發」那一列
+    let carriedStay: Bool
 
     init(plan: TripPlan, slots: [TripPlan.Slot], pageIndex: Int, pageCount: Int, mapImage: UIImage?,
-         board: TripBoardData, sign: String?, places: [TripPlaceName.Place?]) {
+         board: TripBoardData, sign: String?, places: [TripPlaceName.Place?], carriedStay: Bool) {
         self.plan = plan
         self.slots = slots
         self.pageIndex = pageIndex
@@ -643,7 +646,13 @@ struct TripPlanShareCard: View {
         self.board = board
         self.sign = sign
         self.places = places
+        self.carriedStay = carriedStay
     }
+
+    /// 這一頁真的要畫成卡片的那幾站（扣掉帶過來的住宿）
+    private var bodySlots: [TripPlan.Slot] { carriedStay ? Array(slots.dropFirst()) : slots }
+    /// 第一張要畫的卡在 slots 裡的位置
+    private var firstShown: Int { carriedStay ? 1 : 0 }
 
     /// 整張圖的寬（大手機的寬）與四邊留白
     static let width: CGFloat = 430
@@ -697,17 +706,22 @@ struct TripPlanShareCard: View {
 
     /// 右上那顆膠囊寫哪一段：好幾張寫「第 2／4 張」；只有一張但只涵蓋一部分寫「第 3 天」或「5 站」
     private var shareTag: String? {
-        if pageCount > 1 { return "第 \(pageIndex + 1)／\(pageCount) 張" }
+        if pageCount > 1 { return pageText }
         return partialLabel
     }
 
+    /// 「第 2／4 張」（膠囊、頁尾同一個寫法）
+    private var pageText: String { "第 \(pageIndex + 1)／\(pageCount) 張" }
+
     /// 這一張只涵蓋整趟的一部分時要寫出是哪一段；整趟都在就回 nil。
     /// [v25.476] 標頭的數字講的是整趟，不講清楚這張是哪一段的話，收到圖的人會以為七天的行程只有五站。
+    /// 帶過來的住宿不算（指定第 2 天要寫「第 2 天」，不是「5 站」）
     private var partialLabel: String? {
-        guard slots.count < plan.stops.count else { return nil }
-        let days = Set(slots.map(\.dayIndex)).sorted()
+        let shown = bodySlots
+        guard shown.count < plan.stops.count else { return nil }
+        let days = Set(shown.map(\.dayIndex)).sorted()
         if days.count == 1, let d = days.first { return "第 \(d + 1) 天" }
-        return "\(slots.count) 站"
+        return "\(shown.count) 站"
     }
 
     private var boardCard: some View {
@@ -791,17 +805,20 @@ struct TripPlanShareCard: View {
         VStack(alignment: .leading, spacing: 0) {
             timelineTitle
             ForEach(Array(slots.enumerated()), id: \.element.id) { offset, slot in
-                if needsDayHeader(at: offset) {
-                    dayHeader(slot, isFirst: offset == 0)
+                // 帶過來的住宿不畫卡（下一站上面的「幾點從住宿出發」那一列就是它）
+                if offset >= firstShown {
+                    if needsDayHeader(at: offset) {
+                        dayHeader(slot, isFirst: offset == firstShown)
+                    }
+                    if let stay = resumeStay(at: offset) {
+                        resumeRow(stay, dayIndex: slot.dayIndex)
+                    }
+                    if slot.index > 0 {
+                        legCapsule(slot)
+                    }
+                    stopCard(slot)
+                        .padding(.vertical, 4)
                 }
-                if let stay = resumeStay(at: offset) {
-                    resumeRow(stay, dayIndex: slot.dayIndex)
-                }
-                if slot.index > 0 {
-                    legCapsule(slot)
-                }
-                stopCard(slot)
-                    .padding(.vertical, 4)
             }
         }
     }
@@ -827,19 +844,20 @@ struct TripPlanShareCard: View {
         .padding(.bottom, 2)
     }
 
-    /// 「第 3 天・5 站」「13 站」（字串在 ViewBuilder 外組好）
+    /// 「第 3 天・5 站」「13 站」（字串在 ViewBuilder 外組好；帶過來的住宿不算）
     private var titleCountText: String {
-        let days = Set(slots.map(\.dayIndex))
-        if slots.count < plan.stops.count, days.count == 1, let d = days.first {
-            return "第 \(d + 1) 天・\(slots.count) 站"
+        let shown = bodySlots
+        let days = Set(shown.map(\.dayIndex))
+        if shown.count < plan.stops.count, days.count == 1, let d = days.first {
+            return "第 \(d + 1) 天・\(shown.count) 站"
         }
-        return "\(slots.count) 站"
+        return "\(shown.count) 站"
     }
 
     private func needsDayHeader(at offset: Int) -> Bool {
         guard slots.indices.contains(offset) else { return false }
-        // 每一頁開頭一定重畫日期，不然翻到第二張圖不知道是哪一天
-        if offset == 0 { return true }
+        // 每一頁第一張卡一定重畫日期，不然翻到第二張圖不知道是哪一天
+        if offset == firstShown { return true }
         return slots[offset].dayIndex != slots[offset - 1].dayIndex
     }
 
@@ -848,7 +866,7 @@ struct TripPlanShareCard: View {
         let c = TripDayPalette.color(slot.dayIndex)
         let date = Calendar.current.date(byAdding: .day, value: slot.dayIndex, to: plan.startDate)
             ?? plan.startDate
-        let count = slots.filter { $0.dayIndex == slot.dayIndex }.count
+        let count = bodySlots.filter { $0.dayIndex == slot.dayIndex }.count
         return HStack(spacing: 8) {
             Text("第 \(slot.dayIndex + 1) 天")
                 .font(.system(size: 12, weight: .bold))
@@ -1036,7 +1054,7 @@ struct TripPlanShareCard: View {
         guard let place else { return [] }
         let prev: TripPlaceName.Place? = (slot.index > 0 && places.indices.contains(slot.index - 1))
             ? places[slot.index - 1] : nil
-        let firstOnPage = slots.first?.id == slot.id
+        let firstOnPage = bodySlots.first?.id == slot.id
         let firstOfDay = slot.index == 0 || slots.first(where: { $0.index == slot.index - 1 })?.dayIndex != slot.dayIndex
         let enters = firstOnPage || firstOfDay || prev?.key != place.key
         return enters ? TripLandmark.forCity(place.zh) : []
@@ -1075,8 +1093,13 @@ struct TripPlanShareCard: View {
 
     private func numberBadge(_ slot: TripPlan.Slot, c: Color) -> some View {
         ZStack(alignment: .topTrailing) {
+            // 白字壓在壓暗的當天色上（同行程頁 TripCardBadge）；原色配白字在橘、綠、青那幾天不到 4.5
             Circle()
-                .fill(LinearGradient(colors: [c, TripInk.solid(c)], startPoint: .top, endPoint: .bottom))
+                .fill(TripInk.solid(c))
+                .overlay {
+                    Circle().fill(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0)],
+                                                 startPoint: .top, endPoint: .center))
+                }
                 .frame(width: Self.badgeSize, height: Self.badgeSize)
                 .overlay {
                     if slot.stop.isOvernight {
@@ -1105,7 +1128,9 @@ struct TripPlanShareCard: View {
 
     private func infoColumn(_ slot: TripPlan.Slot, c: Color, sky: TripCardSky) -> some View {
         let chips = chipTexts(slot)
-        let address = slot.stop.address.trimmingCharacters(in: .whitespaces)
+        // 跟行程頁卡片同一個寫法：整理過、拿掉開頭的〒郵遞區號（TripCardText.addressWithoutPostal）
+        let address = TripCardText.addressWithoutPostal(slot.stop.displayAddress)
+            .trimmingCharacters(in: .whitespaces)
         let note = slot.stop.note.trimmingCharacters(in: .whitespacesAndNewlines)
         let subs = subSpotText(slot)
         return VStack(alignment: .leading, spacing: 5) {
@@ -1168,8 +1193,11 @@ struct TripPlanShareCard: View {
         var out: [CardChip] = []
         if slot.stop.isMustVisit { out.append(CardChip(icon: "star.fill", text: "必去", tone: .must)) }
         if slot.stop.isOvernight {
+            // 「隔天」要照實算：凌晨 01:00 入住、09:00 退房是同一天（同行程頁的狀態面板）
+            let nextDay = !Calendar.current.isDate(slot.departure, inSameDayAs: slot.arrival)
+            let t = Self.timeFmt.string(from: slot.departure)
             out.append(CardChip(icon: "bed.double.fill",
-                                text: "過夜・隔天 " + Self.timeFmt.string(from: slot.departure) + " 出發",
+                                text: nextDay ? "過夜・隔天 " + t + " 出發" : "過夜・退房 " + t + " 出發",
                                 tone: .day))
         } else if slot.stop.dwellMinutes > 0 {
             out.append(CardChip(icon: nil, text: "停留 \(slot.stop.dwellMinutes) 分", tone: .day))
@@ -1236,12 +1264,17 @@ struct TripPlanShareCard: View {
             Image(systemName: "map.fill")
                 .font(.system(size: 11))
                 .foregroundStyle(accent)
-            Text(pageCount > 1
-                 ? "\(plan.displayTitle)　第 \(pageIndex + 1) / \(pageCount) 張"
-                 : plan.displayTitle)
+            Text(plan.displayTitle)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(pal.label)
                 .lineLimit(1)
+            if pageCount > 1 {
+                // 名字太長時縮的是名字，頁碼一定看得到
+                Text(pageText)
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(pal.label)
+                    .fixedSize()
+            }
             Spacer(minLength: 6)
             if showsWeather {
                 // Apple 規定：顯示了 WeatherKit 的資料就必須標示出處（圖片裡放不了連結，寫出處就好）
@@ -1267,7 +1300,10 @@ enum TripImageExporter {
 
     /// 點陣圖的尺寸預算。超過的話 pngData()／jpegData() 會**安靜地回 nil**
     ///（記憶體不足時不丟錯），使用者只看到「出圖失敗」。所以先把倍率壓進預算。
-    private static let maxSide: CGFloat = 10_000
+    /// [v25.679] 長邊 10,000 → 16,000：整趟分享圖改成手機寬（430）之後變得又窄又長，
+    /// 47 站一張原本只能出 1.2 倍（約 520 px 寬，字糊掉）；16,000 還在 GPU 材質上限 16,384 以內，
+    /// 記憶體照樣由 maxPixels 管（47 站約 2 倍、840 px 寬）
+    private static let maxSide: CGFloat = 16_000
     private static let maxPixels: CGFloat = 24_000_000
     private static let maxScale: CGFloat = 3
 
@@ -1426,6 +1462,22 @@ enum TripImageExporter {
         }
     }
 
+    /// [v25.679] 這一頁開頭那一站是不是前一晚的住宿、從前一頁帶過來的（一天一張、指定某一天才會）。
+    /// 是的話分享圖不再畫它的卡，只在下一站上面寫「幾點從住宿出發」（TripPlanShareCard.carriedStay）
+    static func carriesStay(_ pages: [[TripPlan.Slot]], index: Int, mode: PageMode) -> Bool {
+        guard pages.indices.contains(index), pages[index].count > 1,
+              let first = pages[index].first, first.stop.isOvernight else { return false }
+        switch mode {
+        case .byDay:
+            guard index > 0, let prevLast = pages[index - 1].last else { return false }
+            return prevLast.id == first.id
+        case .day(let d):
+            return first.dayIndex != d
+        case .single, .count:
+            return false
+        }
+    }
+
     /// 把時間軸切成幾頁。
     ///
     /// 依天切時，過夜的那一站會同時出現在前一天的結尾與隔天的開頭——它本來就是
@@ -1509,8 +1561,6 @@ struct TripPlanImageExportSheet: View {
     @State private var previewTask: Task<Void, Never>?
     @State private var mapImage: UIImage?
     @State private var mapLoaded = false
-    /// [v25.679] 看板航廈招牌／路標上的城市名（loadMap 查好；查不到是 nil，招牌不寫字）
-    @State private var signText: String?
     @State private var shareURLs: ShareURLs?
     @State private var failed = false
 
@@ -1734,21 +1784,31 @@ struct TripPlanImageExportSheet: View {
 
     /// 字串在 ViewBuilder 外組好
     private var summaryText: String {
-        let counts = pages.map(\.count)
+        let all = pages
+        // 帶過來的住宿不算站數（分享圖上它只是「幾點從住宿出發」那一列）
+        let counts = all.indices.map { i in
+            all[i].count - (TripImageExporter.carriesStay(all, index: i, mode: mode) ? 1 : 0)
+        }
         var t = pages.count == 1 ? "會產生 1 張圖片" : "會產生 \(pages.count) 張圖片"
         if pages.count > 1, let least = counts.min(), let most = counts.max() {
             t += least == most ? "，每張 \(most) 站" : "，每張 \(least)～\(most) 站"
         } else if let first = counts.first {
             t += "，共 \(first) 站"
         }
-        if case .day = mode, plan.overnightCount > 0 {
-            t += "。前一晚住宿的那一站會出現在開頭——不帶它的話，這一天的第一段路會不知道從哪來。"
+        // 真的有帶前一晚的住宿過來才講（指定第 1 天、沒有過夜的行程不講）
+        let carried = all.indices.contains { i in TripImageExporter.carriesStay(all, index: i, mode: mode) }
+        if case .day = mode, carried {
+            t += "。開頭寫前一晚的住宿幾點出發，這一天的第一段路才接得起來。"
         }
-        if mode == .byDay && plan.overnightCount > 0 {
-            t += "。住宿的那一站會同時出現在前一天的結尾與隔天的開頭——它本來就是兩天共用的。"
+        if mode == .byDay && carried {
+            t += "。隔天那一張的開頭寫前一晚的住宿幾點出發，路才接得起來。"
         }
         if mapImage == nil && mapLoaded {
             t += "\n（這份行程有座標的景點不到兩個，做不出地圖）"
+        }
+        // [v25.679] 分享圖是手機寬：站很多的一整張會長到只能用不到 2 倍出圖，字會糊。看預覽實際用的倍率講一聲
+        if let img = previewImage, img.scale < 1.95 {
+            t += "\n這張很長，存出來的字會比較糊；改用〔切成多張〕會清楚很多。"
         }
         return t
     }
@@ -1825,12 +1885,11 @@ struct TripPlanImageExportSheet: View {
             plan.timeline
                 .filter { TripWeatherStore.isWithinForecastRange($0.arrival) }
                 .compactMap { $0.stop.coordinate })
-        // [v25.679] 看板的招牌：內建表查得到就不連網，查不到才問 Apple（跟行程頁看板同一支）
+        // [v25.679] 看板的招牌：內建表查得到就不連網，查不到才問 Apple（跟行程頁看板同一支）。
+        // 查到的存在 TripPlaceNameStore，出圖時才讀（card(at:)）：行程頁那邊還在查的話，按分享時多半已經查到了
         let all = plan.timeline
         if let city = TripBoardCity.pick(slots: all, places: all.map { TripPlaceName.parse($0.stop.address) }) {
-            let names = TripPlaceNameStore.shared
-            await names.resolveIfNeeded(place: city.place, coordinate: city.coordinate)
-            signText = names.resolved(place: city.place, coordinate: city.coordinate)?.romaji.uppercased()
+            await TripPlaceNameStore.shared.resolveIfNeeded(place: city.place, coordinate: city.coordinate)
         }
         mapImage = await TripImageExporter.planMapImage(plan: plan)
         mapLoaded = true
@@ -1857,6 +1916,11 @@ struct TripPlanImageExportSheet: View {
         let timeline = plan.timeline
         let places = timeline.map { TripPlaceName.parse($0.stop.address) }
         let all = TripImageExporter.paginate(timeline, mode: mode)
+        let board = TripBoardData.shape(plan: plan, slots: timeline, places: places)
+        // 航廈招牌／路標的城市名（同行程頁看板的 citySign）：查不到是 nil，招牌不寫字
+        let sign = board.city.flatMap { c in
+            TripPlaceNameStore.shared.resolved(place: c.place, coordinate: c.coordinate)?.romaji.uppercased()
+        }
         return TripPlanShareCard(
             plan: plan,
             slots: all.indices.contains(index) ? all[index] : [],
@@ -1864,9 +1928,10 @@ struct TripPlanImageExportSheet: View {
             pageCount: all.count,
             mapImage: (index == 0 && includeMap) ? mapImage : nil,
             // [v25.679] 看板跟行程頁同一支（TripBoardData.shape）：分享圖不放照片和金額
-            board: TripBoardData.shape(plan: plan, slots: timeline, places: places),
-            sign: signText,
-            places: places)
+            board: board,
+            sign: sign,
+            places: places,
+            carriedStay: TripImageExporter.carriesStay(all, index: index, mode: mode))
     }
 
     @MainActor

@@ -705,7 +705,8 @@ struct TripPlanDetailView: View {
         // 這裡只補「今天」相關的、照片、相本、花費、進度、現在在、日期膠囊、提醒
         var d = TripBoardData.shape(plan: p, slots: slots, places: places)
         let legs = Array(slots.dropFirst())
-        let dayCount = p.dayCount
+        // shape 已經叫過 p.dayCount（每叫一次就重排整條時間軸），這裡直接拿它存的值
+        let dayCount = d.art.dayCount
         let today = TripDayMath.dayIndex(Date(), in: p)
 
         // 格子插圖：今天、過完的天、住宿格的照片（分享圖不放照片、不標今天，所以不在 shape 裡）

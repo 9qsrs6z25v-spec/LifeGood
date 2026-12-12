@@ -1205,7 +1205,6 @@ struct TripSummaryBoard: View {
     }
 }
 
-/// 格子、進度卡共用的外框：半透明的底、細框、淡淡的陰影（陰影掛在裁切外面）
 /// 看板的一顆膠囊（交通方式的段數、必去）。[v25.679] 從 TripSummaryBoard.chipView 搬出來：分享圖用同一顆
 struct TripBoardChipView: View {
     let chip: TripBoardChip
@@ -1225,6 +1224,7 @@ struct TripBoardChipView: View {
     }
 }
 
+/// 格子、進度卡共用的外框：半透明的底、細框、淡淡的陰影（陰影掛在裁切外面）
 struct TripBoardCellChrome: ViewModifier {
     let pal: TripBoardPalette
     var radius: CGFloat = 14
