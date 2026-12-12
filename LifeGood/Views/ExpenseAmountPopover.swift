@@ -13,8 +13,10 @@ import Combine
 //   名稱、日期、分類、付款、照片、旅遊一個都不動；Expense 一個欄位都沒加。
 // • 跟著金額走的三個地方一起改：銀行直接扣款那一筆（＝AddExpenseView.syncBankWithdrawal）、
 //   車子身上的鏡像（＝syncVehicleVariableExpense 的金額）、房子那邊連到這筆的那一列（＝syncRealEstateVariableExpense 的金額）。
-// • 小框不直接存、只給〔完整編輯〕的三種（ExpenseQuickAmount.blocker）：連著股票（金額照股數和價格算）、
-//   有分帳（改金額要一起重新分）、連著的資料對不上（車子或房子那邊沒有、有兩份、放錯章節；完整編輯存一次會整理好）。
+// • 小框不直接存、只給〔完整編輯〕的（ExpenseQuickAmount.blocker）：連著股票（金額照股數和價格算）、
+//   股票或房子賣出的虧損（金額是那一頁算的）、有分帳（改金額要一起重新分）、連著的資料對不上
+//   （車子或房子那邊有兩份、在別台別間、放錯章節；完整編輯存一次會整理好）。車子、房子那邊沒有那一列的
+//  （複製出來的那筆）照樣可以改：兩邊的帳都從記帳的 linkedVehicleId／linkedRealEstateId 算起，那一列只是索引。
 // • 金額欄用系統的數字鍵盤（小框只有 4 列高，鍵盤升起時系統自己把氣泡挪到鍵盤上面）；
 //   打開約 0.45 秒後自動給焦點、整串選起來，直接打就是新金額。外幣照原幣改（存的是台幣：× 設定裡的匯率，跟完整編輯頁同一條）。
 
@@ -22,8 +24,10 @@ enum ExpenseQuickAmount {
 
     /// 小框不能直接存的原因
     enum Blocker: Equatable {
-        /// 連著股票（正向 linkedStockId，或股票頁賣出虧損那筆的反向 linkedExpenseId）
+        /// 連著股票（linkedStockId）：買股票那筆的金額是股數 × 價格
         case stock
+        /// 股票頁賣出虧損建的那筆（Stock.linkedExpenseId 指回它）：金額是虧損，股票頁存檔時重算
+        case stockSale
         /// 有分帳（ExpenseSplitIndex.split(for:)；別人請客那種也算）
         case split
         /// 房子賣出的虧損（RealEstate.saleLinkedExpenseId）：金額是房子頁每次存檔重算的（AddRealEstateView.syncSaleExpense）
@@ -34,9 +38,10 @@ enum ExpenseQuickAmount {
         var message: String {
             switch self {
             case .stock: return "連著股票：金額照股數和價格算"
+            case .stockSale: return "股票賣出的虧損：金額照股票頁算"
             case .split: return "有分帳：改金額要一起重新分"
             case .estateSale: return "房子賣出的虧損：金額照房子頁算"
-            case .links: return "連著的資料要一起整理"
+            case .links: return "連著的車子、房子或保單對不上：按〔完整編輯〕存一次就好"
             }
         }
     }
@@ -196,13 +201,14 @@ enum ExpenseQuickAmount {
 
     /// 小框能不能直接存（nil＝可以）
     /// 1. 不是變動支出 → .links（這個小框只給變動支出頁）
-    /// 2. 連著股票 → .stock
+    /// 2. 股票賣出的虧損 → .stockSale；連著股票 → .stock
     /// 3. 有分帳 → .split；房子賣出的虧損 → .estateSale
     /// 4. 車子、保險、房子同時連了兩種以上（完整編輯頁一次只認一種）、保單反向連到這筆、
     ///    車子的鏡像或房子那一列對不上（vehicleMirror／estateItem 是 .mismatch）→ .links
     static func blocker(_ e: Expense, finance: FinanceStore, splits: ExpenseSplitIndex) -> Blocker? {
         guard e.expenseType == .variable else { return .links }
-        if e.linkedStockId != nil || finance.stocks.contains(where: { $0.linkedExpenseId == e.id }) { return .stock }
+        if finance.stocks.contains(where: { $0.linkedExpenseId == e.id }) { return .stockSale }
+        if e.linkedStockId != nil { return .stock }
         if splits.split(for: e) != nil { return .split }
         if finance.realEstates.contains(where: { $0.saleLinkedExpenseId == e.id }) { return .estateSale }
         let links = [e.linkedVehicleId != nil, e.linkedInsuranceId != nil, e.linkedRealEstateId != nil]
@@ -297,9 +303,14 @@ enum ExpenseQuickAmount {
         return f
     }()
 
+    /// 「1,235」「19.99」（最多 2 位小數、千分位；不帶幣別）
+    static func number(_ v: Double) -> String {
+        grouped.string(from: NSNumber(value: v)) ?? ExpenseAmountEdit.fieldText(v)
+    }
+
     /// 「NT$1,235」「美金 19.99」（最多 2 位小數、千分位）
     static func money(_ v: Double, code: String) -> String {
-        let n = grouped.string(from: NSNumber(value: v)) ?? ExpenseAmountEdit.fieldText(v)
+        let n = number(v)
         return FinanceRates.isNTD(code) ? "NT$" + n : code + " " + n
     }
 }
@@ -325,9 +336,16 @@ struct ExpenseAmountPopover: View {
     @State private var blocker: ExpenseQuickAmount.Blocker? = nil
     @State private var didLoad = false
     @State private var didSelectAll = false
+    /// 小框自己的那一格（UIKit 的 UITextField，弱參照）：幣別在別台改過、重新帶好之後要再整串選一次
+    @State private var fieldRef = FieldRef()
     /// 存的時候發現那一筆在別台改過幣別：重新帶好、寫一行請你再確認
     @State private var notice: String? = nil
     @FocusState private var focused: Bool
+
+    /// 小框那一格的弱參照（放在 @State 裡的是這個盒子，不是 UITextField 本身）
+    final class FieldRef {
+        weak var field: UITextField?
+    }
 
     /// 明寫 init：@EnvironmentObject／@FocusState private（沒有初始值）可能讓合成的 memberwise init 變 private
     init(expense: Expense, onFullEdit: @escaping (Expense) -> Void) {
@@ -358,7 +376,7 @@ struct ExpenseAmountPopover: View {
             amountBox(c: c, ink: ink)
             subLine
                 .padding(.top, 6)
-            buttons(ink: ink)
+            buttons(c: c, ink: ink)
                 .padding(.top, 12)
         }
         .padding(14)
@@ -368,7 +386,6 @@ struct ExpenseAmountPopover: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         // 鍵盤升起時由系統挪氣泡；裡面不再照鍵盤縮一次（縮了「儲存」那一列會被擠掉）
         .ignoresSafeArea(.keyboard)
-        .tint(TripInk.solid(c))
         // iPhone 上預設會退化成 sheet，指定 .popover 才會是真的氣泡
         .presentationCompactAdaptation(.popover)
         .onAppear { load() }
@@ -387,12 +404,20 @@ struct ExpenseAmountPopover: View {
             if notice != nil && s != loaded { notice = nil }
         }
         // 第一次拿到焦點時把整串選起來：直接打就換成新金額，按刪除鍵一次清空
+        // 通知是整個 App 的：只認數字鍵盤、字跟這一格一樣的那個（iPad 兩個視窗時另一邊的欄位不算）
         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
-            guard !didSelectAll, let field = note.object as? UITextField else { return }
+            guard !didSelectAll, let field = note.object as? UITextField,
+                  field.keyboardType == .decimalPad, (field.text ?? "") == text else { return }
             didSelectAll = true
-            DispatchQueue.main.async {
-                field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
-            }
+            fieldRef.field = field
+            Self.selectAll(field)
+        }
+    }
+
+    /// 下一輪再選：這一輪 UIKit 還會把游標放回它想放的地方
+    private static func selectAll(_ field: UITextField) {
+        DispatchQueue.main.async {
+            field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
         }
     }
 
@@ -426,11 +451,13 @@ struct ExpenseAmountPopover: View {
                     .font(.system(.title, design: .rounded).weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(ink)
+                    // 游標、反白跟字同色（深色模式是提亮的分類色）
+                    .tint(ink)
                     .submitLabel(.done)
                     .onSubmit { save() }
                     .accessibilityLabel("金額")
             } else {
-                Text(loaded)
+                Text(ExpenseQuickAmount.number(ExpenseQuickAmount.value(loaded) ?? 0))
                     .font(.system(.title, design: .rounded).weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(ink)
@@ -468,7 +495,11 @@ struct ExpenseAmountPopover: View {
         } else {
             let original = "原本 " + ExpenseQuickAmount.money(ExpenseQuickAmount.value(loaded) ?? 0, code: code)
             if !isNTD, rate != 1, let v = ExpenseQuickAmount.value(text) {
-                Text(original + "・約 " + ExpenseSplitText.ntd(v * rate))
+                // 沒改：寫原本存的台幣；改了：寫「新的」約多少（照現在設定裡的匯率），不讓人以為是原本那個數換算的
+                let ntdText: String = ExpenseQuickAmount.isUnchanged(text, loaded: loaded)
+                    ? "・約 " + ExpenseSplitText.ntd(shown.amount)
+                    : "・新的約 " + ExpenseSplitText.ntd(v * rate)
+                Text(original + ntdText)
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -481,7 +512,9 @@ struct ExpenseAmountPopover: View {
         }
     }
 
-    private func buttons(ink: Color) -> some View {
+    /// 〔儲存〕〔完整編輯〕的底是壓暗的分類色（白字 4.5 以上）；只掛在按鈕上——掛在整個小框的話，
+    /// 金額欄的游標和反白也會變成這個深色，深色模式下幾乎看不到
+    private func buttons(c: Color, ink: Color) -> some View {
         HStack(spacing: 10) {
             if blocker == nil {
                 Button {
@@ -505,6 +538,7 @@ struct ExpenseAmountPopover: View {
                         .frame(minWidth: 64)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(TripInk.solid(c))
                 .disabled(!canSave)
             } else {
                 Spacer(minLength: 0)
@@ -516,6 +550,7 @@ struct ExpenseAmountPopover: View {
                         .frame(minWidth: 64)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(TripInk.solid(c))
             }
         }
     }
@@ -549,6 +584,7 @@ struct ExpenseAmountPopover: View {
         case .changed:
             load(force: true)
             notice = "這筆剛在別台改過幣別，金額重新帶好了，請再確認一次"
+            if let field = fieldRef.field { Self.selectAll(field) }
         }
     }
 }

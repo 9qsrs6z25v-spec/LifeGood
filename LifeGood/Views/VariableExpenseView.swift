@@ -243,6 +243,10 @@ struct VariableExpenseView: View {
             }
             .task(id: "\(store.modifyID)-\(selectedCategory?.rawValue ?? "")-\(debouncedSearchText)") {
                 cachedFilteredExpenses = buildFilteredExpenses()
+                // [v25.678] 開著小框的那一筆不在清單裡了：開關清掉（那一列回來時小框才不會自己跳出來）
+                if let id = amountEditId, !cachedFilteredExpenses.contains(where: { $0.id == id }) {
+                    amountEditId = nil
+                }
             }
         }
     }
@@ -624,17 +628,26 @@ struct VariableExpenseView: View {
                 }),
             popover: {
                 ExpenseAmountPopover(expense: expense, onFullEdit: { e in openFullEditor(e) })
+                    // 那一列不見了（搜尋把它篩掉、別台把它改到別天或刪掉）時，小框跟著收、但系統不會把開關寫回 false：
+                    // 這裡補清，不然那一列回來時小框會自己再跳出來。只清自己那一筆（別的小框已經開了就不動）
+                    .onDisappear {
+                        if amountEditId == id { amountEditId = nil }
+                    }
                     .appStores()
             })
     }
 
     /// [v25.678] 小框的〔完整編輯〕：先收小框，等它收完（0.6 秒）才開編輯頁。
     /// popover 收起來的同時開 sheet 會被吃掉（iOS 26 前一個 presentation 還沒收完）；開的是 store 裡最新的那筆
+    /// 這 0.6 秒裡又開了別的（另一個小框、詳情卡、新增、誰還欠我）就不開：iOS 26 會把疊上去的那個吃掉，
+    /// expenseToEdit 卻留著，之後在不對的時候跳出來（同 LifeFinanceView.reopenAfterSheet 的做法）
     private func openFullEditor(_ e: Expense) {
         amountEditId = nil
         let id = e.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            guard let latest = store.expenses.first(where: { $0.id == id }) else { return }
+            guard amountEditId == nil, previewExpense == nil, expenseToEdit == nil,
+                  !showingAddSheet, owedSheet == nil,
+                  let latest = store.expenses.first(where: { $0.id == id }) else { return }
             expenseToEdit = latest
         }
     }
