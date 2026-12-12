@@ -77,6 +77,22 @@ function inBoard(P, side, a, y, w, h, frameHex, faceHex) {
 }
 // 從天花板吊下來的燈（燈在家具那層，線也是；第三人稱也看得到）
 function inHang(P, x, z, y, w, d, hex) { ib(P, x, y + 0.3, z, 0.03, IN.H - y - 0.3, 0.03, TL.metal, 0x4A4F5A); ib(P, x, y, z, w, 0.3, d, TL.paint, hex); }
+// [12/13] 叫號燈＋抽號碼機（稅務、醫療共用；號碼怎麼跳見 insideLive）。signX：叫號燈在北牆的 x；tx、tz：抽號碼機（螢幕朝東、走道那邊）；
+// top：機器頂、「抽號碼」小牌子的底色；words：叫到之後那幾句（QUEUE_WORDS）
+function inQueue(P, signX, tx, tz, top, words) {
+  const hd = P.room.d / 2;
+  // 只寫四位數、牌子 1.4×0.75：手機上第三人稱也看得清楚號碼（放在店名招牌旁邊，三種大小都不碰到）
+  P.signs.push({ side: 'N', text: '請稍候', bg: '#2B2F3A', w: 1.4, h: 0.75, x: signX, y: 2.1, z: -hd + 0.04, ry: 0, role: 'queue' });
+  ib(P, tx, 0, tz, 0.42, 1.25, 0.36, TL.metal, 0xC8CDD6, true);
+  ib(P, tx, 1.25, tz, 0.46, 0.08, 0.4, TL.paint, parseInt(top.slice(1), 16));
+  ib(P, tx + 0.22, 0.85, tz, 0.02, 0.26, 0.26, TL.paint, 0x8EC5F0);
+  ib(P, tx + 0.22, 0.55, tz, 0.02, 0.04, 0.18, TL.paint, 0x2B2F3A);
+  P.ticket = { x: tx, z: tz, spot: [tx + 0.62, tz] };   // 站在螢幕前面（走道那邊）抽號碼
+  // 機器上面一塊「抽號碼」小牌子（南北兩面都有：進門回頭、從等候椅那邊都看得到）
+  for (const [dz, ry] of [[0.006, 0], [-0.006, Math.PI]]) P.signs.push({ side: null, text: '抽號碼', bg: top, w: 0.46, h: 0.2, x: tx, y: 1.43, z: tz + dz, ry, role: 'ticket' });
+  P.queueWords = words;
+  P.feats.add('queue');
+}
 // 撞球（球心高 y＋半徑；不動的擺設用，跟會動的一樣大）
 function inBall(geo, x, y, z, hex) { const s = POOL.R * 1.7; box(geo, { x, y: y + POOL.R - s / 2, z, w: s, h: s, d: s, tile: TL.paint, c: lin(hex) }); }
 // 保齡球瓶（底座在 (x, y, z)，高 0.33）：細底、胖肚子、藍色脖子、小頭
@@ -108,6 +124,26 @@ function makeInThemes() { return {
       inBoard(P, 'N', hw - 1.3, 1.4, 1.5, 1.0, 0x5A4632, 0x2E3A33);
       for (let k = 0; k < 3; k++) ibw(P, 'N', hw - 1.3, 1.65 + k * 0.22, -hd + 0.11, 1.0, 0.06, 0.02, TL.white, 0xFFF3E0);
       if (R.size >= 2) { inPlant(P, -(hw - 0.5), hd - 0.5); inPlant(P, hw - 0.5, hd - 0.5); }
+      // [12/13] 補擺設：每張桌上兩個碗（對著兩邊的椅子）、筷筒、面紙盒，桌子上方一盞吊燈；冰箱上面的時鐘；門口右邊的今日推薦立牌（兩面都是黑板）
+      for (const sx of [-1, 1]) for (const z of spread(R.size, -hd + 2.3, hd - 1.6)) {
+        const tx = sx * x;
+        for (const bx of [-0.25, 0.25]) ib(P, tx + bx, 0.8, z, 0.16, 0.05, 0.16, TL.white, 0xFFFFFF);
+        ib(P, tx, 0.8, z - 0.25, 0.07, 0.15, 0.07, TL.plank, 0x8A5A34);
+        ib(P, tx, 0.95, z - 0.25, 0.04, 0.06, 0.04, TL.plank, 0xE8CDA0);
+        ib(P, tx, 0.8, z + 0.25, 0.13, 0.08, 0.1, TL.white, 0xF4F7F8);
+        inHang(P, tx, z, 2.1, 0.32, 0.32, 0xFFE2A8);
+      }
+      const ckx = -(hw - 0.6);
+      inBoard(P, 'N', ckx, 2.12, 0.42, 0.42, 0x5A4632, 0xFFFFFF);
+      ibw(P, 'N', ckx, 2.33, -hd + 0.115, 0.025, 0.11, 0.01, TL.paint, 0x2B2F3A);
+      ibw(P, 'N', ckx + 0.04, 2.315, -hd + 0.125, 0.08, 0.03, 0.01, TL.paint, 0x2B2F3A);
+      const ax = 1.55, az = hd - 0.95;
+      ib(P, ax, 0, az, 0.56, 0.9, 0.26, TL.plank, 0x8A6A45, true);
+      for (const s of [-1, 1]) {
+        ib(P, ax, 0.12, az + s * 0.135, 0.46, 0.68, 0.01, TL.paint, 0x2E3A33);
+        for (let k = 0; k < 3; k++) ib(P, ax, 0.62 - k * 0.15, az + s * 0.142, 0.3 - k * 0.06, 0.035, 0.004, TL.white, 0xFFF3E0);
+      }
+      P.feats.add('tableware');
       P.feats.add('tables');
     } },
   dailyNecessities: { floor: TL.slab, floorC: 0xE8E4D8, wallC: 0xF2F7EA, accent: 0x8CC152, sign: '#5E9E3A', counterC: 0xD8C8A8,
@@ -168,6 +204,8 @@ function makeInThemes() { return {
       const cx = hw - 1.0;
       ib(P, cx, 0, -hd + 0.3, 0.9, 1.6, 0.5, TL.white, 0xF7F9FA, true);
       ib(P, cx, 0.95, -hd + 0.56, 0.42, 0.12, 0.02, TL.paint, 0x2DB3C2); ib(P, cx, 0.8, -hd + 0.56, 0.12, 0.42, 0.02, TL.paint, 0x2DB3C2);
+      // [12/13] 叫號燈（北牆右邊、藥櫃上面）＋門口左邊的抽號碼機：叫到號碼到櫃台領藥（跟稅務同一套）
+      inQueue(P, hw - 1.1, -1.7, hd - 0.55, '#167A86', QUEUE_WORDS.medical);
       inPlant(P, -hw + 0.5, -hd + 0.5, true);
       // [12/9] 補擺設：視力表（北牆左邊，盆栽上面）、飲水機（西南角，候診椅旁）、門口右邊小盆栽
       const ex = -(hw - 1.2);
@@ -322,22 +360,11 @@ function makeInThemes() { return {
   tax: { floor: TL.slab, floorC: 0xE6E8EC, wallC: 0xF7F8FA, accent: 0x8A94A6, sign: '#6E7890', counterC: 0xC8CDD6,
     furnish(P, R) {
       const hw = R.w / 2, hd = R.d / 2, x = sideX(R);
-      // 叫號燈（北牆左邊）。[12/12] 號碼會一號一號往上跳（insideLive）；門口左邊的抽號碼機可以抽一張，叫到會提醒
-      // [12/12 審查] 只寫四位數、牌子放大（1.4×0.75）：手機上第三人稱也看得清楚號碼（放在店名招牌左邊，三種大小都不碰到）
-      P.signs.push({ side: 'N', text: '請稍候', bg: '#2B2F3A', w: 1.4, h: 0.75, x: -(hw - 1.1), y: 2.1, z: -hd + 0.04, ry: 0, role: 'queue' });
       for (const sx of [-1, 1]) for (const z of spread(R.size, -hd + 2.6, hd - 1.4)) for (let k = 0; k < 3; k++) inChair(P, sx * x - 0.55 + k * 0.55, z, 'N', 0x8A94A6);
       ib(P, hw - 0.45, 0, hd - 0.9, 0.5, 1.3, 0.8, TL.plank, 0xC8CDD6, true);
       for (let k = 0; k < 3; k++) ib(P, hw - 0.71, 0.4 + k * 0.3, hd - 0.9, 0.02, 0.22, 0.6, TL.white, IN_COLORS[k]);
-      // [12/9] 補擺設：門口左邊的抽號碼機（螢幕朝走道）、北牆右邊的公告欄、西南角盆栽
-      const tx = -1.7, tz = hd - 0.55;
-      ib(P, tx, 0, tz, 0.42, 1.25, 0.36, TL.metal, 0xC8CDD6, true);
-      ib(P, tx, 1.25, tz, 0.46, 0.08, 0.4, TL.paint, 0x6E7890);
-      ib(P, tx + 0.22, 0.85, tz, 0.02, 0.26, 0.26, TL.paint, 0x8EC5F0);
-      ib(P, tx + 0.22, 0.55, tz, 0.02, 0.04, 0.18, TL.paint, 0x2B2F3A);
-      P.ticket = { x: tx, z: tz, spot: [tx + 0.62, tz] };   // 站在螢幕前面（走道那邊）抽號碼
-      // 機器上面一塊「抽號碼」小牌子（南北兩面都有：進門回頭、從等候椅那邊都看得到）
-      for (const [dz, ry] of [[0.006, 0], [-0.006, Math.PI]]) P.signs.push({ side: null, text: '抽號碼', bg: '#6E7890', w: 0.46, h: 0.2, x: tx, y: 1.43, z: tz + dz, ry, role: 'ticket' });
-      P.feats.add('queue');
+      // 叫號燈（北牆左邊）＋門口左邊的抽號碼機（[12/12]；12/13 改成跟醫療共用 inQueue，位置、顏色、字都一樣）；北牆右邊的公告欄、西南角盆栽
+      inQueue(P, -(hw - 1.1), -1.7, hd - 0.55, '#6E7890', QUEUE_WORDS.tax);
       const nx = hw - 1.2;
       inBoard(P, 'N', nx, 1.15, 1.2, 0.85, 0x8A6A45, 0xD9BF94);
       for (const [px, py, c] of [[-0.33, 1.55, 0xFFFFFF], [0.02, 1.5, 0xFFF3B0], [0.34, 1.56, 0xFFFFFF], [-0.15, 1.27, 0xDDEBFF], [0.25, 1.26, 0xFFFFFF]]) {
@@ -400,6 +427,24 @@ function makeInThemes() { return {
       ib(P, 0, 2.5, 0.2, 0.03, IN.H - 2.5, 0.03, TL.metal, 0x8A8F99); ib(P, 0, 2.2, 0.2, 0.35, 0.35, 0.35, TL.metal, 0xDDE3EA);
       if (R.size >= 2) { ib(P, -hw + 1.0, 0, hd - 1.5, 1.5, 0.2, 1.5, TL.paint, 0x2A3558, true); ib(P, -hw + 1.0, 0.2, hd - 1.5, 0.05, 1.3, 0.05, TL.metal, 0x8A8F99); ib(P, -hw + 1.0, 1.5, hd - 1.5, 0.1, 0.18, 0.1, TL.metal, 0x2B2B35); }
       if (R.size >= 3) for (const s of [-1, 1]) ib(P, -hw + 0.4, 0, -0.3 + s * 1.8, 0.5, 1.6, 0.5, TL.metal, 0x12151C, true);
+      // [12/13] 補擺設：螢幕兩邊牆上的小音箱（大店本來就有落地的，不重複）；桌上兩杯飲料（吸管）、點歌平板、面紙盒；門口右邊牆上的服務鈴
+      if (R.size < 3) for (const s of [-1, 1]) {
+        const az = -0.3 + s * (sw / 2 + 0.35);
+        ibw(P, 'W', -hw + 0.12, 1.9, az, 0.2, 0.36, 0.26, TL.metal, 0x12151C);
+        ibw(P, 'W', -hw + 0.23, 1.98, az, 0.02, 0.2, 0.18, TL.metal, 0x2B2B35);
+      }
+      const kx = hw - 1.6;
+      for (const [gx, gz, c] of [[kx - 0.15, -1.0, 0x9B6BFF], [kx + 0.15, -0.95, 0x2DE0E8]]) {
+        ib(P, gx, 0.5, gz, 0.07, 0.13, 0.07, TL.white, 0xCFE8FF);
+        ib(P, gx, 0.63, gz, 0.012, 0.07, 0.012, TL.paint, c);
+      }
+      ib(P, kx - 0.1, 0.5, -0.2, 0.17, 0.02, 0.24, TL.metal, 0x12151C);
+      ib(P, kx - 0.1, 0.52, -0.2, 0.14, 0.006, 0.2, TL.white, 0x2DE0E8);
+      ib(P, kx, 0.5, 0.42, 0.2, 0.08, 0.11, TL.white, 0xFFFFFF);
+      ib(P, kx, 0.58, 0.42, 0.06, 0.03, 0.04, TL.white, 0xF4F7F8);
+      ibw(P, 'S', 1.35, 1.15, hd - 0.03, 0.26, 0.34, 0.04, TL.metal, 0xC9CED8);
+      ibw(P, 'S', 1.35, 1.27, hd - 0.06, 0.1, 0.1, 0.02, TL.paint, 0xF2C14E);
+      P.feats.add('ktvProps');
       P.feats.add('screen'); P.feats.add('sofa');
     } },
   bowling: { floor: TL.slab, floorC: 0xE4E7EE, wallC: 0xEEF1F8, baseC: 0x24406E, accent: 0xF2C14E, sign: '#24406E', counterC: 0x24406E,
@@ -563,7 +608,7 @@ function insideBuild(sh) {
     (walls[s.side] || group).add(m);
     signs.push(m);
   }
-  return { R, th, group, walls, ceil, signs, cols: P.cols, counter: P.counter, feats: [...P.feats], lanes: P.lanes, cages: P.cages, tables: P.tables, screens: P.screens, extras, ticket: P.ticket || null };
+  return { R, th, group, walls, ceil, signs, cols: P.cols, counter: P.counter, feats: [...P.feats], lanes: P.lanes, cages: P.cages, tables: P.tables, screens: P.screens, extras, ticket: P.ticket || null, queueWords: P.queueWords || null };
 }
 function disposeInside(S) {
   S.group.traverse(o => { if (o.isMesh && o.geometry && !o.userData.sign) o.geometry.dispose(); });
@@ -589,7 +634,7 @@ function enterShop(id, opt) {
     exit: [0, B.R.d / 2 - 0.45], ret, saved: [], townCols: colliders, bg: scene.background, fog: scene.fog, preview: !!(opt && opt.preview) };
   // [12/12] 稅務的叫號燈：從這間店自己的號碼開始（每間不一樣，走出去就丟掉，不存）
   const qs = B.signs.find(m => m.userData.signRole === 'queue');
-  inShop.queue = qs ? { sign: qs, now: queueStart(sh.id), t: 0, mine: null, called: null, k: 0 } : null;
+  inShop.queue = qs ? { sign: qs, now: queueStart(sh.id), t: 0, mine: null, called: null, k: 0, words: B.queueWords || QUEUE_WORDS.tax } : null;
   if (qs) setSignText(qs, queueText(inShop.queue.now));
   colliders = B.cols;
   scene.add(B.group);
@@ -627,6 +672,11 @@ function leaveShop(quiet) {
 // ---------------- [12/12] 稅務叫號：螢幕上的號碼一號一號往上跳；抽了號碼之後跳快一點，叫到你的號碼會提醒 ----------------
 // GAP：平常幾秒跳一號；FAST：手上有號碼時；前面還有 3～5 位。聲音打開時每跳一號「叮咚」一聲。開著對話框時不跳
 const QUEUE = { GAP: 9, FAST: 3, AHEAD: 3 };
+// [12/13] 叫到號碼之後的那幾句：稅務到櫃台辦事、醫療到櫃台領藥
+const QUEUE_WORDS = {
+  tax: { call: '請到櫃台', prompt: '到櫃台辦事', action: '辦事', done: ' 號辦好了', thanks: '謝謝你耐心等候' },
+  medical: { call: '請到櫃台領藥', prompt: '到櫃台領藥', action: '領藥', done: ' 號領好藥了', thanks: '保重身體' },
+};
 const queuePad = n => String(n).padStart(4, '0');
 const queueText = n => queuePad(n);   // 叫號燈只寫四位數（字才夠大）
 function queueStart(id) {
@@ -645,7 +695,7 @@ function insideLive(dt, force) {
   if (Q.mine != null && Q.now >= Q.mine) {
     // 叫到你：三聲的「叮咚叮」（跟平常的不一樣）；到櫃台按一下才算辦好（Q.called）
     sfx('chime', 1, 'call');
-    toast('輪到 ' + queuePad(Q.mine) + ' 號了', '請到櫃台');
+    toast('輪到 ' + queuePad(Q.mine) + ' 號了', Q.words.call);
     Q.called = Q.mine; Q.mine = null;
     lastPromptKey = '#';
   } else sfx('chime', Q.mine != null ? 0.8 : 0.3);   // 沒抽號碼時小聲一點（站久了不吵）
@@ -685,7 +735,7 @@ function insideTarget() {
   const dCo = S.counter ? Math.hypot(player.x - S.counter.spot[0], player.z - S.counter.spot[1]) : 99;
   // [12/12] 稅務叫到你的號碼之後：櫃台先辦事（按一下就辦好），再按才是店家卡
   if (dCo < 1.1 && dCo <= dEx && S.queue && S.queue.called != null)
-    return { kind: 'counter', id: S.id + '#counter#q' + S.queue.called, label: '櫃台', prompt: pre + '到櫃台辦事（' + queuePad(S.queue.called) + ' 號）', action: '辦事' };
+    return { kind: 'counter', id: S.id + '#counter#q' + S.queue.called, label: '櫃台', prompt: pre + S.queue.words.prompt + '（' + queuePad(S.queue.called) + ' 號）', action: S.queue.words.action };
   if (dCo < 1.1 && dCo <= dEx) return { kind: 'counter', id: S.id + '#counter', label: '櫃台', prompt: pre + (S.preview ? '看看櫃台' : '在櫃台打開店家卡（改名、擴大營業）'), action: '櫃台' };
   // [段 3] 小遊戲：球道前面（犯規線附近）、本壘板旁邊
   for (const L of S.lanes) if (Math.abs(player.x - L.x) < 0.62 && player.z > L.z1 - 1.3 && player.z < L.z1 + 0.6)
@@ -712,7 +762,7 @@ function insideInteract(t) {
   if (t.kind === 'counter' && inShop.queue && inShop.queue.called != null) {
     const n = inShop.queue.called;
     inShop.queue.called = null;
-    toast(queuePad(n) + ' 號辦好了', '謝謝你耐心等候');
+    toast(queuePad(n) + inShop.queue.words.done, inShop.queue.words.thanks);
     beep(SND.tick);
     lastPromptKey = '#';
     return true;

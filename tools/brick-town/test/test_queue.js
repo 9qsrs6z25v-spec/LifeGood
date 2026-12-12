@@ -1,5 +1,6 @@
 // [12/12] 稅務叫號：北牆的叫號燈（四位數）一號一號往上跳（平常 9 秒、手上有號碼時 3 秒）；門口左邊的抽號碼機可以抽一張（前面還有 3～5 位），叫到會提醒，到櫃台按一下辦好；
 // 開著對話框時不跳；走出去就丟掉（不存）。工作室多了畫架下的防塵布、筆刷桶、草稿板、靠在南牆的三幅畫
+// [12/13] 醫療也有叫號（藥櫃上面的叫號燈、門口左邊的抽號碼機，叫到去櫃台領藥）；KTV、餐廳補擺設
 // node test/test_queue.js（MAC=1 跑電腦版的檔）
 const L = require('../test_lib.js');
 const path = require('path');
@@ -100,14 +101,15 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   // Q5b 叫到之後到櫃台：提示「到櫃台辦事（0xxx 號）」；按一下「0xxx 號辦好了」；之後櫃台回到平常的樣子
   await page.evaluate(() => { for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); });
   await page.evaluate(() => brickTown.goInside('counter'));
-  const p5b = await prompt();
+  const p5b = await prompt(), a5b = await page.evaluate(() => document.getElementById('action-btn').textContent);
   await page.keyboard.press('Space');
   await page.waitForTimeout(100);
-  const t5b = await toasts(), q5b = (await inside()).queue, p5c = await prompt();
+  // 按完之後的提示：直接算（不等下一格畫面重畫，慢的機器上才不會讀到舊的）
+  const t5b = await toasts(), q5b = (await inside()).queue, p5c = await page.evaluate(() => (brickTown.target() || {}).prompt || '');
   texts.push(p5b, ...t5b);
   L.check('Q5b after being called the counter says 到櫃台辦事（0xxx 號）; Space → 0xxx 號辦好了; then the counter is back to normal',
-    p5b.includes('到櫃台辦事（' + String(mine).padStart(4, '0') + ' 號）') && t5b.some(x => x.includes(String(mine).padStart(4, '0') + ' 號辦好了')) && q5b.called == null && !p5c.includes('辦事'),
-    { p5b, t5b, q5b, p5c });
+    p5b.includes('到櫃台辦事（' + String(mine).padStart(4, '0') + ' 號）') && a5b === '辦事' && t5b.some(x => x.includes(String(mine).padStart(4, '0') + ' 號辦好了')) && q5b.called == null && !p5c.includes('辦事'),
+    { p5b, a5b, t5b, q5b, p5c });
   await page.evaluate(() => brickTown.setSound(false));
 
   // Q6 開著對話框（地圖）的時候不跳
@@ -131,8 +133,8 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   const saved = await page.evaluate(() => JSON.stringify(brickTown.getState()));
   L.check('Q7 leaving drops the ticket; coming back starts again; nothing saved', had != null && q7.mine == null && q7.now === start && !/queue|ticket|請 0/.test(saved), { had, q7 });
 
-  // Q8 別的店沒有叫號（insideSim 不會出錯）；三種大小的稅務都有抽號碼機、而且從門口走得到
-  await page.evaluate(() => brickTown.previewInside({ cat: 'medical', size: 2, name: '小診所' }));
+  // Q8 別的店沒有叫號（insideSim 不會出錯；12/13 起醫療也有，改用餐廳）；三種大小的稅務都有抽號碼機、而且從門口走得到
+  await page.evaluate(() => brickTown.previewInside({ cat: 'food', size: 2, name: '小餐館' }));
   const q8 = await sim(30);
   const reach = [];
   for (const size of [1, 2, 3]) {
@@ -160,6 +162,60 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
     }
   }
   L.check('Q9 workshop has the new props (studioProps; canvases against the west wall south of the bench) at all sizes and the counter is still there', studio.every(x => x.feats.includes('studioProps') && x.feats.includes('workbench') && x.west && x.okC && x.pc.includes('櫃台')), studio);
+
+  // M1 醫療：三種大小都有叫號燈（四位數，每間從自己的號碼開始）、兩面「抽號碼」、抽號碼機走得到；病床還在
+  const med = [];
+  for (const size of [1, 2, 3]) {
+    await page.evaluate(s => brickTown.previewInside({ cat: 'medical', size: s, name: '小診所', id: 'med-' + s }) && brickTown.insideFreeze(true), size);
+    const r = await inside();
+    const ok = await page.evaluate(() => brickTown.goInside('ticket'));
+    const pr = await prompt();
+    med.push({ size, text: r.queue && r.queue.text, ticket: r.ticket, labels: r.signs.filter(x => x === '抽號碼').length, feats: r.features, ok, pr });
+  }
+  L.check('M1 medical (all sizes): queue sign with four digits, two 抽號碼 labels, a reachable ticket machine; the beds are still there',
+    med.every(x => /^0\d{3}$/.test(x.text || '') && x.ticket && x.labels === 2 && x.feats.includes('queue') && x.feats.includes('beds') && x.ok && x.pr.includes('抽號碼')), med);
+
+  // M2 醫療叫號：抽號碼 → 叫到「輪到 0xxx 號了・請到櫃台領藥」→ 櫃台「到櫃台領藥（0xxx 號）」→ 按一下「0xxx 號領好藥了・保重身體」→ 櫃台回到平常
+  await page.evaluate(() => brickTown.previewInside({ cat: 'medical', size: 1, name: '小診所', id: 'med-flow' }) && brickTown.insideFreeze(true));
+  await page.evaluate(() => { for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); brickTown.goInside('ticket'); });
+  await page.click('canvas');
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(100);
+  const mMine = (await inside()).queue.mine;
+  let mCalled = null;
+  for (let k = 0; k < 40 && !mCalled; k++) { const r = await sim(0.5); if (r.queue.called != null) mCalled = r.queue; }
+  const mt1 = await toasts();
+  await page.evaluate(() => { for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); brickTown.goInside('counter'); });
+  const mp = await prompt(), ma = await page.evaluate(() => document.getElementById('action-btn').textContent);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(100);
+  const mt2 = await toasts(), mq = (await inside()).queue, mp2 = await page.evaluate(() => (brickTown.target() || {}).prompt || '');
+  const pad = n => String(n).padStart(4, '0');
+  texts.push(mp, mp2, ...mt1, ...mt2);
+  L.check('M2 medical: take a number → 輪到 0xxx 號了・請到櫃台領藥 → counter 到櫃台領藥（0xxx 號）(button 領藥) → 0xxx 號領好藥了・保重身體 → counter back to normal',
+    mMine != null && mCalled && mCalled.called === mMine && mt1.some(x => x.includes('輪到 ' + pad(mMine) + ' 號了') && x.includes('請到櫃台領藥')) &&
+    mp.includes('到櫃台領藥（' + pad(mMine) + ' 號）') && ma === '領藥' && mt2.some(x => x.includes(pad(mMine) + ' 號領好藥了') && x.includes('保重身體')) && mq.called == null && !mp2.includes('領藥'),
+    { mMine, mCalled, mt1, mp, ma, mt2, mp2 });
+  await page.evaluate(() => brickTown.goInside('ticket'));
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: SHOT('medical_queue') });
+
+  // M3 KTV、餐廳補擺設（ktvProps、tableware）：三種大小都在，櫃台、出口照樣走得到
+  const props = [];
+  for (const [cat, kind, feat, name] of [['friends', 'ktv', 'ktvProps', '好友 KTV'], ['food', null, 'tableware', '小餐館']]) for (const size of [1, 2, 3]) {
+    await page.evaluate(([c, k, s, n]) => brickTown.previewInside(Object.assign({ cat: c, size: s, name: n }, k ? { kind: k } : {})), [cat, kind, size, name]);
+    const r = await inside();
+    // 餐廳的今日推薦立牌擋得住人（擺設裡唯一新的實心東西）
+    const board = cat !== 'food' ? true : await page.evaluate(() => { const S = brickTown.debugInsideCols(), hd = S.room.d / 2, near = (a, b) => Math.abs(a - b) < 1e-6;
+      return S.cols.some(c => near(c.minx, 1.27) && near(c.maxx, 1.83) && near(c.minz, hd - 1.08) && near(c.maxz, hd - 0.82)); });
+    const okC = await page.evaluate(() => brickTown.goInside('counter'));
+    const pc = await prompt();
+    const okE = await page.evaluate(() => brickTown.goInside('exit'));
+    const pe2 = await prompt();
+    props.push({ cat, size, feats: r.features, board, okC, pc, okE, pe2 });
+    if (size === 2) { await page.evaluate(() => brickTown.goInside('entry')); await page.waitForTimeout(200); await page.screenshot({ path: SHOT(cat === 'food' ? 'food_props' : 'ktv_props') }); }
+  }
+  L.check('M3 KTV and restaurant props at every size (ktvProps / tableware; the specials board is solid); counter and exit still reachable', props.every(x => x.feats.includes(x.cat === 'food' ? 'tableware' : 'ktvProps') && x.board && x.okC && x.pc.includes('櫃台') && x.okE && x.pe2.includes('走出店外')), props);
 
   // 截圖：稅務的叫號燈、抽號碼機
   await page.evaluate(() => brickTown.previewInside({ cat: 'tax', size: 2, name: '稅務小站', id: 'tax-a' }));
