@@ -340,10 +340,16 @@ struct ExpenseAmountPopover: View {
     @State private var didLoad = false
     /// [v25.680] 數字鍵打開了沒。預設關（使用者：「預設不跑出鍵盤也不要選到數字窗格」）：點金額或〔改金額〕才打開
     @State private var editing = false
+    /// 數字鍵打開的那一刻：之後 0.35 秒內的按鍵不理（連點〔改金額〕的第二下會落在剛長出來的鍵上）
+    @State private var editStartedAt: Date = .distantPast
+    /// 剛剛那一下打不進去（小數已經兩位、整數 13 位、第二個小數點）：下面那行改寫要先刪
+    @State private var rejected = false
     /// 存的時候發現那一筆在別台改過幣別：重新帶好、寫一行請你再確認
     @State private var notice: String? = nil
+    /// iPad、Mac（跑 iPad 版）接實體鍵盤時直接打數字、⌫、Return（HardwareAmountKeys；iPhone 不掛）
+    @FocusState private var keysFocused: Bool
 
-    /// 明寫 init：@EnvironmentObject private（沒有初始值）可能讓合成的 memberwise init 變 private
+    /// 明寫 init：@EnvironmentObject／@FocusState private（沒有初始值）可能讓合成的 memberwise init 變 private
     init(expense: Expense, onFullEdit: @escaping (Expense) -> Void) {
         self.expense = expense
         self.onFullEdit = onFullEdit
@@ -356,20 +362,52 @@ struct ExpenseAmountPopover: View {
         return f
     }()
 
-    /// 數字鍵：跟手機的數字鍵盤同一個排法
-    private static let keyRows: [[String]] = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], [".", "0", "⌫"]]
+    /// 數字鍵：一排四個、三排（打開時小框只多長 116pt；排成手機那樣 4 排會多 188pt，
+    /// 小框長高之後系統可能把它挪到金額的另一邊、或在小螢幕上把〔儲存〕那一列切掉）
+    private static let keyRows: [[String]] = [["1", "2", "3", "⌫"], ["4", "5", "6", "."], ["7", "8", "9", "0"]]
 
     private var shown: Expense { current ?? expense }
     private var code: String { shown.currencyCode }
     private var isNTD: Bool { FinanceRates.isNTD(code) }
     private var rate: Double { ExpenseQuickAmount.multiplier(code: code, rates: store.currencyRates) }
-    private var canSave: Bool { blocker == nil && ExpenseQuickAmount.value(text) != nil }
+    /// 有改才能存：沒改的〔儲存〕是灰的（連點〔改金額〕的第二下落在它身上也不會關掉小框；不改就點外面關）
+    private var canSave: Bool {
+        blocker == nil && ExpenseQuickAmount.value(text) != nil && !ExpenseQuickAmount.isUnchanged(text, loaded: loaded)
+    }
+    /// iPad、Mac 才接實體鍵盤（iPhone 一律不掛 focusable，免得動到點按）
+    private var takesHardwareKeys: Bool {
+        ProcessInfo.processInfo.isiOSAppOnMac || UIDevice.current.userInterfaceIdiom == .pad
+    }
 
     var body: some View {
+        // 放得下就照原本的高度；系統給的高度不夠（小螢幕、大字、搜尋的鍵盤還開著）就整張可以捲，〔儲存〕不會被切掉
+        ViewThatFits(in: .vertical) {
+            card
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                card
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        // 寬度照行程的花費氣泡：288 ＋ 兩側 16pt 安全邊 ＝ 320，最小的 iPhone 直向（375pt）氣泡也指得到金額
+        .frame(width: 288)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        // 搜尋欄的鍵盤還開著時由系統挪氣泡；裡面不再照鍵盤縮一次
+        .ignoresSafeArea(.keyboard)
+        .modifier(HardwareAmountKeys(enabled: takesHardwareKeys && editing && blocker == nil,
+                                     focused: $keysFocused,
+                                     onKey: { k in press(k) },
+                                     onReturn: { if canSave { save() } }))
+        // iPhone 上預設會退化成 sheet，指定 .popover 才會是真的氣泡
+        .presentationCompactAdaptation(.popover)
+        .onAppear { load() }
+    }
+
+    private var card: some View {
         let theme = MoneyArtTheme.of(shown)
         let c = theme.tintColor
         let ink = theme.ink(scheme)
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             header(c)
                 .padding(.bottom, 10)
             amountBox(c: c, ink: ink)
@@ -377,20 +415,14 @@ struct ExpenseAmountPopover: View {
                 .padding(.top, 6)
             if editing && blocker == nil {
                 keypad
-                    .padding(.top, 10)
+                    .padding(.top, 8)
                     .transition(.opacity)
             }
             buttons(c: c, ink: ink)
                 .padding(.top, 12)
         }
         .padding(14)
-        // 寬度照行程的花費氣泡：288 ＋ 兩側 16pt 安全邊 ＝ 320，最小的 iPhone 直向（375pt）氣泡也指得到金額
         .frame(width: 288)
-        .fixedSize(horizontal: false, vertical: true)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        // iPhone 上預設會退化成 sheet，指定 .popover 才會是真的氣泡
-        .presentationCompactAdaptation(.popover)
-        .onAppear { load() }
     }
 
     private func header(_ c: Color) -> some View {
@@ -422,11 +454,19 @@ struct ExpenseAmountPopover: View {
                     .fixedSize()
                 amountText(ink: ink)
             }
+            // VoiceOver：幣別＋數字唸成一個（「金額 NT$ 235」），還沒打開數字鍵時是一顆按鈕
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(amountA11y)
+            .accessibilityHint(Text(active || blocker != nil ? "" : "點兩下開始改金額"))
+            .accessibilityAddTraits(active || blocker != nil ? [] : .isButton)
+            .accessibilityAction { startEditing() }
             if active {
-                // 游標：一直亮著的細條（不閃，看得出「接著打在這裡」就好）
+                // 游標：一直亮著的細條（不閃，看得出「接著打在這裡」就好）。用字的顏色：
+                // 壓暗的分類色在深色模式的底上幾乎看不到
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(TripInk.solid(c))
+                    .fill(ink)
                     .frame(width: 2, height: 26)
+                    .accessibilityHidden(true)
             }
             Spacer(minLength: 4)
             if active {
@@ -434,6 +474,8 @@ struct ExpenseAmountPopover: View {
                     Button {
                         text = ""
                         notice = nil
+                        rejected = false
+                        announce()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 17))
@@ -462,8 +504,6 @@ struct ExpenseAmountPopover: View {
         .contentShape(Rectangle())
         .onTapGesture { startEditing() }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(amountA11y)
-        .accessibilityHint(Text(active || blocker != nil ? "" : "點兩下開始改金額"))
     }
 
     /// 大數字：打的時候加千分位；全部刪掉時寫一個淡淡的 0
@@ -512,6 +552,11 @@ struct ExpenseAmountPopover: View {
             Text("點一下金額就能改")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        } else if rejected {
+            Label("這裡打不進去了：先按 ⌫ 或右邊的 ⓧ 刪掉再打", systemImage: "exclamationmark.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         } else {
             let original = "原本 " + ExpenseQuickAmount.money(ExpenseQuickAmount.value(loaded) ?? 0, code: code)
             if !isNTD, rate != 1, let v = ExpenseQuickAmount.value(text) {
@@ -536,7 +581,7 @@ struct ExpenseAmountPopover: View {
     private var keypad: some View {
         VStack(spacing: 6) {
             ForEach(Self.keyRows, id: \.self) { row in
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     ForEach(row, id: \.self) { k in
                         keyButton(k)
                     }
@@ -560,7 +605,7 @@ struct ExpenseAmountPopover: View {
             }
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity)
-            .frame(height: 40)
+            .frame(height: 36)
             .contentShape(Rectangle())
         }
         .buttonStyle(QuickAmountKeyStyle(dark: scheme == .dark))
@@ -623,19 +668,41 @@ struct ExpenseAmountPopover: View {
 
     private func startEditing() {
         guard blocker == nil, !editing else { return }
+        editStartedAt = Date()
         if reduceMotion {
             editing = true
         } else {
             withAnimation(.easeOut(duration: 0.18)) { editing = true }
         }
+        if takesHardwareKeys { keysFocused = true }
     }
 
+    /// 剛打開數字鍵的 0.35 秒內不收按鍵、不存（連點的第二下）
+    private var inputReady: Bool { Date().timeIntervalSince(editStartedAt) > 0.35 }
+
     private func press(_ k: String) {
+        guard editing, blocker == nil, inputReady else { return }
         let next = ExpenseQuickAmount.typing(text, key: k)
-        guard next != text else { return }
+        guard next != text else {
+            // 打不進去：重一點震一下、下面那行說要先刪（「0」再按 0、空的再按 ⌫ 不算，那兩個本來就沒事）
+            let noop = (k == "⌫" && text.isEmpty) || (k == "0" && text == "0")
+            if !noop {
+                rejected = true
+                UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.9)
+            }
+            return
+        }
         text = next
         notice = nil
+        rejected = false
         UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
+        announce()
+    }
+
+    /// VoiceOver 開著時，每按一下唸出現在的金額（不然要滑回金額那一格才聽得到打了什麼）
+    private func announce() {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        UIAccessibility.post(notification: .announcement, argument: amountA11y)
     }
 
     private func load(force: Bool = false) {
@@ -650,7 +717,7 @@ struct ExpenseAmountPopover: View {
     }
 
     private func save() {
-        guard blocker == nil, let v = ExpenseQuickAmount.value(text) else { return }
+        guard blocker == nil, inputReady, let v = ExpenseQuickAmount.value(text) else { return }
         if ExpenseQuickAmount.isUnchanged(text, loaded: loaded) {
             dismiss()
             return
@@ -669,6 +736,39 @@ struct ExpenseAmountPopover: View {
         case .changed:
             load(force: true)
             notice = "這筆剛在別台改過幣別，金額重新帶好了，請再確認一次"
+        }
+    }
+}
+
+/// iPad、Mac（跑 iPad 版）接實體鍵盤：數字、小數點、⌫、Return（＝〔儲存〕）。
+/// 只在 enabled 時掛 focusable（iPhone 一律不掛：不是文字欄位，不會叫出鍵盤，但也不去動 iPhone 的點按）
+private struct HardwareAmountKeys: ViewModifier {
+    let enabled: Bool
+    @FocusState.Binding var focused: Bool
+    let onKey: (String) -> Void
+    let onReturn: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .focusable()
+                .focused($focused)
+                .focusEffectDisabled()
+                .onKeyPress(characters: CharacterSet(charactersIn: "0123456789.")) { press in
+                    for ch in press.characters { onKey(String(ch)) }
+                    return .handled
+                }
+                .onKeyPress(.delete) {
+                    onKey("⌫")
+                    return .handled
+                }
+                .onKeyPress(.return) {
+                    onReturn()
+                    return .handled
+                }
+        } else {
+            content
         }
     }
 }
