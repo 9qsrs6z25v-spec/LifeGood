@@ -31,12 +31,15 @@ enum TripMapSnapshot {
     ///
     /// - Parameters:
     ///   - polylines: 真實路徑（畫實線）。沒有的段落放進 straights 畫虛線。
+    ///   - markerScale: [v25.679] 大頭針、字、線的粗細的倍數。1＝原本的大小（給 820～900 寬的圖）；
+    ///     整趟分享圖改成 430 寬之後地圖只有 382 寬，用 0.62（大頭針半徑 17 → 約 10.5）
     static func image(coordinates: [CLLocationCoordinate2D],
                       polylines: [(MKPolyline, UIColor)],
                       straights: [([CLLocationCoordinate2D], UIColor)],
                       markers: [Marker],
                       size: CGSize,
-                      scale: CGFloat) async -> UIImage? {
+                      scale: CGFloat,
+                      markerScale k: CGFloat = 1) async -> UIImage? {
         guard let region = region(for: coordinates, polylines: polylines.map(\.0)) else {
             return nil
         }
@@ -61,7 +64,7 @@ enum TripMapSnapshot {
 
             for (polyline, color) in polylines {
                 let path = bezier(for: coords(of: polyline), snapshot: snapshot)
-                path.lineWidth = 7
+                path.lineWidth = 7 * k
                 path.lineCapStyle = .round
                 path.lineJoinStyle = .round
                 color.setStroke()
@@ -69,14 +72,14 @@ enum TripMapSnapshot {
             }
             for (line, color) in straights {
                 let path = bezier(for: line, snapshot: snapshot)
-                path.lineWidth = 5
+                path.lineWidth = 5 * k
                 path.lineCapStyle = .round
-                path.setLineDash([14, 10], count: 2, phase: 0)
+                path.setLineDash([14 * k, 10 * k], count: 2, phase: 0)
                 color.withAlphaComponent(0.65).setStroke()
                 path.stroke()
             }
             for marker in markers {
-                draw(marker, snapshot: snapshot, size: size)
+                draw(marker, snapshot: snapshot, size: size, k: k)
             }
         }
     }
@@ -100,24 +103,25 @@ enum TripMapSnapshot {
 
     private static func draw(_ marker: Marker,
                              snapshot: MKMapSnapshotter.Snapshot,
-                             size: CGSize) {
+                             size: CGSize,
+                             k: CGFloat) {
         let center = snapshot.point(for: marker.coordinate)
         // 超出畫面的點不畫：MKMapSnapshotter 的 region 會被地圖自己微調，
         // 邊緣的點有可能落在圖外，硬畫會在邊上留下半顆殘影
         guard center.x > -40, center.y > -40,
               center.x < size.width + 40, center.y < size.height + 40 else { return }
 
-        let radius: CGFloat = 17
+        let radius: CGFloat = 17 * k
         let rect = CGRect(x: center.x - radius, y: center.y - radius,
                           width: radius * 2, height: radius * 2)
         UIColor.white.setFill()
-        UIBezierPath(ovalIn: rect.insetBy(dx: -2.5, dy: -2.5)).fill()
+        UIBezierPath(ovalIn: rect.insetBy(dx: -2.5 * k, dy: -2.5 * k)).fill()
         marker.color.setFill()
         UIBezierPath(ovalIn: rect).fill()
 
         let label = marker.isLodging ? "宿" : marker.text
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: marker.isLodging ? 15 : 17, weight: .bold),
+            .font: UIFont.systemFont(ofSize: (marker.isLodging ? 15 : 17) * k, weight: .bold),
             .foregroundColor: UIColor.white
         ]
         let string = NSAttributedString(string: label, attributes: attributes)
@@ -126,12 +130,12 @@ enum TripMapSnapshot {
                                 y: center.y - textSize.height / 2))
 
         if marker.isMustVisit {
-            let starRect = CGRect(x: center.x + radius - 9, y: center.y - radius - 9,
-                                  width: 20, height: 20)
+            let starRect = CGRect(x: center.x + radius - 9 * k, y: center.y - radius - 9 * k,
+                                  width: 20 * k, height: 20 * k)
             UIColor.white.setFill()
             UIBezierPath(ovalIn: starRect).fill()
             let star = NSAttributedString(string: "★", attributes: [
-                .font: UIFont.systemFont(ofSize: 13, weight: .bold),
+                .font: UIFont.systemFont(ofSize: 13 * k, weight: .bold),
                 .foregroundColor: UIColor.systemOrange
             ])
             let s = star.size()
@@ -603,6 +607,18 @@ struct TripStopShareCard: View {
 // MARK: - 整份行程（單頁）
 
 /// 行程分享圖的一頁。slots 是這一頁要畫的那幾站。
+///
+/// [v25.679] 使用者 12/12：「旅遊匯出圖片功能跟旅遊介面差太多了，介面很漂亮，匯出圖片怎麼變成那麼樸素」。
+/// 改成跟行程頁一樣的樣子，零件直接用行程頁那一套（不畫第二份）：
+///   • 上面是看板：TripBoardHeader（天空、雲、樓群、地標、公路／航廈／鐵道／步道、Have a nice trip!、大字時間）；
+///     第一頁再加六格數字（TripBoardGrid，圖示圓＋右下插圖）和交通方式、必去的膠囊（TripBoardChipView）
+///   • 第一頁有路線地圖卡（地圖還是 MKMapSnapshotter 先做成圖：ImageRenderer 畫不出 Map）
+///   • 時間軸：日期標頭（當天色膠囊＋日期＋站數＋地平線）、每一站一張卡（天空跟著抵達時間，TripCardSky；
+///     晚上、深夜整張深色）、卡底一條天際線（TripCardSkyline，進入一座城市的那一站畫地標）、
+///     站與站之間一顆路段膠囊（TripLegStreetArt 小街道圖＋方式＋時間距離）
+/// 不放：花費、相本、照片（住宿格畫向量的床；照片常常是收據）、行程進度、現在在、提醒、行前清單的進度。
+/// 版面寬 430pt（跟大手機一樣，元件照 App 的比例排），出圖倍率照 TripImageExporter 的預算（最多 3 倍）；
+/// 深淺色、字級固定（淺色、.large）：收到圖的人不會知道你當時開的是哪個模式。
 struct TripPlanShareCard: View {
     let plan: TripPlan
     let slots: [TripPlan.Slot]
@@ -610,6 +626,35 @@ struct TripPlanShareCard: View {
     let pageCount: Int
     /// 只有第一頁會帶地圖
     let mapImage: UIImage?
+    /// 看板的樣貌（TripBoardData.shape；整趟同一份）
+    let board: TripBoardData
+    /// 航廈招牌、路標上的城市名（查不到是 nil：招牌不寫字，不猜）
+    let sign: String?
+    /// 每一站地址切出的城市（index ＝ slot.index；卡底地標用）
+    let places: [TripPlaceName.Place?]
+
+    init(plan: TripPlan, slots: [TripPlan.Slot], pageIndex: Int, pageCount: Int, mapImage: UIImage?,
+         board: TripBoardData, sign: String?, places: [TripPlaceName.Place?]) {
+        self.plan = plan
+        self.slots = slots
+        self.pageIndex = pageIndex
+        self.pageCount = pageCount
+        self.mapImage = mapImage
+        self.board = board
+        self.sign = sign
+        self.places = places
+    }
+
+    /// 整張圖的寬（大手機的寬）與四邊留白
+    static let width: CGFloat = 430
+    static let margin: CGFloat = 14
+    /// 看板、地圖卡、時間軸卡片的寬
+    static var contentWidth: CGFloat { width - margin * 2 }
+    /// 地圖卡裡那張地圖的大小（卡片左右各留 10）
+    static var mapSize: CGSize { CGSize(width: contentWidth - 20, height: 250) }
+    /// 時間軸卡片左邊時間欄的寬（路段膠囊、住宿那一列也從這裡對齊）
+    private static let timeWidth: CGFloat = 50
+    private static let badgeSize: CGFloat = 28
 
     private static let timeFmt: DateFormatter = {
         let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW")
@@ -620,92 +665,44 @@ struct TripPlanShareCard: View {
         f.dateFormat = "M/d (E)"; return f
     }()
 
+    /// 整頁的底：跟 App 的分組底色同一個感覺，看板與卡片浮在上面
+    private static let pageTop = Color(tb: 0xEEF3FA)
+    private static let pageBottom = Color(tb: 0xF5F6FA)
+
+    private var pal: TripBoardPalette { TripBoardPalette(.light) }
+    private var accent: Color { TripDayPalette.color(0) }
+    private var isFirstPage: Bool { pageIndex == 0 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
+        VStack(alignment: .leading, spacing: 14) {
+            boardCard
             if let mapImage {
-                Image(uiImage: mapImage)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: TripCardStyle.cardWidth, height: 420)
-                    .clipped()
+                mapCard(mapImage)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(slots.enumerated()), id: \.element.id) { offset, slot in
-                    if needsDayHeader(at: offset) {
-                        dayHeader(slot)
-                    }
-                    if slot.index > 0 {
-                        legLine(slot)
-                    }
-                    stopBlock(slot)
-                }
-            }
-            .padding(.vertical, 18)
+            timeline
             footer
         }
-        .frame(width: TripCardStyle.cardWidth)
-        .background(TripCardStyle.card)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .padding(TripCardStyle.pageMargin)
-        .background(TripCardStyle.paper)
+        .padding(.horizontal, Self.margin)
+        .padding(.top, Self.margin + 2)
+        .padding(.bottom, Self.margin)
+        .frame(width: Self.width, alignment: .topLeading)
+        .background(LinearGradient(colors: [Self.pageTop, Self.pageBottom],
+                                   startPoint: .top, endPoint: .bottom))
+        // 分享圖固定用淺色、預設字級（看板的格子用 @ScaledMetric，跟著字級放大）
+        .environment(\.colorScheme, .light)
+        .environment(\.dynamicTypeSize, .large)
     }
 
-    // MARK: 標頭
+    // MARK: 看板
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(plan.displayTitle)
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if pageCount > 1 {
-                    Text("\(pageIndex + 1) / \(pageCount)")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Color.white.opacity(0.2), in: Capsule())
-                } else if let label = partialLabel {
-                    // [v25.476] 只有一張、但只涵蓋整趟的一部分（指定某一天）。
-                    // 標頭的數字講的是整趟，不講清楚這張是哪一段的話，
-                    // 收到圖的人會以為七天的行程只有五站。
-                    Text(label)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Color.white.opacity(0.2), in: Capsule())
-                }
-            }
-            Text(Self.dayFmt.string(from: plan.startDate) + " "
-                 + Self.timeFmt.string(from: plan.startDate)
-                 + "  →  " + Self.dayFmt.string(from: plan.endDate) + " "
-                 + Self.timeFmt.string(from: plan.endDate))
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.92))
-            HStack(spacing: 26) {
-                metric("\(plan.stops.count)", "站")
-                if plan.dayCount > 1 { metric("\(plan.dayCount)", "天") }
-                if plan.overnightCount > 0 { metric("\(plan.overnightCount)", "晚住宿") }
-                if plan.totalTravelSeconds > 0 {
-                    metric(TripRouter.durationText(plan.totalTravelSeconds), "交通")
-                }
-                if plan.totalMeters > 0 {
-                    metric(TripRouter.distanceText(plan.totalMeters), "距離")
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .padding(30)
-        .frame(width: TripCardStyle.cardWidth, alignment: .leading)
-        .background(
-            LinearGradient(colors: [TripDayPalette.color(0), TripDayPalette.color(0).opacity(0.6)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-        )
+    /// 右上那顆膠囊寫哪一段：好幾張寫「第 2／4 張」；只有一張但只涵蓋一部分寫「第 3 天」或「5 站」
+    private var shareTag: String? {
+        if pageCount > 1 { return "第 \(pageIndex + 1)／\(pageCount) 張" }
+        return partialLabel
     }
 
-    /// 這一張只涵蓋整趟的一部分時，標頭右上角要寫出是哪一段；整趟都在就回 nil。
+    /// 這一張只涵蓋整趟的一部分時要寫出是哪一段；整趟都在就回 nil。
+    /// [v25.476] 標頭的數字講的是整趟，不講清楚這張是哪一段的話，收到圖的人會以為七天的行程只有五站。
     private var partialLabel: String? {
         guard slots.count < plan.stops.count else { return nil }
         let days = Set(slots.map(\.dayIndex)).sorted()
@@ -713,15 +710,131 @@ struct TripPlanShareCard: View {
         return "\(slots.count) 站"
     }
 
-    private func metric(_ value: String, _ title: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.system(size: 24, weight: .bold, design: .rounded))
-            Text(title).font(.system(size: 12)).opacity(0.85)
+    private var boardCard: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            TripBoardHeader(data: board, sign: sign, openChecklist: {}, forShare: true, shareTag: shareTag)
+            if isFirstPage {
+                VStack(alignment: .leading, spacing: 8) {
+                    // 相本、花費不放（分享出去的圖不帶照片和金額）；住宿格沒有照片網址＝畫向量的床
+                    TripBoardGrid(stats: board.stats, art: board.art, album: nil, spend: nil,
+                                  cardWidth: Self.contentWidth, openAlbum: {}, openExpenses: {})
+                    if !board.chips.isEmpty {
+                        ChipFlowLayout(spacing: 6) {
+                            ForEach(board.chips) { chip in
+                                TripBoardChipView(chip: chip, pal: pal)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 14)
+            }
         }
-        .foregroundStyle(.white)
+        .frame(width: Self.contentWidth, alignment: .leading)
+        .background(LinearGradient(colors: [pal.boardTop, pal.boardBottom],
+                                   startPoint: .top, endPoint: .bottom))
+        .clipShape(shape)
+        .overlay { shape.stroke(pal.cardStroke, lineWidth: 0.8) }
+        .background {
+            shape.fill(pal.boardBottom)
+                .shadow(color: pal.cardShadow, radius: 18, x: 0, y: 8)
+        }
     }
 
-    // MARK: 內容
+    // MARK: 地圖卡
+
+    private func mapCard(_ image: UIImage) -> some View {
+        let size = Self.mapSize
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "map.fill")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(pal.inkDate)
+                Text("路線地圖")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(pal.ink)
+                Spacer(minLength: 6)
+                if mapDays.count > 1 {
+                    HStack(spacing: 3) {
+                        ForEach(Array(mapDays.prefix(8)), id: \.self) { d in
+                            Circle()
+                                .fill(TripDayPalette.color(d))
+                                .frame(width: 7, height: 7)
+                        }
+                    }
+                    Text("依天分色")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(pal.label)
+                }
+            }
+            .padding(.horizontal, 4)
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: size.width, height: size.height)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .padding(10)
+        .frame(width: Self.contentWidth, alignment: .leading)
+        .modifier(TripBoardCellChrome(pal: pal, radius: 20))
+    }
+
+    /// 地圖上畫了哪幾天（整趟）
+    private var mapDays: [Int] {
+        Array(Set(plan.timeline.map(\.dayIndex))).sorted()
+    }
+
+    // MARK: 時間軸
+
+    private var timeline: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            timelineTitle
+            ForEach(Array(slots.enumerated()), id: \.element.id) { offset, slot in
+                if needsDayHeader(at: offset) {
+                    dayHeader(slot, isFirst: offset == 0)
+                }
+                if let stay = resumeStay(at: offset) {
+                    resumeRow(stay, dayIndex: slot.dayIndex)
+                }
+                if slot.index > 0 {
+                    legCapsule(slot)
+                }
+                stopCard(slot)
+                    .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private var timelineTitle: some View {
+        HStack(spacing: 8) {
+            Capsule()
+                .fill(LinearGradient(colors: [accent, accent.opacity(0.5)],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: 4, height: 16)
+            Image(systemName: "clock.badge.checkmark")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(accent)
+            Text("時間軸")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(pal.ink)
+            Spacer(minLength: 6)
+            Text(titleCountText)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(pal.label)
+        }
+        .padding(.horizontal, 4)
+        .padding(.bottom, 2)
+    }
+
+    /// 「第 3 天・5 站」「13 站」（字串在 ViewBuilder 外組好）
+    private var titleCountText: String {
+        let days = Set(slots.map(\.dayIndex))
+        if slots.count < plan.stops.count, days.count == 1, let d = days.first {
+            return "第 \(d + 1) 天・\(slots.count) 站"
+        }
+        return "\(slots.count) 站"
+    }
 
     private func needsDayHeader(at offset: Int) -> Bool {
         guard slots.indices.contains(offset) else { return false }
@@ -730,188 +843,421 @@ struct TripPlanShareCard: View {
         return slots[offset].dayIndex != slots[offset - 1].dayIndex
     }
 
-    private func dayHeader(_ slot: TripPlan.Slot) -> some View {
-        let color = TripDayPalette.color(slot.dayIndex)
-        let date = Calendar.current.date(byAdding: .day, value: slot.dayIndex,
-                                         to: plan.startDate) ?? plan.startDate
-        return HStack(spacing: 10) {
+    /// 「第 1 天」膠囊＋日期＋這一頁這一天有幾站＋地平線（跟行程頁的日期標頭同一個樣子，只是不能點）
+    private func dayHeader(_ slot: TripPlan.Slot, isFirst: Bool) -> some View {
+        let c = TripDayPalette.color(slot.dayIndex)
+        let date = Calendar.current.date(byAdding: .day, value: slot.dayIndex, to: plan.startDate)
+            ?? plan.startDate
+        let count = slots.filter { $0.dayIndex == slot.dayIndex }.count
+        return HStack(spacing: 8) {
             Text("第 \(slot.dayIndex + 1) 天")
-                .font(.system(size: 15, weight: .bold))
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 11).padding(.vertical, 4)
-                .background(color, in: Capsule())
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(TripInk.solid(c), in: Capsule())
             Text(Self.dayFmt.string(from: date))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(color)
-            Rectangle().fill(color.opacity(0.25)).frame(height: 1)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(TripInk.text(c, .light))
+            Text("\(count) 站")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(pal.label)
+            TripPlanDetailView.DayHorizonRule(color: c)
+                .frame(maxWidth: .infinity)
+                .frame(height: 14)
         }
-        .padding(.horizontal, 30)
-        .padding(.top, 16).padding(.bottom, 10)
+        .padding(.horizontal, 4)
+        .padding(.top, isFirst ? 8 : 18)
+        .padding(.bottom, 4)
     }
 
-    private func legLine(_ slot: TripPlan.Slot) -> some View {
-        HStack(spacing: 8) {
-            Color.clear.frame(width: 74, height: 1)
-            Rectangle().fill(TripDayPalette.color(slot.dayIndex).opacity(0.3))
-                .frame(width: 2, height: 22)
-            Image(systemName: slot.mode.icon)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(TripCardStyle.subInk)
-            Text(legText(slot))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(TripCardStyle.subInk)
+    /// 前一站是過夜的地方、而且真的換了一天：新的一天開頭寫「幾點從哪裡出發」（行程頁 overnightResumeRow 的樣子）
+    private func resumeStay(at offset: Int) -> TripPlan.Slot? {
+        guard offset > 0, slots.indices.contains(offset) else { return nil }
+        let prev = slots[offset - 1]
+        guard prev.stop.isOvernight, prev.dayIndex != slots[offset].dayIndex else { return nil }
+        return prev
+    }
+
+    private func resumeRow(_ stay: TripPlan.Slot, dayIndex: Int) -> some View {
+        let c = TripDayPalette.color(dayIndex)
+        let ink = TripInk.text(c, .light)
+        return HStack(spacing: 8) {
+            Image(systemName: "bed.double.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(ink)
+            Text(Self.timeFmt.string(from: stay.departure))
+                .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(ink)
+            Text("從「" + stay.stop.displayName + "」出發")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(pal.label)
+                .lineLimit(1)
+                .truncationMode(.middle)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 30)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(c.opacity(0.08), in: Capsule())
+        .padding(.top, 6)
     }
 
-    /// 字串在 ViewBuilder 外組好
+    // MARK: 路段膠囊
+
+    /// 兩站之間：小街道圖＋方式＋時間距離（行程頁 TripLegCapsule 的樣子，不能按、沒有 ⊕）。
+    /// 左邊空出時間欄＋序號圈的寬，對齊卡片裡的站名
+    private func legCapsule(_ slot: TripPlan.Slot) -> some View {
+        let c = TripDayPalette.color(slot.dayIndex)
+        let late = slot.shortfallSeconds > 60
+        let ink: Color = late ? Color(tb: 0xC0262D) : pal.label
+        return HStack(spacing: 0) {
+            HStack(spacing: 5) {
+                Image(systemName: slot.mode.icon)
+                    .font(.system(size: 10, weight: .bold))
+                if slot.isModeOverridden {
+                    // [v25.403] 單獨指定過交通方式的段落要分得出來
+                    Text(slot.mode.rawValue)
+                        .font(.system(size: 9, weight: .bold))
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(c.opacity(0.14), in: Capsule())
+                        .foregroundStyle(TripInk.text(c, .light))
+                }
+                Text(legText(slot))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+                if slot.isEstimated {
+                    // [v25.399／403] 估算的數字一定要標「估」
+                    Text("估")
+                        .font(.system(size: 8, weight: .bold))
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.18), in: Capsule())
+                        .foregroundStyle(TripInk.text(.orange, .light))
+                }
+            }
+            .foregroundStyle(ink)
+            .lineLimit(1)
+            // 字很長（「2 小時 30 分・250.4 km・差 1 小時 趕不上」）時先縮字，不撐出圖外
+            .minimumScaleFactor(0.75)
+            .padding(.leading, 10)
+            .padding(.trailing, 6)
+            .layoutPriority(1)
+            // 裝飾用的小街道圖：填滿文字右邊（街廓是種子化的灰塊、路線是當天色，讀不出任何東西）；
+            // 讓位的時候它先縮（同行程頁 TripLegCapsule）
+            TripLegStreetArt(color: c, seed: slot.index, style: Self.legArt(slot.mode), icon: slot.mode.icon)
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .frame(height: 20)
+                .padding(.trailing, 8)
+        }
+        .frame(height: 28)
+        .background(late ? Color(tb: 0xFDECEC) : Color.white.opacity(0.75), in: Capsule())
+        .overlay {
+            Capsule().stroke(late ? Color(tb: 0xC0262D, 0.35) : Color.white.opacity(0.95), lineWidth: 0.75)
+        }
+        .padding(.leading, Self.timeWidth + 12 + Self.badgeSize / 2 - 2)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
+    }
+
+    private static func legArt(_ mode: TripTravelMode) -> TripLegStreetArt.Style {
+        switch mode {
+        case .walking: return .walk
+        case .plane: return .flight
+        case .driving, .transit: return .road
+        }
+    }
+
+    /// 字串在 ViewBuilder 外組好：「34 分・28.0 km」「等 20 分」「差 10 分趕不上」
     private func legText(_ slot: TripPlan.Slot) -> String {
-        var t = slot.mode.rawValue + "　"
+        var t: String
         if let s = slot.travelSeconds {
-            t += TripRouter.durationText(s)
-            if let m = slot.travelMeters { t += "・" + TripRouter.distanceText(m) }
-            if slot.isEstimated { t += "（估）" }
+            t = TripRouter.durationText(s)
+            if let m = slot.travelMeters, m > 0 { t += "・" + TripRouter.distanceText(m) }
         } else {
-            t += "未計算路線"
+            t = "未計算路線"
         }
         if slot.shortfallSeconds > 60 {
-            t += "　⚠️ 差 " + TripRouter.durationText(slot.shortfallSeconds) + " 趕不上"
+            t += "・差 " + TripRouter.durationText(slot.shortfallSeconds) + " 趕不上"
         } else if slot.idleSeconds > 300 {
-            t += "　等 " + TripRouter.durationText(slot.idleSeconds)
+            t += "・等 " + TripRouter.durationText(slot.idleSeconds)
         }
         return t
     }
 
-    private func stopBlock(_ slot: TripPlan.Slot) -> some View {
-        let color = TripDayPalette.color(slot.dayIndex)
-        return HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(Self.timeFmt.string(from: slot.arrival))
-                    .font(.system(size: 19, weight: .bold, design: .rounded))
-                    .foregroundStyle(slot.shortfallSeconds > 60 ? Color.red : color)
-                Text(departureText(slot))
-                    .font(.system(size: 13, design: .rounded))
-                    .foregroundStyle(TripCardStyle.subInk.opacity(0.8))
-            }
-            .frame(width: 74, alignment: .trailing)
+    // MARK: 一站一張卡
 
-            ZStack(alignment: .topTrailing) {
-                Circle().fill(color).frame(width: 30, height: 30)
-                    .overlay(
-                        Text("\(slot.index + 1)")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                    )
-                if slot.stop.isMustVisit {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.orange)
-                        .padding(2)
-                        .background(Circle().fill(Color.white))
-                        .offset(x: 6, y: -6)
-                }
+    private func stopCard(_ slot: TripPlan.Slot) -> some View {
+        let c = TripDayPalette.color(slot.dayIndex)
+        // 天空跟著這一站的抵達時間（往下看像看著一天過去）；晚上、深夜整張卡是深色
+        let sky = TripCardSky(time: TripSkyTime.of(slot.arrival), pageDark: false, seed: slot.index)
+        let scheme = sky.scheme
+        let base = sky.base ?? Color.white
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                timeColumn(slot, c: c, sky: sky)
+                numberBadge(slot, c: c)
+                infoColumn(slot, c: c, sky: sky)
             }
-            .frame(width: 30, height: 30)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text(slot.stop.displayName)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(TripCardStyle.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !chipTexts(slot).isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(chipTexts(slot), id: \.self) { text in
-                            Text(text)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(color)
-                                .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(color.opacity(0.12), in: Capsule())
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-                let address = slot.stop.address.trimmingCharacters(in: .whitespaces)
-                if !address.isEmpty {
-                    Text(address)
-                        .font(.system(size: 14))
-                        .foregroundStyle(TripCardStyle.subInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !slot.stop.subSpots.isEmpty {
-                    Text("・" + slot.stop.subSpots.map { s in
-                        let n = s.name.trimmingCharacters(in: .whitespaces)
-                        return (n.isEmpty ? "未命名" : n) + (s.minutes > 0 ? "（\(s.minutes) 分）" : "")
-                    }.joined(separator: "、"))
-                        .font(.system(size: 13))
-                        .foregroundStyle(TripCardStyle.subInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                let note = slot.stop.note.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !note.isEmpty {
-                    Text(note)
-                        .font(.system(size: 13))
-                        .foregroundStyle(TripCardStyle.subInk.opacity(0.9))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
+            .padding(.leading, 12)
+            .padding(.trailing, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            TripCardSkyline(color: c, seed: slot.index, landmarks: landmarks(for: slot),
+                            planeTrail: flyNext(after: slot), ink: sky.skyline, glow: sky.glow,
+                            dark: scheme == .dark)
+                .frame(maxWidth: .infinity)
+                .frame(height: 16)
         }
-        .padding(.horizontal, 30)
-        .padding(.vertical, 9)
+        .frame(width: Self.contentWidth, alignment: .leading)
+        .background {
+            ZStack {
+                base
+                // 天空只是淡淡一層：卡頂最濃、往下淡出（行程頁卡片同一套色票）
+                LinearGradient(stops: [.init(color: sky.top, location: 0),
+                                       .init(color: sky.mid, location: 0.45),
+                                       .init(color: sky.mid.opacity(0), location: 0.9)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .clipShape(shape)
+        .overlay {
+            shape.stroke(sky.isNight ? Color.white.opacity(0.08) : Color.white.opacity(0.9), lineWidth: 0.75)
+        }
+        .background {
+            shape.fill(base)
+                .shadow(color: Color(tb: 0x1E3A6E, sky.isNight ? 0.22 : 0.10), radius: 8, x: 0, y: 3)
+        }
+        .environment(\.colorScheme, scheme)
     }
 
+    /// 地標只畫在「進入這座城市」的那一站（同行程頁：二十站都在福岡，福岡塔只出現一次）；
+    /// 每一頁的第一站、換日的第一站也算進入
+    private func landmarks(for slot: TripPlan.Slot) -> [TripLandmark] {
+        let place = places.indices.contains(slot.index) ? places[slot.index] : nil
+        guard let place else { return [] }
+        let prev: TripPlaceName.Place? = (slot.index > 0 && places.indices.contains(slot.index - 1))
+            ? places[slot.index - 1] : nil
+        let firstOnPage = slots.first?.id == slot.id
+        let firstOfDay = slot.index == 0 || slots.first(where: { $0.index == slot.index - 1 })?.dayIndex != slot.dayIndex
+        let enters = firstOnPage || firstOfDay || prev?.key != place.key
+        return enters ? TripLandmark.forCity(place.zh) : []
+    }
+
+    /// 下一段要搭飛機：卡底多一條虛線航線（同行程頁）
+    private func flyNext(after slot: TripPlan.Slot) -> Bool {
+        let all = plan.stops
+        let next = slot.index + 1
+        guard all.indices.contains(next) else { return false }
+        return plan.effectiveMode(at: next) == .plane
+    }
+
+    private func timeColumn(_ slot: TripPlan.Slot, c: Color, sky: TripCardSky) -> some View {
+        let late = slot.shortfallSeconds > 60
+        let dark = sky.scheme == .dark
+        let lateInk: Color = dark ? Color(tb: 0xFF8A8A) : Color(tb: 0xC0262D)
+        return VStack(alignment: .trailing, spacing: 1) {
+            Text(Self.timeFmt.string(from: slot.arrival))
+                .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(late ? lateInk : TripInk.text(c, sky.scheme))
+            Text(departureText(slot))
+                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(sky.ink.opacity(0.85))
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(width: Self.timeWidth, alignment: .trailing)
+    }
+
+    /// 「→ 09:50」；跨過午夜加「翌」，否則 07:00 看起來像同一天早上就走了
     private func departureText(_ slot: TripPlan.Slot) -> String {
         let t = Self.timeFmt.string(from: slot.departure)
-        return Calendar.current.isDate(slot.departure, inSameDayAs: slot.arrival)
-            ? t : "翌 " + t
+        return Calendar.current.isDate(slot.departure, inSameDayAs: slot.arrival) ? "→ " + t : "翌 " + t
     }
 
-    private func chipTexts(_ slot: TripPlan.Slot) -> [String] {
-        var out: [String] = []
-        if slot.stop.isMustVisit { out.append("必去") }
-        // [v25.450] 天氣也放進來。分享行程給同伴時「那天會不會下雨」
-        // 跟「幾點到」一樣是要一起看的——分開兩份反而要對照。
-        // 用文字膠囊而不是 SF Symbol：出圖的版面已經很密，多一種元素只會更亂。
-        if let w = weatherText(slot) { out.append(w) }
-        if slot.stop.isOvernight {
-            out.append("過夜・隔天 " + Self.timeFmt.string(from: slot.departure) + " 出發")
-        } else if slot.stop.dwellMinutes > 0 {
-            out.append("停留 \(slot.stop.dwellMinutes) 分")
+    private func numberBadge(_ slot: TripPlan.Slot, c: Color) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Circle()
+                .fill(LinearGradient(colors: [c, TripInk.solid(c)], startPoint: .top, endPoint: .bottom))
+                .frame(width: Self.badgeSize, height: Self.badgeSize)
+                .overlay {
+                    if slot.stop.isOvernight {
+                        Image(systemName: "bed.double.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Text("\(slot.index + 1)")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .overlay { Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5) }
+            if slot.stop.isMustVisit {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color(tb: 0xF59E0B))
+                    .padding(2)
+                    .background(Circle().fill(Color.white))
+                    .offset(x: 6, y: -6)
+            }
         }
-        if slot.isFixedArrival { out.append("指定抵達") }
+        .frame(width: Self.badgeSize, height: Self.badgeSize)
+        .padding(.top, 1)
+    }
+
+    private func infoColumn(_ slot: TripPlan.Slot, c: Color, sky: TripCardSky) -> some View {
+        let chips = chipTexts(slot)
+        let address = slot.stop.address.trimmingCharacters(in: .whitespaces)
+        let note = slot.stop.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let subs = subSpotText(slot)
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(slot.stop.displayName)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            if !chips.isEmpty {
+                ChipFlowLayout(spacing: 5) {
+                    ForEach(chips) { chip in
+                        chipView(chip, c: c, scheme: sky.scheme)
+                    }
+                }
+            }
+            if !address.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Image(systemName: "mappin")
+                        .font(.system(size: 9, weight: .bold))
+                    Text(address)
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(sky.ink)
+            }
+            if let subs {
+                Text(subs)
+                    .font(.system(size: 12))
+                    .foregroundStyle(sky.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !note.isEmpty {
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(sky.ink.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 子地點「・展望台（30 分）、商店街」
+    private func subSpotText(_ slot: TripPlan.Slot) -> String? {
+        guard !slot.stop.subSpots.isEmpty else { return nil }
+        return "・" + slot.stop.subSpots.map { s in
+            let n = s.name.trimmingCharacters(in: .whitespaces)
+            return (n.isEmpty ? "未命名" : n) + (s.minutes > 0 ? "（\(s.minutes) 分）" : "")
+        }.joined(separator: "、")
+    }
+
+    /// 卡片上的一顆膠囊
+    private struct CardChip: Identifiable {
+        enum Tone { case day, must, weather }
+        let icon: String?
+        let text: String
+        let tone: Tone
+        var id: String { text }
+    }
+
+    private func chipTexts(_ slot: TripPlan.Slot) -> [CardChip] {
+        var out: [CardChip] = []
+        if slot.stop.isMustVisit { out.append(CardChip(icon: "star.fill", text: "必去", tone: .must)) }
+        if slot.stop.isOvernight {
+            out.append(CardChip(icon: "bed.double.fill",
+                                text: "過夜・隔天 " + Self.timeFmt.string(from: slot.departure) + " 出發",
+                                tone: .day))
+        } else if slot.stop.dwellMinutes > 0 {
+            out.append(CardChip(icon: nil, text: "停留 \(slot.stop.dwellMinutes) 分", tone: .day))
+        }
+        if slot.isFixedArrival { out.append(CardChip(icon: "pin.fill", text: "指定抵達", tone: .day)) }
+        // [v25.450] 天氣也放進來：分享行程給同伴時「那天會不會下雨」跟「幾點到」一樣要一起看
+        if let w = weather(slot) {
+            var t = w.conditionText + " " + w.temperatureText
+            if w.showsRain { t += "・雨 " + w.rainText }
+            out.append(CardChip(icon: w.symbolName, text: t, tone: .weather))
+        }
         return out
     }
 
-    /// 字串在 ViewBuilder 外組好。沒有座標、超出預報範圍、還沒抓到 → nil（整顆不出現）
-    private func weatherText(_ slot: TripPlan.Slot) -> String? {
-        guard let c = slot.stop.coordinate,
-              TripWeatherStore.isWithinForecastRange(slot.arrival),
-              let day = TripWeatherStore.shared.forecast(at: c, on: slot.arrival) else {
+    /// 沒有座標、超出預報範圍、還沒抓到 → nil（整顆不出現）
+    private func weather(_ slot: TripPlan.Slot) -> TripDayWeather? {
+        guard let c = slot.stop.coordinate, TripWeatherStore.isWithinForecastRange(slot.arrival) else {
             return nil
         }
-        var s = day.conditionText + " " + day.temperatureText
-        if day.showsRain { s += "・雨 " + day.rainText }
-        return s
+        return TripWeatherStore.shared.forecast(at: c, on: slot.arrival)
     }
+
+    /// 這一頁有沒有放天氣（有就要在頁尾標出處：Apple 規定）
+    private var showsWeather: Bool {
+        slots.contains { weather($0) != nil }
+    }
+
+    private func chipView(_ chip: CardChip, c: Color, scheme: ColorScheme) -> some View {
+        let dark = scheme == .dark
+        let text: Color
+        let fill: Color
+        switch chip.tone {
+        case .day:
+            text = TripInk.text(c, scheme)
+            fill = dark ? Color.white.opacity(0.10) : c.opacity(0.12)
+        case .must:
+            text = dark ? Color(tb: 0xFFD37A) : Color(tb: 0x7A4E00)
+            fill = dark ? Color(tb: 0x3B2F12) : Color(tb: 0xFFF3D6)
+        case .weather:
+            text = dark ? Color(tb: 0xBFD6FF) : Color(tb: 0x1F4F8F)
+            fill = dark ? Color.white.opacity(0.10) : Color(tb: 0xE6F0FE)
+        }
+        return HStack(spacing: 3) {
+            if let icon = chip.icon {
+                Image(systemName: icon)
+                    .font(.system(size: 9, weight: .bold))
+                    .symbolRenderingMode(chip.tone == .weather ? SymbolRenderingMode.multicolor : SymbolRenderingMode.monochrome)
+            }
+            Text(chip.text)
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+        }
+        .fixedSize()
+        .foregroundStyle(text)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(fill, in: Capsule())
+    }
+
+    // MARK: 頁尾
 
     private var footer: some View {
         HStack(spacing: 6) {
             Image(systemName: "map.fill")
-                .font(.system(size: 12)).foregroundStyle(TripDayPalette.color(0))
+                .font(.system(size: 11))
+                .foregroundStyle(accent)
             Text(pageCount > 1
-                 ? "\(plan.displayTitle)　第 \(pageIndex + 1) / \(pageCount) 頁"
+                 ? "\(plan.displayTitle)　第 \(pageIndex + 1) / \(pageCount) 張"
                  : plan.displayTitle)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(TripCardStyle.subInk)
-            Spacer(minLength: 0)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(pal.label)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            if showsWeather {
+                // Apple 規定：顯示了 WeatherKit 的資料就必須標示出處（圖片裡放不了連結，寫出處就好）
+                HStack(spacing: 2) {
+                    Image(systemName: "apple.logo").font(.system(size: 8))
+                    Text("天氣")
+                }
+                .font(.system(size: 10))
+                .foregroundStyle(pal.label.opacity(0.8))
+            }
             Text("LifeGood 美好人生")
-                .font(.system(size: 12)).foregroundStyle(TripCardStyle.subInk.opacity(0.7))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(pal.label.opacity(0.8))
         }
-        .padding(.horizontal, 30).padding(.vertical, 16)
-        .frame(width: TripCardStyle.cardWidth)
-        .background(TripCardStyle.paper)
+        .padding(.horizontal, 6)
+        .padding(.top, 2)
     }
 }
 
@@ -1014,7 +1360,8 @@ enum TripImageExporter {
             scale: 2)
     }
 
-    /// 整份行程的總覽地圖（只放在第一頁）
+    /// 整份行程的總覽地圖（只放在第一頁）。[v25.679] 大小照新版分享圖的地圖卡（TripPlanShareCard.mapSize），
+    /// 圖上 1pt＝分享圖 1pt，所以用 3 倍、大頭針縮成 0.62
     static func planMapImage(plan: TripPlan) async -> UIImage? {
         let slots = plan.timeline
         let pinned = slots.filter { $0.stop.coordinate != nil }
@@ -1042,8 +1389,9 @@ enum TripImageExporter {
             polylines: [],
             straights: straights,
             markers: markers,
-            size: CGSize(width: TripCardStyle.cardWidth, height: 420),
-            scale: 2)
+            size: TripPlanShareCard.mapSize,
+            scale: 3,
+            markerScale: 0.62)
     }
 
     // MARK: 分頁
@@ -1161,6 +1509,8 @@ struct TripPlanImageExportSheet: View {
     @State private var previewTask: Task<Void, Never>?
     @State private var mapImage: UIImage?
     @State private var mapLoaded = false
+    /// [v25.679] 看板航廈招牌／路標上的城市名（loadMap 查好；查不到是 nil，招牌不寫字）
+    @State private var signText: String?
     @State private var shareURLs: ShareURLs?
     @State private var failed = false
 
@@ -1217,11 +1567,17 @@ struct TripPlanImageExportSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     optionCard
                     previewCard
-                    exportButton
                 }
                 .padding(.vertical)
             }
             .background(Color(.systemGroupedBackground))
+            // [v25.679] 新版分享圖是手機寬、比較長，預覽跟著變長：分享鈕釘在下面，不用捲到底才按得到
+            .safeAreaInset(edge: .bottom) {
+                exportButton
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
+                    .background(Color(.systemGroupedBackground).opacity(0.96))
+            }
             .navigationTitle("分享成圖片")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1469,6 +1825,13 @@ struct TripPlanImageExportSheet: View {
             plan.timeline
                 .filter { TripWeatherStore.isWithinForecastRange($0.arrival) }
                 .compactMap { $0.stop.coordinate })
+        // [v25.679] 看板的招牌：內建表查得到就不連網，查不到才問 Apple（跟行程頁看板同一支）
+        let all = plan.timeline
+        if let city = TripBoardCity.pick(slots: all, places: all.map { TripPlaceName.parse($0.stop.address) }) {
+            let names = TripPlaceNameStore.shared
+            await names.resolveIfNeeded(place: city.place, coordinate: city.coordinate)
+            signText = names.resolved(place: city.place, coordinate: city.coordinate)?.romaji.uppercased()
+        }
         mapImage = await TripImageExporter.planMapImage(plan: plan)
         mapLoaded = true
         schedulePreview()
@@ -1490,13 +1853,20 @@ struct TripPlanImageExportSheet: View {
 
     @MainActor
     private func card(at index: Int) -> TripPlanShareCard {
-        let all = pages
+        // 時間軸、城市、看板資料各算一次（plan.timeline 每叫一次就重排整條）
+        let timeline = plan.timeline
+        let places = timeline.map { TripPlaceName.parse($0.stop.address) }
+        let all = TripImageExporter.paginate(timeline, mode: mode)
         return TripPlanShareCard(
             plan: plan,
             slots: all.indices.contains(index) ? all[index] : [],
             pageIndex: index,
             pageCount: all.count,
-            mapImage: (index == 0 && includeMap) ? mapImage : nil)
+            mapImage: (index == 0 && includeMap) ? mapImage : nil,
+            // [v25.679] 看板跟行程頁同一支（TripBoardData.shape）：分享圖不放照片和金額
+            board: TripBoardData.shape(plan: plan, slots: timeline, places: places),
+            sign: signText,
+            places: places)
     }
 
     @MainActor

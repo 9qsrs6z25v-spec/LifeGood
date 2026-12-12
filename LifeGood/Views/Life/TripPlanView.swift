@@ -701,70 +701,17 @@ struct TripPlanDetailView: View {
     /// （相本原本每張照片重算一次），之後要再省就是讓它們改吃 slots。
     private func boardData(_ p: TripPlan, slots: [TripPlan.Slot],
                            places: [TripPlaceName.Place?]) -> TripBoardData {
-        var d = TripBoardData()
+        // [v25.679] 標頭、數字格子、格子插圖、膠囊搬到 TripBoardData.shape（分享圖也叫同一支，兩邊才會一樣）；
+        // 這裡只補「今天」相關的、照片、相本、花費、進度、現在在、日期膠囊、提醒
+        var d = TripBoardData.shape(plan: p, slots: slots, places: places)
         let legs = Array(slots.dropFirst())
         let dayCount = p.dayCount
         let today = TripDayMath.dayIndex(Date(), in: p)
-        let city = TripBoardCity.pick(slots: slots, places: places)
-        let endDate = slots.last?.departure ?? p.startDate
 
-        // 標頭
-        d.seed = Self.boardSeed(p.id)
-        d.departText = Self.dayFmt.string(from: p.startDate) + " 出發"
-        // [v25.571] 看板上寫這趟的名字；出發、結束的日期寫在大字時間上面
-        d.title = p.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !p.stops.isEmpty {
-            d.timeStart = Self.timeFmt.string(from: p.startDate)
-            d.timeEnd = Self.timeFmt.string(from: endDate)
-            d.dateStart = Self.dayFmt.string(from: p.startDate) + " 出發"
-            d.dateEnd = Self.dayFmt.string(from: endDate) + " 結束"
-            // 只寫 14:40 → 15:29 的話，跨天行程看起來像當天來回（日期已寫在時間上面，這裡只寫跨幾天）
-            if dayCount > 1 {
-                d.spanText = "跨 \(dayCount) 天"
-            }
-        }
-        d.travelMode = p.travelMode
-        let checklist = p.checklistTotalProgress
-        d.checklistDone = checklist.done
-        d.checklistTotal = checklist.total
-        d.scene = TripBoardScene.pick(legModes: legs.map(\.mode), fallback: p.travelMode)
-        d.city = city
-        d.landmarks = TripLandmark.forBoard(city?.place)
-
-        // 數字格子。停留原本直接寫分鐘數（2100 分），到了幾十小時就沒人讀得出來，所以寫成時長
-        let dwellSeconds = Double(p.totalDwellMinutes) * 60
-        let travelSeconds = p.totalTravelSeconds
-        var stats = [TripBoardStat(kind: .stops, parts: TripBoardValue.count(p.stops.count, "站"),
-                                   label: "景點")]
-        if dayCount > 1 {
-            stats.append(TripBoardStat(kind: .days, parts: TripBoardValue.count(dayCount, "天"),
-                                       label: "天數"))
-        }
-        let nights = p.overnightCount
-        if nights > 0 {
-            stats.append(TripBoardStat(kind: .nights, parts: TripBoardValue.count(nights, "晚"),
-                                       label: "住宿"))
-        }
-        stats.append(TripBoardStat(kind: .dwell, parts: TripBoardValue.duration(dwellSeconds),
-                                   label: "停留"))
-        stats.append(TripBoardStat(kind: .travel, parts: TripBoardValue.duration(travelSeconds),
-                                   label: "交通"))
-        stats.append(TripBoardStat(kind: .distance, parts: TripBoardValue.distance(p.totalMeters),
-                                   label: "距離"))
-        d.stats = stats
-
-        // 格子右下角的插圖：用這趟自己的資料畫
-        var art = TripBoardArt()
-        art.landmark = d.landmarks.first
-        art.dayCount = dayCount
-        art.todayIndex = today
-        art.pastDays = (0..<dayCount).filter { isPastDay(p, $0) }.count
-        art.stayPhotoURL = Self.stayPhoto(slots, today: today)
-        let busy = dwellSeconds + travelSeconds
-        art.dwellRatio = busy > 0 ? dwellSeconds / busy : 0
-        art.modesUsed = Self.modesByUse(legs)
-        art.route = TripBoardRoutePoint.from(slots)
-        d.art = art
+        // 格子插圖：今天、過完的天、住宿格的照片（分享圖不放照片、不標今天，所以不在 shape 裡）
+        d.art.todayIndex = today
+        d.art.pastDays = (0..<dayCount).filter { isPastDay(p, $0) }.count
+        d.art.stayPhotoURL = Self.stayPhoto(slots, today: today)
 
         // [v25.480] 相本與花費：沒有東西的時候不擺一個 0 占位（點進去是空的只會白跑一趟）
         let album = albumItems(p, slots: slots)
@@ -789,23 +736,6 @@ struct TripPlanDetailView: View {
         if done > 0 && !p.stops.isEmpty {
             d.progress = TripBoardProgress(done: done, total: p.stops.count)
         }
-
-        // 膠囊：交通方式的組成（有個別指定過才列，否則每一段都是右上角寫的那個方式）＋必去。
-        // 「已完成 N/M 站」搬到行程進度卡（同一個數字寫兩次是雜訊）；
-        // 「現在在」改成自己一條、可以點；住宿與花費在格子裡，這裡都不重複。
-        var chips: [TripBoardChip] = []
-        if p.hasModeOverride {
-            for item in p.modeSegmentCounts {
-                chips.append(TripBoardChip(id: "mode-" + item.mode.rawValue, icon: item.mode.icon,
-                                           text: item.mode.rawValue + " \(item.count) 段",
-                                           tone: .mode(item.mode)))
-            }
-        }
-        if p.mustVisitCount > 0 {
-            chips.append(TripBoardChip(id: "must", icon: "star.fill",
-                                       text: "必去 \(p.mustVisitCount) 站", tone: .must))
-        }
-        d.chips = chips
 
         // 現在在哪一站（已抵達、還沒離開）
         if let currentId = p.currentStopId,
@@ -867,12 +797,6 @@ struct TripPlanDetailView: View {
         return TripBoardLate(stopId: slot.stop.id, title: title, detail: detail)
     }
 
-    /// 看板插畫的種子。同一趟每次打開都是同一座城：UUID 的 hashValue 每次開 App 都不一樣，不能用
-    private static func boardSeed(_ id: UUID) -> Int {
-        let u = id.uuid
-        return Int(u.0) << 8 | Int(u.1)
-    }
-
     /// 住宿格的照片：今晚住的那一站有照片就用它，不然第一個有照片的過夜站。
     /// 都沒有回 nil（畫向量的床）。
     ///
@@ -882,15 +806,6 @@ struct TripPlanDetailView: View {
         let stays = slots.filter { $0.stop.isOvernight && $0.stop.coverPhotoName != nil }
         let pick = stays.first(where: { $0.dayIndex == today }) ?? stays.first
         return pick?.stop.coverPhotoURL
-    }
-
-    /// 這趟用到的交通方式，段數多的在前，最多三種（交通格的插圖）
-    private static func modesByUse(_ legs: [TripPlan.Slot]) -> [TripTravelMode] {
-        var counts: [TripTravelMode: Int] = [:]
-        for s in legs { counts[s.mode, default: 0] += 1 }
-        let used = TripTravelMode.allCases.filter { (counts[$0] ?? 0) > 0 }
-        let sorted = used.sorted { (counts[$0] ?? 0) > (counts[$1] ?? 0) }
-        return Array(sorted.prefix(3))
     }
 
     /// 相本格右邊疊的照片：只挑景點照片（花費的照片多半是收據），一站一張、新的在前，最多三張。
@@ -1224,7 +1139,8 @@ struct TripPlanDetailView: View {
     /// 原本是一條 0.22 的灰線，把剩下的空間填掉而已。改成一條**由亮到淡**的
     /// 地平線，上面站著幾棟高低不一的小樓——跟看板上那座天際線是同一座城，
     /// 只是遠到剩下輪廓。線與樓一起往右淡出，所以它不會跟右邊的內容打架。
-    private struct DayHorizonRule: View {
+    /// [v25.679] 拿掉 private：分享圖的日期標頭也畫這條地平線（TripPlanShareCard）
+    struct DayHorizonRule: View {
         let color: Color
 
         var body: some View {

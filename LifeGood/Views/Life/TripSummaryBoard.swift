@@ -426,6 +426,122 @@ struct TripBoardData {
     var notices = TripBoardNotices()
 }
 
+// MARK: - [v25.679] 看板資料的共用部分（行程頁看板、分享圖都叫這一支）
+
+extension TripBoardData {
+    /// 跟 TripPlanDetailView 的 timeFmt／dayFmt 同一個寫法（「09:30」「12/8 (週二)」）
+    private static let shapeTimeFmt: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW")
+        f.dateFormat = "HH:mm"; return f
+    }()
+    private static let shapeDayFmt: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "zh_Hant_TW")
+        f.dateFormat = "M/d (E)"; return f
+    }()
+
+    /// 看板插畫的種子。同一趟每次打開都是同一座城：UUID 的 hashValue 每次開 App 都不一樣，不能用
+    static func seed(for id: UUID) -> Int {
+        let u = id.uuid
+        return Int(u.0) << 8 | Int(u.1)
+    }
+
+    /// 這趟用到的交通方式，段數多的在前，最多三種（交通格的插圖）
+    static func modesByUse(_ legs: [TripPlan.Slot]) -> [TripTravelMode] {
+        var counts: [TripTravelMode: Int] = [:]
+        for s in legs { counts[s.mode, default: 0] += 1 }
+        let used = TripTravelMode.allCases.filter { (counts[$0] ?? 0) > 0 }
+        let sorted = used.sorted { (counts[$0] ?? 0) > (counts[$1] ?? 0) }
+        return Array(sorted.prefix(3))
+    }
+
+    /// 看板的「樣貌」：標頭（名字、大字時間、跨幾天、場景、目的地、地標）、數字格子、格子插圖、膠囊。
+    /// 只用行程自己的資料（不碰任何 Store、不看今天）：
+    /// 今天是第幾天、過完幾天、住宿格的照片、相本、花費、進度、現在在、日期膠囊、提醒由行程頁自己補
+    ///（TripPlanDetailView.boardData）；分享圖（TripPlanShareCard）就只用這些——不放照片和金額。
+    /// slots／places 跟時間軸同一份（places＝每一站地址切出的城市）。
+    static func shape(plan p: TripPlan, slots: [TripPlan.Slot],
+                      places: [TripPlaceName.Place?]) -> TripBoardData {
+        var d = TripBoardData()
+        let legs = Array(slots.dropFirst())
+        let dayCount = p.dayCount
+        let city = TripBoardCity.pick(slots: slots, places: places)
+        let endDate = slots.last?.departure ?? p.startDate
+
+        // 標頭
+        d.seed = seed(for: p.id)
+        d.departText = shapeDayFmt.string(from: p.startDate) + " 出發"
+        // [v25.571] 看板上寫這趟的名字；出發、結束的日期寫在大字時間上面
+        d.title = p.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !p.stops.isEmpty {
+            d.timeStart = shapeTimeFmt.string(from: p.startDate)
+            d.timeEnd = shapeTimeFmt.string(from: endDate)
+            d.dateStart = shapeDayFmt.string(from: p.startDate) + " 出發"
+            d.dateEnd = shapeDayFmt.string(from: endDate) + " 結束"
+            // 只寫 14:40 → 15:29 的話，跨天行程看起來像當天來回（日期已寫在時間上面，這裡只寫跨幾天）
+            if dayCount > 1 {
+                d.spanText = "跨 \(dayCount) 天"
+            }
+        }
+        d.travelMode = p.travelMode
+        let checklist = p.checklistTotalProgress
+        d.checklistDone = checklist.done
+        d.checklistTotal = checklist.total
+        d.scene = TripBoardScene.pick(legModes: legs.map(\.mode), fallback: p.travelMode)
+        d.city = city
+        d.landmarks = TripLandmark.forBoard(city?.place)
+
+        // 數字格子。停留原本直接寫分鐘數（2100 分），到了幾十小時就沒人讀得出來，所以寫成時長
+        let dwellSeconds = Double(p.totalDwellMinutes) * 60
+        let travelSeconds = p.totalTravelSeconds
+        var stats = [TripBoardStat(kind: .stops, parts: TripBoardValue.count(p.stops.count, "站"),
+                                   label: "景點")]
+        if dayCount > 1 {
+            stats.append(TripBoardStat(kind: .days, parts: TripBoardValue.count(dayCount, "天"),
+                                       label: "天數"))
+        }
+        let nights = p.overnightCount
+        if nights > 0 {
+            stats.append(TripBoardStat(kind: .nights, parts: TripBoardValue.count(nights, "晚"),
+                                       label: "住宿"))
+        }
+        stats.append(TripBoardStat(kind: .dwell, parts: TripBoardValue.duration(dwellSeconds),
+                                   label: "停留"))
+        stats.append(TripBoardStat(kind: .travel, parts: TripBoardValue.duration(travelSeconds),
+                                   label: "交通"))
+        stats.append(TripBoardStat(kind: .distance, parts: TripBoardValue.distance(p.totalMeters),
+                                   label: "距離"))
+        d.stats = stats
+
+        // 格子右下角的插圖：用這趟自己的資料畫（今天、過完的天、住宿照片由行程頁補）
+        var art = TripBoardArt()
+        art.landmark = d.landmarks.first
+        art.dayCount = dayCount
+        let busy = dwellSeconds + travelSeconds
+        art.dwellRatio = busy > 0 ? dwellSeconds / busy : 0
+        art.modesUsed = modesByUse(legs)
+        art.route = TripBoardRoutePoint.from(slots)
+        d.art = art
+
+        // 膠囊：交通方式的組成（有個別指定過才列，否則每一段都是右上角寫的那個方式）＋必去。
+        // 「已完成 N/M 站」搬到行程進度卡（同一個數字寫兩次是雜訊）；
+        // 「現在在」改成自己一條、可以點；住宿與花費在格子裡，這裡都不重複。
+        var chips: [TripBoardChip] = []
+        if p.hasModeOverride {
+            for item in p.modeSegmentCounts {
+                chips.append(TripBoardChip(id: "mode-" + item.mode.rawValue, icon: item.mode.icon,
+                                           text: item.mode.rawValue + " \(item.count) 段",
+                                           tone: .mode(item.mode)))
+            }
+        }
+        if p.mustVisitCount > 0 {
+            chips.append(TripBoardChip(id: "must", icon: "star.fill",
+                                       text: "必去 \(p.mustVisitCount) 站", tone: .must))
+        }
+        d.chips = chips
+        return d
+    }
+}
+
 /// 看板上可以按的東西
 struct TripBoardActions {
     let openChecklist: () -> Void
@@ -753,16 +869,7 @@ struct TripSummaryBoard: View {
     // MARK: 膠囊
 
     private func chipView(_ chip: TripBoardChip, pal: TripBoardPalette) -> some View {
-        let c = pal.chip(chip.tone)
-        return HStack(spacing: 5) {
-            Image(systemName: chip.icon).font(.caption2.weight(.bold))
-            Text(chip.text).font(.caption.weight(.semibold)).lineLimit(1)
-        }
-        .fixedSize()
-        .foregroundStyle(c.text)
-        .padding(.horizontal, 10)
-        .frame(minHeight: 24)
-        .background(c.fill, in: Capsule())
+        TripBoardChipView(chip: chip, pal: pal)
     }
 
     // MARK: 現在在
@@ -1099,6 +1206,25 @@ struct TripSummaryBoard: View {
 }
 
 /// 格子、進度卡共用的外框：半透明的底、細框、淡淡的陰影（陰影掛在裁切外面）
+/// 看板的一顆膠囊（交通方式的段數、必去）。[v25.679] 從 TripSummaryBoard.chipView 搬出來：分享圖用同一顆
+struct TripBoardChipView: View {
+    let chip: TripBoardChip
+    let pal: TripBoardPalette
+
+    var body: some View {
+        let c = pal.chip(chip.tone)
+        return HStack(spacing: 5) {
+            Image(systemName: chip.icon).font(.caption2.weight(.bold))
+            Text(chip.text).font(.caption.weight(.semibold)).lineLimit(1)
+        }
+        .fixedSize()
+        .foregroundStyle(c.text)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 24)
+        .background(c.fill, in: Capsule())
+    }
+}
+
 struct TripBoardCellChrome: ViewModifier {
     let pal: TripBoardPalette
     var radius: CGFloat = 14
@@ -1172,12 +1298,19 @@ struct TripBoardHeader: View {
     let data: TripBoardData
     let sign: String?
     let openChecklist: () -> Void
+    /// [v25.679] 分享圖（TripPlanShareCard）：右上那顆膠囊不能按、不寫行前清單的進度，
+    /// 寫交通方式＋這一張是哪一段（shareTag：「第 3 天」「第 2／4 張」；nil＝只寫交通方式）
+    let forShare: Bool
+    let shareTag: String?
     @Environment(\.colorScheme) private var scheme
 
-    init(data: TripBoardData, sign: String?, openChecklist: @escaping () -> Void) {
+    init(data: TripBoardData, sign: String?, openChecklist: @escaping () -> Void,
+         forShare: Bool = false, shareTag: String? = nil) {
         self.data = data
         self.sign = sign
         self.openChecklist = openChecklist
+        self.forShare = forShare
+        self.shareTag = shareTag
     }
 
     /// 天際線那一條的高度。樓與地標只畫在這一條裡，**不長到上面那幾行字的後面**
@@ -1193,13 +1326,13 @@ struct TripBoardHeader: View {
                         .fixedSize()
                         .anchorPreference(key: TripBoardAnchorKey.self, value: .bounds) { ["date": $0] }
                     Spacer(minLength: 8)
-                    checklistButton(pal)
+                    capsule(pal)
                         .anchorPreference(key: TripBoardAnchorKey.self, value: .bounds) { ["capsule": $0] }
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     departLabel(pal)
                         .anchorPreference(key: TripBoardAnchorKey.self, value: .bounds) { ["date": $0] }
-                    checklistButton(pal)
+                    capsule(pal)
                         .anchorPreference(key: TripBoardAnchorKey.self, value: .bounds) { ["capsule": $0] }
                 }
             }
@@ -1260,6 +1393,42 @@ struct TripBoardHeader: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// 右上那顆：行程頁是行前準備（可按）；分享圖是交通方式＋這一張是哪一段
+    @ViewBuilder
+    private func capsule(_ pal: TripBoardPalette) -> some View {
+        if forShare {
+            shareCapsule(pal)
+        } else {
+            checklistButton(pal)
+        }
+    }
+
+    /// [v25.679] 分享圖的膠囊：外觀跟行前準備那顆一樣（28 高、同一套顏色），只是不能按、不寫清單
+    private func shareCapsule(_ pal: TripBoardPalette) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: data.travelMode.icon)
+                .font(.caption.weight(.bold))
+            Text(data.travelMode.rawValue)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+            if let tag = shareTag {
+                Rectangle()
+                    .fill(pal.capsuleText.opacity(0.3))
+                    .frame(width: 0.75, height: 12)
+                Text(tag)
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .lineLimit(1)
+            }
+        }
+        .fixedSize()
+        .foregroundStyle(pal.capsuleText)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 28)
+        .background(pal.capsuleFill, in: Capsule())
+        .overlay { Capsule().stroke(pal.capsuleStroke, lineWidth: 0.75) }
+        .padding(.vertical, 4)
     }
 
     /// 行前準備（v25.451）：左邊是預設交通方式、右邊是清單進度，整顆可按。
