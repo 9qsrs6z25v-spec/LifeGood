@@ -104,6 +104,9 @@ struct MoneyItem: Identifiable, Equatable {
 struct MoneyItemCard: View {
     let item: MoneyItem
     var compact: Bool = false
+    /// [v25.678] 變動支出頁：金額變成一顆可以點的淡色膠囊，點了在金額上跳出小框直接改（ExpenseAmountPopover）。
+    /// nil（其他頁）＝金額只是字，跟以前一樣
+    var amountTap: MoneyAmountTap? = nil
 
     /// 緊湊模式的開關（變動支出、收入、固定支出三頁共用）
     static let compactKey = "money_items_compact"
@@ -243,7 +246,33 @@ struct MoneyItemCard: View {
         }
     }
 
+    /// [v25.678] 有 amountTap：金額包成一顆分類色的淡膠囊按鈕，小框（系統 popover）掛在它身上、箭頭指著金額。
+    /// 按鈕用 .plain：List 裡預設樣式的按鈕會把整列變成那顆按鈕；點膠囊以外的地方照舊開詳情卡
+    @ViewBuilder
     private var amountView: some View {
+        if let tap = amountTap {
+            Button {
+                tap.isPresented.wrappedValue = true
+            } label: {
+                amountText
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(item.theme.tintColor.opacity(scheme == .dark ? 0.24 : 0.14), in: Capsule())
+                    // 膠囊只有一行字高：點的範圍往外多 6pt（還在卡片裡）
+                    .contentShape(Rectangle().inset(by: -6))
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: tap.isPresented) {
+                tap.popover()
+            }
+            .layoutPriority(1)
+        } else {
+            amountText
+                .layoutPriority(1)
+        }
+    }
+
+    private var amountText: some View {
         HStack(alignment: .firstTextBaseline, spacing: 1) {
             Text(item.amount)
                 .font(.system(.headline, design: .rounded).weight(.heavy))
@@ -258,7 +287,6 @@ struct MoneyItemCard: View {
         }
         .lineLimit(1)
         .fixedSize()
-        .layoutPriority(1)
     }
 
     private var metaRow: some View {
@@ -368,8 +396,21 @@ struct MoneyItemCard: View {
 /// 整頁重算時，沒變的卡片直接沿用。深淺色、字級是環境值，照樣會更新。
 extension MoneyItemCard: Equatable {
     static func == (lhs: MoneyItemCard, rhs: MoneyItemCard) -> Bool {
+        // [v25.678] 小框開關也要比（isOpen 是建卡片那一刻的值）：不比的話開小框時卡片被當成沒變、不重畫，
+        // 金額上的 popover 看不到新的開關狀態，點了不會跳出來
         lhs.item == rhs.item && lhs.compact == rhs.compact
+            && lhs.amountTap?.isOpen == rhs.amountTap?.isOpen
     }
+}
+
+/// [v25.678] 卡片上的金額可以點：點了在金額上跳出小框（變動支出頁的直接改金額）
+struct MoneyAmountTap {
+    /// 小框現在開著沒（建卡片那一刻抄下來的值；MoneyItemCard 的 == 比這個。
+    /// 不能比 isPresented.wrappedValue：新舊兩張卡的 binding 讀的是同一個 @State，永遠一樣）
+    let isOpen: Bool
+    let isPresented: Binding<Bool>
+    /// 小框的內容（呼叫端自己 .appStores()，那支回傳的就是 AnyView）
+    let popover: () -> AnyView
 }
 
 /// 卡片上的一顆膠囊

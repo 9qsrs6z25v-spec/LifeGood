@@ -103,6 +103,7 @@
 		A01B000001001517 /* OverviewBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001517 /* OverviewBoard.swift */; };
 		A01B000001001518 /* MoneyArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001518 /* MoneyArt.swift */; };
 		A01B000001001519 /* MoneyItemCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001519 /* MoneyItemCard.swift */; };
+		A01B000001001701 /* ExpenseAmountPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001701 /* ExpenseAmountPopover.swift */; };
 		A01B000001001520 /* MoneyBoardScenes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001520 /* MoneyBoardScenes.swift */; };
 		A01B000001001521 /* MoneyBoards.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001521 /* MoneyBoards.swift */; };
 		A01B000001001522 /* FinanceInsights.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001522 /* FinanceInsights.swift */; };
@@ -604,6 +605,7 @@
 		A01A000001001517 /* OverviewBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewBoard.swift; sourceTree = "<group>"; };
 		A01A000001001518 /* MoneyArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneyArt.swift; sourceTree = "<group>"; };
 		A01A000001001519 /* MoneyItemCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneyItemCard.swift; sourceTree = "<group>"; };
+		A01A000001001701 /* ExpenseAmountPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseAmountPopover.swift; sourceTree = "<group>"; };
 		A01A000001001520 /* MoneyBoardScenes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneyBoardScenes.swift; sourceTree = "<group>"; };
 		A01A000001001521 /* MoneyBoards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneyBoards.swift; sourceTree = "<group>"; };
 		A01A000001001522 /* FinanceInsights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinanceInsights.swift; sourceTree = "<group>"; };
@@ -1360,6 +1362,7 @@
 				A01A000001001517 /* OverviewBoard.swift */,
 				A01A000001001518 /* MoneyArt.swift */,
 				A01A000001001519 /* MoneyItemCard.swift */,
+				A01A000001001701 /* ExpenseAmountPopover.swift */,
 				A01A000001001520 /* MoneyBoardScenes.swift */,
 				A01A000001001521 /* MoneyBoards.swift */,
 				A01A000001001522 /* FinanceInsights.swift */,
@@ -2210,6 +2213,7 @@
 				A01B000001001517 /* OverviewBoard.swift in Sources */,
 				A01B000001001518 /* MoneyArt.swift in Sources */,
 				A01B000001001519 /* MoneyItemCard.swift in Sources */,
+				A01B000001001701 /* ExpenseAmountPopover.swift in Sources */,
 				A01B000001001520 /* MoneyBoardScenes.swift in Sources */,
 				A01B000001001521 /* MoneyBoards.swift in Sources */,
 				A01B000001001522 /* FinanceInsights.swift in Sources */,
@@ -2573,7 +2577,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1430;
+				CURRENT_PROJECT_VERSION = 1431;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -2594,7 +2598,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.677;
+				MARKETING_VERSION = 25.678;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -2638,7 +2642,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1430;
+				CURRENT_PROJECT_VERSION = 1431;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -2653,7 +2657,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.677;
+				MARKETING_VERSION = 25.678;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;

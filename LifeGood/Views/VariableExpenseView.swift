@@ -47,6 +47,8 @@ struct VariableExpenseView: View {
     @State private var expenseToEdit: Expense?
     /// 點列先開詳情卡片（FinanceItemCard 模組）；編輯是卡片右上的動作
     @State private var previewExpense: Expense?
+    /// [v25.678] 點金額開的小框是哪一筆（nil＝沒開；ExpenseAmountPopover）
+    @State private var amountEditId: UUID?
     @State private var visibleWeeks = 1
     @State private var searchText: String = ""
     @State private var listRowsAppeared = false
@@ -439,13 +441,16 @@ struct VariableExpenseView: View {
                 ForEach(Array(expenses.enumerated()), id: \.element.id) { rowIdx, expense in
                     MoneyItemCard(item: rowItem(expense, ctx: ctx,
                                                 badge: Self.timeFormatter.string(from: expense.date)),
-                                  compact: compact)
+                                  compact: compact,
+                                  amountTap: amountTap(for: expense))
                         .listRowInsets(EdgeInsets(top: compact ? 4 : 6, leading: 16,
                                                   bottom: compact ? 4 : 6, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .contentShape(Rectangle())
                         .onTapGesture { previewExpense = expense }
+                        // [v25.678] VoiceOver：卡片整張是一個元素（金額那顆膠囊點不到），改金額放在動作裡
+                        .accessibilityAction(named: Text("改金額")) { amountEditId = expense.id }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
                                 if let idx = expenses.firstIndex(where: { $0.id == expense.id }) {
@@ -600,6 +605,38 @@ struct VariableExpenseView: View {
         // [v25.616] 複製帶細項（原本那筆有細項才寫；推的不寫）
         ExpenseKindStore.shared.recordCopy(from: expense, to: copy)
         writeDuplicateWithdrawal(for: copy)
+    }
+
+    /// [v25.678] 列上的金額：點了在金額上跳出小框直接改（ExpenseAmountPopover）。
+    /// isOpen 抄當下的值給卡片比（MoneyItemCard 的 ==），開關時那張卡才會重畫
+    private func amountTap(for expense: Expense) -> MoneyAmountTap {
+        let id = expense.id
+        return MoneyAmountTap(
+            isOpen: amountEditId == id,
+            isPresented: Binding(
+                get: { amountEditId == id },
+                set: { open in
+                    if open {
+                        amountEditId = id
+                    } else if amountEditId == id {
+                        amountEditId = nil
+                    }
+                }),
+            popover: {
+                ExpenseAmountPopover(expense: expense, onFullEdit: { e in openFullEditor(e) })
+                    .appStores()
+            })
+    }
+
+    /// [v25.678] 小框的〔完整編輯〕：先收小框，等它收完（0.6 秒）才開編輯頁。
+    /// popover 收起來的同時開 sheet 會被吃掉（iOS 26 前一個 presentation 還沒收完）；開的是 store 裡最新的那筆
+    private func openFullEditor(_ e: Expense) {
+        amountEditId = nil
+        let id = e.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            guard let latest = store.expenses.first(where: { $0.id == id }) else { return }
+            expenseToEdit = latest
+        }
     }
 
     /// [v25.616] 列上的卡：分類字換成有細項的說法（「汽車 - 罰款」；沒細項照 categoryName）
