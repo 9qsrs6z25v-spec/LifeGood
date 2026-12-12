@@ -260,6 +260,8 @@ struct MoneyItemCard: View {
                     .background(item.theme.tintColor.opacity(scheme == .dark ? 0.24 : 0.14), in: Capsule())
                     // 膠囊只有一行字高：點的範圍往外多 6pt（還在卡片裡）
                     .contentShape(Rectangle().inset(by: -6))
+                    // 膠囊右半邊伸進卡片的右邊距：金額的字照舊貼齊右邊（緊湊模式跟底下的時間對齊）
+                    .padding(.trailing, -7)
             }
             .buttonStyle(.plain)
             .popover(isPresented: tap.isPresented) {
