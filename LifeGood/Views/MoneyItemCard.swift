@@ -246,8 +246,10 @@ struct MoneyItemCard: View {
         }
     }
 
-    /// [v25.678] 有 amountTap：金額包成一顆分類色的淡膠囊按鈕，小框（系統 popover）掛在它身上、箭頭指著金額。
-    /// 按鈕用 .plain：List 裡預設樣式的按鈕會把整列變成那顆按鈕；點膠囊以外的地方照舊開詳情卡
+    /// [v25.678] 有 amountTap：金額變成一顆按鈕，小框（系統 popover）掛在它身上、箭頭指著金額。
+    /// 按鈕用 .plain：List 裡預設樣式的按鈕會把整列變成那顆按鈕；點金額以外的地方照舊開詳情卡。
+    /// [v25.680] 平常不畫底色（使用者：數字有底色會擁擠）；那一筆的小框開著時才把金額圈起來，看得出小框是哪一筆的。
+    /// 圈圈畫在背景、往外伸（負的 padding 只套在背景上）：金額的位置、整張卡的排版跟 25.678 以前一模一樣
     @ViewBuilder
     private var amountView: some View {
         if let tap = amountTap {
@@ -255,13 +257,16 @@ struct MoneyItemCard: View {
                 tap.isPresented.wrappedValue = true
             } label: {
                 amountText
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(item.theme.tintColor.opacity(scheme == .dark ? 0.24 : 0.14), in: Capsule())
-                    // 膠囊只有一行字高：點的範圍往外多 6pt（還在卡片裡）
-                    .contentShape(Rectangle().inset(by: -6))
-                    // 膠囊右半邊伸進卡片的右邊距：金額的字照舊貼齊右邊（緊湊模式跟底下的時間對齊）
-                    .padding(.trailing, -7)
+                    .background {
+                        if tap.isOpen {
+                            Capsule()
+                                .fill(item.theme.tintColor.opacity(scheme == .dark ? 0.26 : 0.16))
+                                .padding(.horizontal, -7)
+                                .padding(.vertical, -3)
+                        }
+                    }
+                    // 金額只有一行字高：點的範圍往外多 8pt（還在卡片裡）
+                    .contentShape(Rectangle().inset(by: -8))
             }
             .buttonStyle(.plain)
             .popover(isPresented: tap.isPresented) {

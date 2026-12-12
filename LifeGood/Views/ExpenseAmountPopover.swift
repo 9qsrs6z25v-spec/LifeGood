@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import Combine
 
 // MARK: - [v25.678] 變動支出：點金額跳出小框，直接改金額
 //
@@ -17,8 +16,11 @@ import Combine
 //   股票或房子賣出的虧損（金額是那一頁算的）、有分帳（改金額要一起重新分）、連著的資料對不上
 //   （車子或房子那邊有兩份、在別台別間、放錯章節；完整編輯存一次會整理好）。車子、房子那邊沒有那一列的
 //  （複製出來的那筆）照樣可以改：兩邊的帳都從記帳的 linkedVehicleId／linkedRealEstateId 算起，那一列只是索引。
-// • 金額欄用系統的數字鍵盤（小框只有 4 列高，鍵盤升起時系統自己把氣泡挪到鍵盤上面）；
-//   打開約 0.45 秒後自動給焦點、整串選起來，直接打就是新金額。外幣照原幣改（存的是台幣：× 設定裡的匯率，跟完整編輯頁同一條）。
+// • [v25.680] 不用系統鍵盤：使用者 12/12 回報「點了自動全選、跑數字鍵盤，點很多次都跳掉」（只有可以改的那幾筆會，
+//   有分帳、沒有鍵盤的那筆不會）——系統鍵盤升起時整頁跟著縮，掛在清單列上的小框會被收掉。
+//   改成小框自己的數字鍵（ExpenseQuickAmount.typing）：打開時只顯示金額，不選字、不跳鍵盤
+//  （使用者：「預設不跑出鍵盤也不要選到數字窗格」），點金額或〔改金額〕才在小框裡展開數字鍵，數字接在後面打。
+//   外幣照原幣改（存的是台幣：× 設定裡的匯率，跟完整編輯頁同一條）。
 
 enum ExpenseQuickAmount {
 
@@ -73,38 +75,37 @@ enum ExpenseQuickAmount {
         ExpenseAmountEdit.fieldText(e.amount / multiplier(code: e.currencyCode, rates: rates))
     }
 
-    /// 打字時過濾：只留數字和一個小數點（全形數字換半形；地區的小數點符號當成「.」），
-    /// 小數最多 2 位、整數最多 13 位（ExpenseAmountEdit.fieldText 寫得出來的長度），其他字直接丟掉
-    static func sanitized(_ raw: String, decimalSeparator: String = Locale.current.decimalSeparator ?? ".") -> String {
-        var out = ""
-        var hasDot = false
-        var whole = 0
-        var fraction = 0
-        for ch in raw {
-            let scalars = Array(ch.unicodeScalars)
-            guard scalars.count == 1 else { continue }
-            let v = scalars[0].value
-            var digit: UInt32? = nil
-            if v >= 0x30 && v <= 0x39 { digit = v - 0x30 }
-            if v >= 0xFF10 && v <= 0xFF19 { digit = v - 0xFF10 }
-            if let d = digit {
-                if hasDot {
-                    guard fraction < 2 else { continue }
-                    fraction += 1
-                } else {
-                    guard whole < 13 else { continue }
-                    whole += 1
-                }
-                out += String(d)
-                continue
-            }
-            let s = String(ch)
-            let isDot = s == "." || s == "．" || s == decimalSeparator
-            if isDot && !hasDot {
-                hasDot = true
-                out += "."
-            }
+    /// [v25.680] 小框的數字鍵按一下：數字接在後面（只有「0」時換掉，不寫成 05）、小數點只能一個
+    ///（空的時候補 0）、⌫ 刪最後一個字；小數最多 2 位、整數最多 13 位（ExpenseAmountEdit.fieldText 寫得出來的長度），
+    /// 超過的那一下不理。不認得的鍵原樣回傳
+    static func typing(_ text: String, key: String) -> String {
+        if key == "⌫" { return text.isEmpty ? text : String(text.dropLast()) }
+        if key == "." {
+            if text.contains(".") { return text }
+            return text.isEmpty ? "0." : text + "."
         }
+        guard key.count == 1, let ch = key.first, ch.isASCII, ch.isNumber else { return text }
+        if let dot = text.firstIndex(of: ".") {
+            guard text[text.index(after: dot)...].count < 2 else { return text }
+            return text + key
+        }
+        if text == "0" { return key }
+        guard text.count < 13 else { return text }
+        return text + key
+    }
+
+    /// 打字中的數字加千分位（「12345.6」→「12,345.6」、「12.」→「12.」）；小數點後面照打的寫
+    static func grouping(_ text: String) -> String {
+        guard !text.isEmpty else { return "" }
+        let parts = text.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        let whole = String(parts[0])
+        var out = ""
+        for (i, ch) in whole.enumerated() {
+            if i > 0 && (whole.count - i) % 3 == 0 { out.append(",") }
+            out.append(ch)
+        }
+        if out.isEmpty { out = "0" }
+        if parts.count > 1 { return out + "." + String(parts[1]) }
         return out
     }
 
@@ -328,26 +329,21 @@ struct ExpenseAmountPopover: View {
     @EnvironmentObject private var lifeStore: LifeStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 打開那一刻 store 裡的那一筆（找不到就用 expense）
     @State private var current: Expense? = nil
+    /// 現在的金額（數字鍵一個一個打；打開時＝原本的金額，最多 2 位小數）
     @State private var text = ""
     @State private var loaded = ""
     @State private var blocker: ExpenseQuickAmount.Blocker? = nil
     @State private var didLoad = false
-    @State private var didSelectAll = false
-    /// 小框自己的那一格（UIKit 的 UITextField，弱參照）：幣別在別台改過、重新帶好之後要再整串選一次
-    @State private var fieldRef = FieldRef()
+    /// [v25.680] 數字鍵打開了沒。預設關（使用者：「預設不跑出鍵盤也不要選到數字窗格」）：點金額或〔改金額〕才打開
+    @State private var editing = false
     /// 存的時候發現那一筆在別台改過幣別：重新帶好、寫一行請你再確認
     @State private var notice: String? = nil
-    @FocusState private var focused: Bool
 
-    /// 小框那一格的弱參照（放在 @State 裡的是這個盒子，不是 UITextField 本身）
-    final class FieldRef {
-        weak var field: UITextField?
-    }
-
-    /// 明寫 init：@EnvironmentObject／@FocusState private（沒有初始值）可能讓合成的 memberwise init 變 private
+    /// 明寫 init：@EnvironmentObject private（沒有初始值）可能讓合成的 memberwise init 變 private
     init(expense: Expense, onFullEdit: @escaping (Expense) -> Void) {
         self.expense = expense
         self.onFullEdit = onFullEdit
@@ -359,6 +355,9 @@ struct ExpenseAmountPopover: View {
         f.dateFormat = "M/d HH:mm"
         return f
     }()
+
+    /// 數字鍵：跟手機的數字鍵盤同一個排法
+    private static let keyRows: [[String]] = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], [".", "0", "⌫"]]
 
     private var shown: Expense { current ?? expense }
     private var code: String { shown.currencyCode }
@@ -376,6 +375,11 @@ struct ExpenseAmountPopover: View {
             amountBox(c: c, ink: ink)
             subLine
                 .padding(.top, 6)
+            if editing && blocker == nil {
+                keypad
+                    .padding(.top, 10)
+                    .transition(.opacity)
+            }
             buttons(c: c, ink: ink)
                 .padding(.top, 12)
         }
@@ -384,41 +388,9 @@ struct ExpenseAmountPopover: View {
         .frame(width: 288)
         .fixedSize(horizontal: false, vertical: true)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        // 鍵盤升起時由系統挪氣泡；裡面不再照鍵盤縮一次（縮了「儲存」那一列會被擠掉）
-        .ignoresSafeArea(.keyboard)
         // iPhone 上預設會退化成 sheet，指定 .popover 才會是真的氣泡
         .presentationCompactAdaptation(.popover)
         .onAppear { load() }
-        .task {
-            load()
-            guard blocker == nil else { return }
-            // 等氣泡彈出的動畫播完再給焦點（太早給，鍵盤會被吃掉）
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            guard !Task.isCancelled, blocker == nil else { return }
-            focused = true
-        }
-        .onChange(of: text) { _, v in
-            let s = ExpenseQuickAmount.sanitized(v)
-            if s != v { text = s }
-            // 重新帶好之後開始打字：那一行提醒就收起來
-            if notice != nil && s != loaded { notice = nil }
-        }
-        // 第一次拿到焦點時把整串選起來：直接打就換成新金額，按刪除鍵一次清空
-        // 通知是整個 App 的：只認數字鍵盤、字跟這一格一樣的那個（iPad 兩個視窗時另一邊的欄位不算）
-        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
-            guard !didSelectAll, let field = note.object as? UITextField,
-                  field.keyboardType == .decimalPad, (field.text ?? "") == text else { return }
-            didSelectAll = true
-            fieldRef.field = field
-            Self.selectAll(field)
-        }
-    }
-
-    /// 下一輪再選：這一輪 UIKit 還會把游標放回它想放的地方
-    private static func selectAll(_ field: UITextField) {
-        DispatchQueue.main.async {
-            field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
-        }
     }
 
     private func header(_ c: Color) -> some View {
@@ -437,49 +409,93 @@ struct ExpenseAmountPopover: View {
         }
     }
 
+    /// 金額那一格。平常只是一個大數字（細框、沒有底色）；點了才有底色、框變分類色、尾巴一條游標，右邊一顆清除
     private func amountBox(c: Color, ink: Color) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(isNTD ? "NT$" : code)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
-            if blocker == nil {
-                TextField(loaded, text: $text)
-                    .keyboardType(.decimalPad)
-                    .focused($focused)
-                    .font(.system(.title, design: .rounded).weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(ink)
-                    // 游標、反白跟字同色（深色模式是提亮的分類色）
-                    .tint(ink)
-                    .submitLabel(.done)
-                    .onSubmit { save() }
-                    .accessibilityLabel("金額")
-            } else {
-                Text(ExpenseQuickAmount.number(ExpenseQuickAmount.value(loaded) ?? 0))
-                    .font(.system(.title, design: .rounded).weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(ink)
+        let active = editing && blocker == nil
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(isNTD ? "NT$" : code)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Spacer(minLength: 0)
+                    .fixedSize()
+                amountText(ink: ink)
+            }
+            if active {
+                // 游標：一直亮著的細條（不閃，看得出「接著打在這裡」就好）
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(TripInk.solid(c))
+                    .frame(width: 2, height: 26)
+            }
+            Spacer(minLength: 4)
+            if active {
+                if !text.isEmpty {
+                    Button {
+                        text = ""
+                        notice = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除金額")
+                }
+            } else if blocker == nil {
+                Image(systemName: "pencil")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(minHeight: 50)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(c.opacity(scheme == .dark ? 0.18 : 0.10),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(active ? c.opacity(scheme == .dark ? 0.18 : 0.10) : Color.clear, in: shape)
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(focused ? c.opacity(0.6) : Color.primary.opacity(0.08), lineWidth: focused ? 1.5 : 0.75)
+            shape.stroke(active ? c.opacity(0.6) : Color.primary.opacity(0.10), lineWidth: active ? 1.5 : 0.75)
         }
         .contentShape(Rectangle())
-        .onTapGesture { if blocker == nil { focused = true } }
+        .onTapGesture { startEditing() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(amountA11y)
+        .accessibilityHint(Text(active || blocker != nil ? "" : "點兩下開始改金額"))
     }
 
-    /// 金額框下面那一行：改不了的原因；可以改的寫原本多少（外幣多寫現在這個數約多少台幣）
+    /// 大數字：打的時候加千分位；全部刪掉時寫一個淡淡的 0
+    @ViewBuilder
+    private func amountText(ink: Color) -> some View {
+        if editing && blocker == nil && text.isEmpty {
+            Text("0")
+                .font(.system(.title, design: .rounded).weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+        } else {
+            Text(displayNumber)
+                .font(.system(.title, design: .rounded).weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        }
+    }
+
+    /// VoiceOver 唸的：「金額 NT$ 235」（字串在 ViewBuilder 外組好）
+    private var amountA11y: String {
+        "金額 " + (isNTD ? "NT$" : code) + " " + (editing && blocker == nil && text.isEmpty ? "0" : displayNumber)
+    }
+
+    /// 打開時（還沒打開數字鍵、或改不了）照存的寫（千分位、最多 2 位小數）；打開數字鍵之後寫正在打的
+    private var displayNumber: String {
+        if editing && blocker == nil { return ExpenseQuickAmount.grouping(text) }
+        return ExpenseQuickAmount.number(ExpenseQuickAmount.value(loaded) ?? 0)
+    }
+
+    /// 金額框下面那一行：改不了的原因；還沒打開數字鍵寫「點一下金額就能改」；打開了寫原本多少（外幣多寫約多少台幣）
     @ViewBuilder
     private var subLine: some View {
         if let b = blocker {
@@ -492,6 +508,10 @@ struct ExpenseAmountPopover: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        } else if !editing {
+            Text("點一下金額就能改")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         } else {
             let original = "原本 " + ExpenseQuickAmount.money(ExpenseQuickAmount.value(loaded) ?? 0, code: code)
             if !isNTD, rate != 1, let v = ExpenseQuickAmount.value(text) {
@@ -512,8 +532,42 @@ struct ExpenseAmountPopover: View {
         }
     }
 
-    /// 〔儲存〕〔完整編輯〕的底是壓暗的分類色（白字 4.5 以上）；只掛在按鈕上——掛在整個小框的話，
-    /// 金額欄的游標和反白也會變成這個深色，深色模式下幾乎看不到
+    /// 小框自己的數字鍵（不用系統鍵盤：系統鍵盤升起時整頁跟著縮，小框會被收掉）
+    private var keypad: some View {
+        VStack(spacing: 6) {
+            ForEach(Self.keyRows, id: \.self) { row in
+                HStack(spacing: 8) {
+                    ForEach(row, id: \.self) { k in
+                        keyButton(k)
+                    }
+                }
+            }
+        }
+    }
+
+    private func keyButton(_ k: String) -> some View {
+        Button {
+            press(k)
+        } label: {
+            ZStack {
+                if k == "⌫" {
+                    Image(systemName: "delete.left")
+                        .font(.system(size: 18, weight: .semibold))
+                } else {
+                    Text(k)
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                }
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(QuickAmountKeyStyle(dark: scheme == .dark))
+        .accessibilityLabel(k == "⌫" ? "刪除" : (k == "." ? "小數點" : k))
+    }
+
+    /// 〔儲存〕〔改金額〕〔完整編輯〕的底是壓暗的分類色（白字 4.5 以上）
     private func buttons(c: Color, ink: Color) -> some View {
         HStack(spacing: 10) {
             if blocker == nil {
@@ -530,16 +584,28 @@ struct ExpenseAmountPopover: View {
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 0)
-                Button {
-                    save()
-                } label: {
-                    Text("儲存")
-                        .font(.subheadline.weight(.bold))
-                        .frame(minWidth: 64)
+                if editing {
+                    Button {
+                        save()
+                    } label: {
+                        Text("儲存")
+                            .font(.subheadline.weight(.bold))
+                            .frame(minWidth: 64)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(TripInk.solid(c))
+                    .disabled(!canSave)
+                } else {
+                    Button {
+                        startEditing()
+                    } label: {
+                        Text("改金額")
+                            .font(.subheadline.weight(.bold))
+                            .frame(minWidth: 64)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(TripInk.solid(c))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(TripInk.solid(c))
-                .disabled(!canSave)
             } else {
                 Spacer(minLength: 0)
                 Button {
@@ -553,6 +619,23 @@ struct ExpenseAmountPopover: View {
                 .tint(TripInk.solid(c))
             }
         }
+    }
+
+    private func startEditing() {
+        guard blocker == nil, !editing else { return }
+        if reduceMotion {
+            editing = true
+        } else {
+            withAnimation(.easeOut(duration: 0.18)) { editing = true }
+        }
+    }
+
+    private func press(_ k: String) {
+        let next = ExpenseQuickAmount.typing(text, key: k)
+        guard next != text else { return }
+        text = next
+        notice = nil
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
     }
 
     private func load(force: Bool = false) {
@@ -579,12 +662,27 @@ struct ExpenseAmountPopover: View {
         case .saved, .unchanged, .gone:
             dismiss()
         case .blocked(let b):
-            focused = false
-            withAnimation(.easeOut(duration: 0.2)) { blocker = b }
+            withAnimation(.easeOut(duration: 0.2)) {
+                editing = false
+                blocker = b
+            }
         case .changed:
             load(force: true)
             notice = "這筆剛在別台改過幣別，金額重新帶好了，請再確認一次"
-            if let field = fieldRef.field { Self.selectAll(field) }
         }
+    }
+}
+
+/// 小框數字鍵的樣子：淡淡的圓角底，按下去深一點、縮一點
+private struct QuickAmountKeyStyle: ButtonStyle {
+    let dark: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let base: Double = dark ? 0.10 : 0.06
+        let pressed: Double = dark ? 0.22 : 0.14
+        return configuration.label
+            .background(Color.primary.opacity(configuration.isPressed ? pressed : base),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
     }
 }
