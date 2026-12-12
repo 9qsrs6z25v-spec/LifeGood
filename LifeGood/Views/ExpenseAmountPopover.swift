@@ -33,10 +33,12 @@ enum ExpenseQuickAmount {
         case stock
         /// 股票頁賣出虧損建的那筆（Stock.linkedExpenseId 指回它）：金額是虧損，股票頁存檔時重算
         case stockSale
-        /// 有分帳、而且有人要還你（或已經還了）：改金額要一起重新分誰還多少
+        /// 有分帳、而且有人還沒還你（「要還我」那幾位還欠著；要還的是 0 元也算：照新金額重新分可能就要還了）
         case split
+        /// [v25.681] 有分帳、要還你的都還了（列上的膠囊寫「已還清」）：還過錢的那一列鎖住，改金額要到完整編輯頁重新分
+        case splitRepaid
         /// [v25.681] 我請客、別人請客的那筆，照完整編輯頁重新分會不一樣（多人、少人、換角色：別台改過同行人員）、
-        /// 換成沒有同行人員的分類、別人請客卻有付款：要到完整編輯頁看一次「誰付多少」
+        /// 換成沒有同行人員的分類、別人請客卻有付款、別人請客的那頓兩台合併後又有人「要還我」：要到完整編輯頁看一次
         case splitPeople
         /// 房子賣出的虧損（RealEstate.saleLinkedExpenseId）：金額是房子頁每次存檔重算的（AddRealEstateView.syncSaleExpense）
         case estateSale
@@ -48,7 +50,8 @@ enum ExpenseQuickAmount {
             case .stock: return "連著股票：金額照股數和價格算"
             case .stockSale: return "股票賣出的虧損：金額照股票頁算"
             case .split: return "有人要還你：改金額要一起重新分"
-            case .splitPeople: return "誰付多少要重新看一次：按〔完整編輯〕"
+            case .splitRepaid: return "有人還過錢了：改金額要一起重新分"
+            case .splitPeople: return "分帳跟同行人員、分類或付款對不上：按〔完整編輯〕看一次"
             case .estateSale: return "房子賣出的虧損：金額照房子頁算"
             case .links: return "連著的車子、房子或保單對不上：按〔完整編輯〕存一次就好"
             }
@@ -210,8 +213,9 @@ enum ExpenseQuickAmount {
     /// 小框能不能直接存（nil＝可以）
     /// 1. 不是變動支出 → .links（這個小框只給變動支出頁）
     /// 2. 股票賣出的虧損 → .stockSale；連著股票 → .stock
-    /// 3. 有分帳、有人要還你（或已經還了）→ .split；[v25.681] 我請客、別人請客的那筆照新金額重新分，
-    ///    重新分會不一樣（splitDraft 是 nil）→ .splitPeople；房子賣出的虧損 → .estateSale
+    /// 3. 有分帳：有人還沒還你 → .split；要還你的都還了 → .splitRepaid；
+    ///    [v25.681] 我請客、別人請客的那筆照新金額重新分，重新分會不一樣（splitDraft 是 nil）、
+    ///    別人請客的那頓又有人「要還我」（兩台合併）→ .splitPeople。房子賣出的虧損 → .estateSale
     /// 4. 車子、保險、房子同時連了兩種以上（完整編輯頁一次只認一種）、保單反向連到這筆、
     ///    車子的鏡像或房子那一列對不上（vehicleMirror／estateItem 是 .mismatch）→ .links
     static func blocker(_ e: Expense, finance: FinanceStore, splits: ExpenseSplitIndex, life: LifeStore) -> Blocker? {
@@ -219,7 +223,12 @@ enum ExpenseQuickAmount {
         if finance.stocks.contains(where: { $0.linkedExpenseId == e.id }) { return .stockSale }
         if e.linkedStockId != nil { return .stock }
         if let s = splits.split(for: e) {
-            if s.liveShares.contains(where: { x in x.owes || x.hasRepayment }) { return .split }
+            let live = s.liveShares
+            // 還沒還（要還的是 0 元也算：照新金額重新分可能就要還了）；別人請客的那頓記帳算 0、沒有人要還你
+            let unpaid = !s.isHosted && live.contains(where: { x in x.owes && (x.outstanding >= 0.5 || !x.hasRepayment) })
+            if unpaid { return .split }
+            if live.contains(where: { x in x.hasRepayment }) { return .splitRepaid }
+            if live.contains(where: { x in x.owes }) { return .splitPeople }
             if splitDraft(e, split: s, total: e.amount, life: life) == nil { return .splitPeople }
         }
         if finance.realEstates.contains(where: { $0.saleLinkedExpenseId == e.id }) { return .estateSale }
