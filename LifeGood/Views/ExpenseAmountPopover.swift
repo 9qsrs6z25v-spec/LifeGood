@@ -21,6 +21,9 @@ import UIKit
 //   改成小框自己的數字鍵（ExpenseQuickAmount.typing）：打開時只顯示金額，不選字、不跳鍵盤
 //  （使用者：「預設不跑出鍵盤也不要選到數字窗格」），點金額或〔改金額〕才在小框裡展開數字鍵，數字接在後面打。
 //   外幣照原幣改（存的是台幣：× 設定裡的匯率，跟完整編輯頁同一條）。
+// • [v25.681] 我請客、別人請客的那筆也能直接改：使用者 12/12 傳來一筆被「有分帳」擋住、完整編輯裡寫我請客的截圖。
+//   沒有人要還你，改金額只是照新金額重新分（ExpenseQuickAmount.splitDraft＝完整編輯頁只改金額、按〔儲存〕存的那一包）。
+//   有人要還你（或已經還了）的照舊只給〔完整編輯〕；重新分會多人、少人、換角色的也是（別台改過同行人員）。
 
 enum ExpenseQuickAmount {
 
@@ -30,18 +33,22 @@ enum ExpenseQuickAmount {
         case stock
         /// 股票頁賣出虧損建的那筆（Stock.linkedExpenseId 指回它）：金額是虧損，股票頁存檔時重算
         case stockSale
-        /// 有分帳（ExpenseSplitIndex.split(for:)；別人請客那種也算）
+        /// 有分帳、而且有人要還你（或已經還了）：改金額要一起重新分誰還多少
         case split
+        /// [v25.681] 我請客、別人請客的那筆，照完整編輯頁重新分會不一樣（多人、少人、換角色：別台改過同行人員）、
+        /// 換成沒有同行人員的分類、別人請客卻有付款：要到完整編輯頁看一次「誰付多少」
+        case splitPeople
         /// 房子賣出的虧損（RealEstate.saleLinkedExpenseId）：金額是房子頁每次存檔重算的（AddRealEstateView.syncSaleExpense）
         case estateSale
-        /// 連著的資料對不上，見 blocker(_:finance:splits:)
+        /// 連著的資料對不上，見 blocker(_:finance:splits:life:)
         case links
 
         var message: String {
             switch self {
             case .stock: return "連著股票：金額照股數和價格算"
             case .stockSale: return "股票賣出的虧損：金額照股票頁算"
-            case .split: return "有分帳：改金額要一起重新分"
+            case .split: return "有人要還你：改金額要一起重新分"
+            case .splitPeople: return "誰付多少要重新看一次：按〔完整編輯〕"
             case .estateSale: return "房子賣出的虧損：金額照房子頁算"
             case .links: return "連著的車子、房子或保單對不上：按〔完整編輯〕存一次就好"
             }
@@ -203,14 +210,18 @@ enum ExpenseQuickAmount {
     /// 小框能不能直接存（nil＝可以）
     /// 1. 不是變動支出 → .links（這個小框只給變動支出頁）
     /// 2. 股票賣出的虧損 → .stockSale；連著股票 → .stock
-    /// 3. 有分帳 → .split；房子賣出的虧損 → .estateSale
+    /// 3. 有分帳、有人要還你（或已經還了）→ .split；[v25.681] 我請客、別人請客的那筆照新金額重新分，
+    ///    重新分會不一樣（splitDraft 是 nil）→ .splitPeople；房子賣出的虧損 → .estateSale
     /// 4. 車子、保險、房子同時連了兩種以上（完整編輯頁一次只認一種）、保單反向連到這筆、
     ///    車子的鏡像或房子那一列對不上（vehicleMirror／estateItem 是 .mismatch）→ .links
-    static func blocker(_ e: Expense, finance: FinanceStore, splits: ExpenseSplitIndex) -> Blocker? {
+    static func blocker(_ e: Expense, finance: FinanceStore, splits: ExpenseSplitIndex, life: LifeStore) -> Blocker? {
         guard e.expenseType == .variable else { return .links }
         if finance.stocks.contains(where: { $0.linkedExpenseId == e.id }) { return .stockSale }
         if e.linkedStockId != nil { return .stock }
-        if splits.split(for: e) != nil { return .split }
+        if let s = splits.split(for: e) {
+            if s.liveShares.contains(where: { x in x.owes || x.hasRepayment }) { return .split }
+            if splitDraft(e, split: s, total: e.amount, life: life) == nil { return .splitPeople }
+        }
         if finance.realEstates.contains(where: { $0.saleLinkedExpenseId == e.id }) { return .estateSale }
         let links = [e.linkedVehicleId != nil, e.linkedInsuranceId != nil, e.linkedRealEstateId != nil]
         if links.filter({ $0 }).count > 1 { return .links }
@@ -220,22 +231,62 @@ enum ExpenseQuickAmount {
         return nil
     }
 
+    /// [v25.681] 我請客、別人請客的那筆，小框存的分帳＝完整編輯頁打開這筆、只改金額、按〔儲存〕會存的那一包
+    /// （AddExpenseView.splitSaved：選了的人＝diningMember＋分帳裡還在的人，照「本人、家人名單」排、去掉本人；
+    /// 家人預設我請；ExpenseSplitMath.resolve 照新金額平分，手改的不動，〔全部算○○的〕照新金額整筆再分一次）。
+    /// nil＝要到完整編輯頁看一次，小框不默默改：
+    /// • 分類沒有同行人員（完整編輯頁存檔會把分帳拿掉）；
+    /// • 別人請客卻有付款（完整編輯頁存檔會把付款改成不指定）；
+    /// • 重新分之後人、角色跟原本不一樣（別台改過同行人員、名字前後有空白、同名兩列）：
+    ///   完整編輯頁會照預設角色多一列，不是家人的是「要還我」，不能在小框裡默默多一個人要還你
+    static func splitDraft(_ e: Expense, split: ExpenseSplit, total: Double, life: LifeStore) -> ExpenseSplitDraft? {
+        guard let category = e.variableCategory, WalletAutoRecord.memberCategories.contains(category) else { return nil }
+        if split.isHosted && (e.linkedBankMilestoneId != nil || e.linkedCreditCardMilestoneId != nil) { return nil }
+        // ＝AddExpenseView.splitMeName／familyNames／splitFamily／splitOthers
+        let me = life.profile.chineseName.trimmingCharacters(in: .whitespaces)
+        var familyOrder: [String] = []
+        if !life.profile.chineseName.isEmpty { familyOrder.append(life.profile.chineseName) }
+        var family = Set<String>()
+        for m in life.familyMembers where !m.chineseName.isEmpty {
+            familyOrder.append(m.chineseName)
+            let n = m.chineseName.trimmingCharacters(in: .whitespaces)
+            if !n.isEmpty { family.insert(n) }
+        }
+        family.remove(me)
+        let selected = SplitPeople.loadedMembers(diningMember: e.diningMember, split: split)
+        let names = SplitPeople.ordered(selected, familyOrder: familyOrder).filter { $0 != me }
+        let draft = ExpenseSplitMath.resolve(edited: nil, loaded: split, names: names, family: family, total: total)
+        // 只換金額：同樣那幾列（照 id）、角色一個都沒變
+        let before: [UUID: String] = Dictionary(split.liveShares.map { s in (s.id, s.role) },
+                                                uniquingKeysWith: { first, _ in first })
+        guard draft.rows.count == before.count,
+              draft.rows.allSatisfy({ r in before[r.id] == r.role }) else { return nil }
+        return draft
+    }
+
     // MARK: 存
 
     /// 只改金額。typed 是小框裡打的數字（外幣是原幣），code 是小框上寫的幣別。
     /// 照 id 重新抓最新的那筆（小框開著時 iCloud 可能改過）：幣別變了就不存（.changed），再檢查一次能不能直接存；
     /// 台幣金額＝typed × 現在設定裡的匯率（＝完整編輯頁改了金額時的 amountForSave）。
-    /// 順序照完整編輯頁：車子、房子 → 記帳本身 → 銀行
+    /// 順序照完整編輯頁：車子、房子 → 記帳本身 → 分帳（下一個 runloop）→ 銀行
     @discardableResult
     static func apply(expenseId: UUID, typed: Double, code: String, store: ExpenseStore, life: LifeStore,
-                      finance: FinanceStore, splits: ExpenseSplitIndex) -> Outcome {
+                      finance: FinanceStore, splitStore: ExpenseSplitStore) -> Outcome {
         guard typed.isFinite, typed > 0 else { return .unchanged }
         guard let before = store.expenses.first(where: { $0.id == expenseId }) else { return .gone }
         guard before.currencyCode == code else { return .changed }
-        if let b = blocker(before, finance: finance, splits: splits) { return .blocked(b) }
+        let splits = splitStore.index
+        if let b = blocker(before, finance: finance, splits: splits, life: life) { return .blocked(b) }
         let newAmount = typed * multiplier(code: before.currencyCode, rates: store.currencyRates)
         guard newAmount.isFinite, newAmount > 0 else { return .unchanged }
         if before.amount == newAmount { return .unchanged }
+        // [v25.681] 我請客、別人請客：照新金額重新分（什麼都還沒寫之前算好；算不出來就整筆不存）
+        var splitSaved: ExpenseSplitDraft? = nil
+        if let s = splits.split(for: before) {
+            guard let d = splitDraft(before, split: s, total: newAmount, life: life) else { return .blocked(.splitPeople) }
+            splitSaved = d
+        }
         var after = before
         after.amount = newAmount
 
@@ -264,6 +315,10 @@ enum ExpenseQuickAmount {
             if wrote { finance.update(re) }
         }
         store.update(after)
+        // 分帳存在另一個鍵（Expense 一個欄位都沒加）：跟完整編輯頁一樣下一個 runloop 才寫（小框先收）
+        if let d = splitSaved {
+            DispatchQueue.main.async { splitStore.recordSave(expenseId: expenseId, draft: d) }
+        }
         syncBankWithdrawal(after, life: life, store: store)
         return .saved
     }
@@ -713,7 +768,8 @@ struct ExpenseAmountPopover: View {
         let t = ExpenseQuickAmount.fieldText(latest, rates: store.currencyRates)
         loaded = t
         text = t
-        blocker = ExpenseQuickAmount.blocker(latest, finance: financeStore, splits: ExpenseSplitStore.shared.index)
+        blocker = ExpenseQuickAmount.blocker(latest, finance: financeStore, splits: ExpenseSplitStore.shared.index,
+                                             life: lifeStore)
     }
 
     private func save() {
@@ -724,7 +780,7 @@ struct ExpenseAmountPopover: View {
         }
         let outcome = ExpenseQuickAmount.apply(expenseId: shown.id, typed: v, code: code, store: store,
                                                life: lifeStore, finance: financeStore,
-                                               splits: ExpenseSplitStore.shared.index)
+                                               splitStore: ExpenseSplitStore.shared)
         switch outcome {
         case .saved, .unchanged, .gone:
             dismiss()
