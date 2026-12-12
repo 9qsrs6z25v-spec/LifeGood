@@ -26,6 +26,8 @@ enum ExpenseQuickAmount {
         case stock
         /// 有分帳（ExpenseSplitIndex.split(for:)；別人請客那種也算）
         case split
+        /// 房子賣出的虧損（RealEstate.saleLinkedExpenseId）：金額是房子頁每次存檔重算的（AddRealEstateView.syncSaleExpense）
+        case estateSale
         /// 連著的資料對不上，見 blocker(_:finance:splits:)
         case links
 
@@ -33,6 +35,7 @@ enum ExpenseQuickAmount {
             switch self {
             case .stock: return "連著股票：金額照股數和價格算"
             case .split: return "有分帳：改金額要一起重新分"
+            case .estateSale: return "房子賣出的虧損：金額照房子頁算"
             case .links: return "連著的資料要一起整理"
             }
         }
@@ -46,6 +49,8 @@ enum ExpenseQuickAmount {
         case blocked(Blocker)
         /// 那一筆已經不在了（小框開著時在別台刪掉）
         case gone
+        /// 小框開著時那一筆的幣別在別台改了：打的數字是舊幣別，不存，重新帶一次
+        case changed
     }
 
     // MARK: 金額欄
@@ -115,7 +120,8 @@ enum ExpenseQuickAmount {
 
     /// 車子身上指到這筆的鏡像
     enum CarMirror: Equatable {
-        /// 沒連車子、也沒有任何鏡像（或連著的那台車已經刪掉、也沒留鏡像：完整編輯頁存檔也什麼都不寫）
+        /// 沒有任何鏡像指到這筆（沒連車子；或連著車子但沒有鏡像：複製出來的那筆就是這樣。
+        /// v25.539 起車子的錢讀記帳的 linkedVehicleId，鏡像只是索引——沒有就不用寫）
         case unlinked
         /// 剛好一份、在 linkedVehicleId 那台的變動支出第 index 列
         case one(vehicleId: UUID, index: Int)
@@ -131,10 +137,8 @@ enum ExpenseQuickAmount {
                 hits.append((vehicleId: v.id, index: i))
             }
         }
-        let clean = hits.isEmpty && !stray
-        guard let vid = e.linkedVehicleId else { return clean ? .unlinked : .mismatch }
-        if !vehicles.contains(where: { $0.id == vid }) { return clean ? .unlinked : .mismatch }
-        guard !stray, hits.count == 1, hits[0].vehicleId == vid else { return .mismatch }
+        if hits.isEmpty && !stray { return .unlinked }
+        guard let vid = e.linkedVehicleId, !stray, hits.count == 1, hits[0].vehicleId == vid else { return .mismatch }
         return .one(vehicleId: vid, index: hits[0].index)
     }
 
@@ -144,7 +148,8 @@ enum ExpenseQuickAmount {
     }
 
     enum EstateHit: Equatable {
-        /// 沒連房子、也沒有任何一列指到這筆（或連著的那間已經刪掉、也沒留列）
+        /// 房子那邊沒有任何一列指到這筆（沒連房子；或連著房子但沒有那一列：複製出來的那筆就是這樣。
+        /// 房子卡的帳從記帳的 linkedRealEstateId 算起（HouseLedger），沒有那一列就不用寫）
         case unlinked
         case one(estateId: UUID, list: EstateList, index: Int)
         case mismatch
@@ -158,7 +163,8 @@ enum ExpenseQuickAmount {
         var hits: [(estateId: UUID, list: EstateList, index: Int)] = []
         var stray = false
         for re in estates {
-            if re.mortgageItems.contains(where: { $0.linkedExpenseId == e.id }) { stray = true }
+            // 房貸那一列、舊版單筆房貸連結（RealEstate.linkedExpenseId）指到一筆變動支出＝對不上
+            if re.mortgageItems.contains(where: { $0.linkedExpenseId == e.id }) || re.linkedExpenseId == e.id { stray = true }
             for (i, x) in re.paidItems.enumerated() where x.linkedExpenseId == e.id {
                 hits.append((estateId: re.id, list: .paid, index: i))
             }
@@ -175,10 +181,8 @@ enum ExpenseQuickAmount {
                 hits.append((estateId: re.id, list: .asset, index: i))
             }
         }
-        let clean = hits.isEmpty && !stray
-        guard let rid = e.linkedRealEstateId else { return clean ? .unlinked : .mismatch }
-        if !estates.contains(where: { $0.id == rid }) { return clean ? .unlinked : .mismatch }
-        guard !stray, hits.count == 1, hits[0].estateId == rid else { return .mismatch }
+        if hits.isEmpty && !stray { return .unlinked }
+        guard let rid = e.linkedRealEstateId, !stray, hits.count == 1, hits[0].estateId == rid else { return .mismatch }
         let category = e.realEstateExpenseCategory ?? .other
         let fits: Bool
         switch hits[0].list {
@@ -193,13 +197,14 @@ enum ExpenseQuickAmount {
     /// 小框能不能直接存（nil＝可以）
     /// 1. 不是變動支出 → .links（這個小框只給變動支出頁）
     /// 2. 連著股票 → .stock
-    /// 3. 有分帳 → .split
+    /// 3. 有分帳 → .split；房子賣出的虧損 → .estateSale
     /// 4. 車子、保險、房子同時連了兩種以上（完整編輯頁一次只認一種）、保單反向連到這筆、
     ///    車子的鏡像或房子那一列對不上（vehicleMirror／estateItem 是 .mismatch）→ .links
     static func blocker(_ e: Expense, finance: FinanceStore, splits: ExpenseSplitIndex) -> Blocker? {
         guard e.expenseType == .variable else { return .links }
         if e.linkedStockId != nil || finance.stocks.contains(where: { $0.linkedExpenseId == e.id }) { return .stock }
         if splits.split(for: e) != nil { return .split }
+        if finance.realEstates.contains(where: { $0.saleLinkedExpenseId == e.id }) { return .estateSale }
         let links = [e.linkedVehicleId != nil, e.linkedInsuranceId != nil, e.linkedRealEstateId != nil]
         if links.filter({ $0 }).count > 1 { return .links }
         if finance.insurances.contains(where: { $0.linkedExpenseId == e.id }) { return .links }
@@ -210,14 +215,19 @@ enum ExpenseQuickAmount {
 
     // MARK: 存
 
-    /// 只改金額（台幣，外幣已經 × 匯率）。照 id 重新抓最新的那筆（小框開著時 iCloud 可能改過），
-    /// 再檢查一次能不能直接存。順序照完整編輯頁：車子、房子 → 記帳本身 → 銀行
+    /// 只改金額。typed 是小框裡打的數字（外幣是原幣），code 是小框上寫的幣別。
+    /// 照 id 重新抓最新的那筆（小框開著時 iCloud 可能改過）：幣別變了就不存（.changed），再檢查一次能不能直接存；
+    /// 台幣金額＝typed × 現在設定裡的匯率（＝完整編輯頁改了金額時的 amountForSave）。
+    /// 順序照完整編輯頁：車子、房子 → 記帳本身 → 銀行
     @discardableResult
-    static func apply(expenseId: UUID, newAmount: Double, store: ExpenseStore, life: LifeStore,
+    static func apply(expenseId: UUID, typed: Double, code: String, store: ExpenseStore, life: LifeStore,
                       finance: FinanceStore, splits: ExpenseSplitIndex) -> Outcome {
-        guard newAmount.isFinite, newAmount > 0 else { return .unchanged }
+        guard typed.isFinite, typed > 0 else { return .unchanged }
         guard let before = store.expenses.first(where: { $0.id == expenseId }) else { return .gone }
+        guard before.currencyCode == code else { return .changed }
         if let b = blocker(before, finance: finance, splits: splits) { return .blocked(b) }
+        let newAmount = typed * multiplier(code: before.currencyCode, rates: store.currencyRates)
+        guard newAmount.isFinite, newAmount > 0 else { return .unchanged }
         if before.amount == newAmount { return .unchanged }
         var after = before
         after.amount = newAmount
@@ -315,6 +325,8 @@ struct ExpenseAmountPopover: View {
     @State private var blocker: ExpenseQuickAmount.Blocker? = nil
     @State private var didLoad = false
     @State private var didSelectAll = false
+    /// 存的時候發現那一筆在別台改過幣別：重新帶好、寫一行請你再確認
+    @State private var notice: String? = nil
     @FocusState private var focused: Bool
 
     /// 明寫 init：@EnvironmentObject／@FocusState private（沒有初始值）可能讓合成的 memberwise init 變 private
@@ -371,6 +383,8 @@ struct ExpenseAmountPopover: View {
         .onChange(of: text) { _, v in
             let s = ExpenseQuickAmount.sanitized(v)
             if s != v { text = s }
+            // 重新帶好之後開始打字：那一行提醒就收起來
+            if notice != nil && s != loaded { notice = nil }
         }
         // 第一次拿到焦點時把整串選起來：直接打就換成新金額，按刪除鍵一次清空
         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
@@ -446,6 +460,11 @@ struct ExpenseAmountPopover: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        } else if let n = notice {
+            Label(n, systemImage: "arrow.triangle.2.circlepath")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         } else {
             let original = "原本 " + ExpenseQuickAmount.money(ExpenseQuickAmount.value(loaded) ?? 0, code: code)
             if !isNTD, rate != 1, let v = ExpenseQuickAmount.value(text) {
@@ -501,8 +520,8 @@ struct ExpenseAmountPopover: View {
         }
     }
 
-    private func load() {
-        guard !didLoad else { return }
+    private func load(force: Bool = false) {
+        guard force || !didLoad else { return }
         didLoad = true
         let latest = store.expenses.first(where: { $0.id == expense.id }) ?? expense
         current = latest
@@ -518,7 +537,7 @@ struct ExpenseAmountPopover: View {
             dismiss()
             return
         }
-        let outcome = ExpenseQuickAmount.apply(expenseId: shown.id, newAmount: v * rate, store: store,
+        let outcome = ExpenseQuickAmount.apply(expenseId: shown.id, typed: v, code: code, store: store,
                                                life: lifeStore, finance: financeStore,
                                                splits: ExpenseSplitStore.shared.index)
         switch outcome {
@@ -527,6 +546,9 @@ struct ExpenseAmountPopover: View {
         case .blocked(let b):
             focused = false
             withAnimation(.easeOut(duration: 0.2)) { blocker = b }
+        case .changed:
+            load(force: true)
+            notice = "這筆剛在別台改過幣別，金額重新帶好了，請再確認一次"
         }
     }
 }
