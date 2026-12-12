@@ -324,6 +324,9 @@ button, input, select, textarea { font-family: var(--font); }
 .compact #mini-moves { bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
 .compact.mini-on #hud:has(#mini-moves:not([hidden]) .mh-spin) > #prompt-wrap { bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
 .compact.mini-on #hud:has(#mini-moves.mh-zones:not([hidden])) > #prompt-wrap { bottom: calc(184px + env(safe-area-inset-bottom, 0px)); }
+/* [12/13] 打擊練習：球飛過來的時候提示列變淡（手機上提示會擋到球的後半段：直拿在按鈕上面、橫拿的低球打到那一下剛好在提示後面）；點它照樣能揮棒 */
+.compact.mini-on #hud > #prompt-wrap { transition: opacity 0.15s; }
+.compact.mini-on.mini-fly #hud > #prompt-wrap { opacity: 0.3; }
 /* [12/12] 手機直拿：〔球速〕放在〔中〕右邊，左下那排跟以前一樣高（提示不用往上移：往上移會擋到飛過來的球、也會跟上面的面板疊在一起） */
 .compact #mini-moves.mh-zones { display: grid; grid-template-columns: auto auto; column-gap: 8px; align-items: center; }
 .compact #mini-moves.mh-zones .mh-speed { margin-top: 0; }
