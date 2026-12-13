@@ -77,8 +77,10 @@ function inBoard(P, side, a, y, w, h, frameHex, faceHex) {
 }
 // 從天花板吊下來的燈（燈在家具那層，線也是；第三人稱也看得到）
 function inHang(P, x, z, y, w, d, hex) { ib(P, x, y + 0.3, z, 0.03, IN.H - y - 0.3, 0.03, TL.metal, 0x4A4F5A); ib(P, x, y, z, w, 0.3, d, TL.paint, hex); }
-// [12/13] 叫號燈＋抽號碼機（稅務、醫療共用；號碼怎麼跳見 insideLive）。signX：叫號燈在北牆的 x；tx、tz：抽號碼機（螢幕朝東、走道那邊）；
+// [12/13] 叫號燈＋抽號碼機（稅務、醫療、[12/14] 理財小站共用；號碼怎麼跳見 insideLive）。signX：叫號燈在北牆的 x；tx、tz：抽號碼機（螢幕朝東、走道那邊）；
 // top：機器頂、「抽號碼」小牌子的底色；words：叫到之後那幾句（QUEUE_WORDS）
+// [12/14] QUEUE_SIGN_X：店名招牌左邊、隔 0.3 m（三種大小都一樣）。手機直拿時畫面右上角是小地圖和按鈕，叫號燈放右邊會被擋住、站在抽號碼機前面看不到號碼
+const QUEUE_SIGN_X = -2.4;
 function inQueue(P, signX, tx, tz, top, words) {
   const hd = P.room.d / 2;
   // 只寫四位數、牌子 1.4×0.75：手機上第三人稱也看得清楚號碼（放在店名招牌旁邊，三種大小都不碰到）
@@ -156,6 +158,27 @@ function makeInThemes() { return {
         inCrate(P, sx * 1.9, hd - 1.0, 0.6, 0xC8955A);
         for (let k = 0; k < 4; k++) ib(P, sx * 1.9 - 0.15 + (k % 2) * 0.3, 0.6, hd - 1.15 + ((k / 2) | 0) * 0.3, 0.22, 0.18, 0.22, TL.paint, [0xFFD166, 0xF28C28, 0x8CC152, 0xFFD166][k]);
       }
+      // [12/14] 補擺設：門口左邊一疊購物籃、門口右邊的冷凍櫃（1、2 級；3 級那裡是木箱；貼著南牆：往北放會把走道擠到只剩 0.69 m，主角過不去）、
+      //   兩條靠牆走道底的北牆上掛分類牌（面向鏡頭：鏡頭都從南邊往北看，掛在側邊的看不到字）
+      const kx = -1.35, kz = hd - 0.65;
+      // 一個籃子：籃身 0.12 高、籃邊比籃身高出 5 mm、上一個籃子再隔 5 mm（面不疊在同一個高度才不會閃）；提把插在最上面那個裡面
+      for (let k = 0; k < 3; k++) {
+        const y0 = k * 0.13;
+        ib(P, kx, y0, kz, 0.42, 0.12, 0.3, TL.paint, 0x5E9E3A, k === 0);
+        ib(P, kx, y0 + 0.105, kz, 0.44, 0.02, 0.32, TL.paint, 0x3E7A2A);
+      }
+      ib(P, kx, 0.37, kz, 0.03, 0.12, 0.26, TL.metal, 0x8A8F99);
+      if (R.size <= 2) {
+        const fx = 1.55, fz = hd - 0.45;
+        P.feats.add('freezer');
+        ib(P, fx, 0, fz, 1.2, 0.8, 0.6, TL.white, 0xF4F7F8, true);
+        ib(P, fx, 0.8, fz, 1.14, 0.03, 0.54, TL.white, 0xCFE8FF);
+        for (let k = 0; k < 6; k++) ib(P, fx - 0.42 + (k % 3) * 0.42, 0.83, fz - 0.12 + ((k / 3) | 0) * 0.24, 0.26, 0.04, 0.18, TL.paint, [0x8EC5F0, 0xFFD166, 0x8CC152, 0xFFFFFF, 0xF28C28, 0x8EC5F0][k]);
+      }
+      for (const [sx, text] of [[-1, '清潔・衛生'], [1, '零食・飲料']]) {
+        P.signs.push({ side: 'N', text, bg: '#5E9E3A', w: 1.0, h: 0.4, x: sx * (hw - 0.8), y: 2.3, z: -hd + 0.04, ry: 0, role: 'aisle' });
+      }
+      P.feats.add('groceryProps');
       P.feats.add('shelves');
     } },
   shopping: { floor: TL.plank, floorC: 0xE6D2B0, wallC: 0xFFF8E6, accent: 0xE8B52E, sign: '#C99A1E', counterC: 0xFFFFFF,
@@ -187,6 +210,24 @@ function makeInThemes() { return {
       const tables = R.size === 1 ? [[-1, 0.4]] : R.size === 2 ? [[-1, 0.4], [1, 0.4]] : [[-1, -0.6], [1, -0.6], [-1, 1.8], [1, 1.8]];
       for (const [sx, z] of tables) { const tx = sx * (x - 0.2); inTable(P, tx, z, 1.0, 0.8, 0xB08D63); inChair(P, tx, z + 0.75, 'N', 0x8A6A45); inChair(P, tx, z - 0.75, 'S', 0x8A6A45); }
       inRug(P, 0, 0.4, 1.6, R.d - 4.2, 0x6F7FD6);
+      // [12/14] 補擺設：門口右邊的新書平台（一疊一疊的書＋推薦小卡；貼著南牆：往北放大店前面那條走道會窄到過不去）、每張看書桌一盞檯燈、西北角拿高處書的踏凳
+      const bx = 1.7, bz = hd - 0.45;
+      inTable(P, bx, bz, 1.0, 0.6, 0x8A6A45, 0.6);
+      for (let k = 0; k < 4; k++) {
+        const px = bx - 0.36 + k * 0.24, n = 2 + (k % 3);
+        for (let j = 0; j < n; j++) ib(P, px, 0.68 + j * 0.05, bz - 0.04 + (j % 2) * 0.02, 0.18, 0.05, 0.24, TL.paint, IN_COLORS[(k * 3 + j) % IN_COLORS.length]);
+      }
+      ib(P, bx + 0.36, 0.68, bz + 0.2, 0.16, 0.2, 0.02, TL.white, 0xFFF3C4);
+      for (const [sx, z] of tables) {
+        const lx = sx * (x - 0.2) + 0.35, lz = z - 0.25;
+        ib(P, lx, 0.8, lz, 0.14, 0.03, 0.14, TL.metal, 0x2B2F3A);
+        ib(P, lx, 0.83, lz, 0.025, 0.32, 0.025, TL.metal, 0x2B2F3A);
+        ib(P, lx - 0.06, 1.12, lz, 0.16, 0.08, 0.12, TL.paint, 0xFFE2A8);
+      }
+      const sx2 = -(hw - 0.85), sz2 = -hd + 1.0;
+      ib(P, sx2, 0, sz2, 0.5, 0.25, 0.4, TL.plank, 0xB08D63, true);
+      ib(P, sx2, 0.25, sz2 - 0.1, 0.5, 0.25, 0.2, TL.plank, 0xB08D63);
+      P.feats.add('bookProps');
       P.feats.add('bookshelves');
     } },
   medical: { floor: TL.slab, floorC: 0xEEF6F7, wallC: 0xFFFFFF, accent: 0x2DB3C2, sign: '#2DB3C2', counterC: 0xFFFFFF,
@@ -204,13 +245,13 @@ function makeInThemes() { return {
       const cx = hw - 1.0;
       ib(P, cx, 0, -hd + 0.3, 0.9, 1.6, 0.5, TL.white, 0xF7F9FA, true);
       ib(P, cx, 0.95, -hd + 0.56, 0.42, 0.12, 0.02, TL.paint, 0x2DB3C2); ib(P, cx, 0.8, -hd + 0.56, 0.12, 0.42, 0.02, TL.paint, 0x2DB3C2);
-      // [12/13] 叫號燈（北牆右邊、藥櫃上面）＋門口左邊的抽號碼機：叫到號碼到櫃台領藥（跟稅務同一套）
-      inQueue(P, hw - 1.1, -1.7, hd - 0.55, '#167A86', QUEUE_WORDS.medical);
+      // [12/13] 叫號燈＋門口左邊的抽號碼機：叫到號碼到櫃台領藥（跟稅務同一套）；[12/14] 叫號燈從藥櫃上面改到店名招牌左邊（手機直拿放右邊會被擋住）
+      inQueue(P, QUEUE_SIGN_X, -1.7, hd - 0.55, '#167A86', QUEUE_WORDS.medical);
       inPlant(P, -hw + 0.5, -hd + 0.5, true);
-      // [12/9] 補擺設：視力表（北牆左邊，盆栽上面）、飲水機（西南角，候診椅旁）、門口右邊小盆栽
-      const ex = -(hw - 1.2);
-      inBoard(P, 'N', ex, 1.45, 0.62, 0.95, 0x2DB3C2, 0xFFFFFF);
-      for (let k = 0; k < 5; k++) ibw(P, 'N', ex, 2.12 - k * 0.14, -hd + 0.11, 0.36 - k * 0.06, 0.05, 0.02, TL.paint, 0x2B2F3A);
+      // [12/9] 補擺設：視力表（[12/14] 改到北牆右邊、藥櫃上面：左邊給叫號燈）、飲水機（西南角，候診椅旁）、門口右邊小盆栽
+      const ex = cx;
+      inBoard(P, 'N', ex, 1.75, 0.62, 0.95, 0x2DB3C2, 0xFFFFFF);
+      for (let k = 0; k < 5; k++) ibw(P, 'N', ex, 2.42 - k * 0.14, -hd + 0.11, 0.36 - k * 0.06, 0.05, 0.02, TL.paint, 0x2B2F3A);
       const wx = -hw + 0.47, wz = hd - 0.4;
       ib(P, wx, 0, wz, 0.38, 1.0, 0.36, TL.white, 0xF4F7F8, true);
       ib(P, wx, 1.0, wz, 0.26, 0.38, 0.26, TL.paint, 0x9FD8F0);
@@ -323,6 +364,8 @@ function makeInThemes() { return {
       inBoard(P, 'W', -0.4, 1.0, Math.min(3.2, R.d - 2.6), 1.5, 0x2B2F3A, 0x153826);
       for (let k = 0; k < 8; k++) ibw(P, 'W', -hw + 0.11, 1.3 + k * 0.12, -1.7 + k * 0.4, 0.02, 0.06, 0.38, TL.paint, 0x5FE0A0);
       inPlant(P, hw - 0.5, hd - 0.5, true);
+      // [12/14] 叫號燈（北牆、店名招牌左邊）＋門口左邊的抽號碼機：叫到號碼到櫃台辦理（跟稅務、醫療同一套）
+      inQueue(P, QUEUE_SIGN_X, -1.7, hd - 0.55, '#1F7A50', QUEUE_WORDS.stock);
       P.feats.add('desks');
     } },
   realEstate: { floor: TL.plank, floorC: 0xB07A50, wallC: 0xFAF3E8, accent: 0xB5703C, sign: '#B5703C', counterC: 0x8A5A34,
@@ -672,10 +715,12 @@ function leaveShop(quiet) {
 // ---------------- [12/12] 稅務叫號：螢幕上的號碼一號一號往上跳；抽了號碼之後跳快一點，叫到你的號碼會提醒 ----------------
 // GAP：平常幾秒跳一號；FAST：手上有號碼時；前面還有 3～5 位。聲音打開時每跳一號「叮咚」一聲。開著對話框時不跳
 const QUEUE = { GAP: 9, FAST: 3, AHEAD: 3 };
-// [12/13] 叫到號碼之後的那幾句：稅務到櫃台辦事、醫療到櫃台領藥
+// [12/13] 叫到號碼之後的那幾句：稅務到櫃台辦事、醫療到櫃台領藥、[12/14] 理財小站到櫃台辦理
 const QUEUE_WORDS = {
   tax: { call: '請到櫃台', prompt: '到櫃台辦事', action: '辦事', done: ' 號辦好了', thanks: '謝謝你耐心等候' },
   medical: { call: '請到櫃台領藥', prompt: '到櫃台領藥', action: '領藥', done: ' 號領好藥了', thanks: '保重身體' },
+  // [12/14] 理財小站
+  stock: { call: '請到櫃台辦理', prompt: '到櫃台辦理', action: '辦理', done: ' 號辦好了', thanks: '謝謝你耐心等候' },
 };
 const queuePad = n => String(n).padStart(4, '0');
 const queueText = n => queuePad(n);   // 叫號燈只寫四位數（字才夠大）
@@ -705,6 +750,8 @@ function insideTakeTicket() {
   const Q = inShop && inShop.queue;
   if (!Q) return false;
   if (Q.mine != null) { toast('你的號碼是 ' + queuePad(Q.mine), '前面還有 ' + (Q.mine - Q.now) + ' 位'); beep(SND.tick); return true; }
+  // [12/14] 已經叫到你了（還沒去櫃台）：再按只是再說一次，不會重抽一張（重抽會把叫到的號碼弄丟、櫃台就不辦了）
+  if (Q.called != null) { toast('輪到 ' + queuePad(Q.called) + ' 號了', Q.words.call); beep(SND.tick); return true; }
   const ahead = QUEUE.AHEAD + (Q.k++ % 3);
   Q.mine = Q.now + ahead; Q.t = 0; Q.called = null;
   toast('抽到 ' + queuePad(Q.mine) + ' 號', '前面還有 ' + ahead + ' 位，叫到會提醒你');
@@ -749,8 +796,8 @@ function insideTarget() {
   // [12/12] 稅務的抽號碼機：看離機器（0.42×0.36）多遠，東、北、西三面靠過去都行；門口那一段一律是出口
   if (S.ticket && S.queue) {
     const Q = S.queue, dTk = Math.hypot(Math.max(0, Math.abs(player.x - S.ticket.x) - 0.21), Math.max(0, Math.abs(player.z - S.ticket.z) - 0.18));
-    if (dTk < 0.55 && dTk <= dEx && player.x <= -IN.DOOR / 2) return Q.mine != null
-      ? { kind: 'ticket', id: S.id + '#ticket', label: '抽號碼機', prompt: pre + '看你的號碼（' + queuePad(Q.mine) + ' 號）', action: '號碼' }
+    if (dTk < 0.55 && dTk <= dEx && player.x <= -IN.DOOR / 2) return Q.mine != null || Q.called != null
+      ? { kind: 'ticket', id: S.id + '#ticket', label: '抽號碼機', prompt: pre + '看你的號碼（' + queuePad(Q.mine != null ? Q.mine : Q.called) + ' 號）', action: '號碼' }
       : { kind: 'ticket', id: S.id + '#ticket', label: '抽號碼機', prompt: pre + '抽號碼', action: '抽號碼' };
   }
   if (dEx < 1.0) return { kind: 'exit', id: S.id + '#exit', label: '出口', prompt: pre + '走出店外', action: '出去' };
@@ -799,6 +846,7 @@ function insideInfo() {
   const hidden = ['N', 'S', 'E', 'W'].filter(k => !S.walls[k].visible);
   return { id: S.id, name: S.sh.name, cat: S.sh.cat, kind: S.sh.kind || null, size: S.room.size, w: S.room.w, d: S.room.d, features: S.feats.slice(),
     wallsHidden: hidden, ceiling: S.ceil.visible, counter: S.counter ? S.counter.spot.slice() : null, exit: S.exit.slice(), preview: S.preview,
-    signs: S.signs.map(m => m.userData.signText), colliders: S.cols.length, townHidden: S.saved.length, lanes: S.lanes.length, cages: S.cages.length, tables: S.tables.length, screens: S.screens.length,
+    signs: S.signs.map(m => m.userData.signText), colliders: S.cols.length,
+    signsAt: S.signs.map(m => ({ text: m.userData.signText, role: m.userData.signRole, x: m.position.x, y: m.position.y, z: m.position.z, ry: m.rotation.y, w: m.userData.signW, h: m.userData.signH })), townHidden: S.saved.length, lanes: S.lanes.length, cages: S.cages.length, tables: S.tables.length, screens: S.screens.length,
     ticket: S.ticket ? S.ticket.spot.slice() : null, queue: S.queue ? { now: S.queue.now, mine: S.queue.mine, called: S.queue.called, t: S.queue.t, text: S.queue.sign.userData.signText } : null };
 }

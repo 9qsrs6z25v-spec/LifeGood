@@ -1,6 +1,7 @@
 // [12/12] 稅務叫號：北牆的叫號燈（四位數）一號一號往上跳（平常 9 秒、手上有號碼時 3 秒）；門口左邊的抽號碼機可以抽一張（前面還有 3～5 位），叫到會提醒，到櫃台按一下辦好；
 // 開著對話框時不跳；走出去就丟掉（不存）。工作室多了畫架下的防塵布、筆刷桶、草稿板、靠在南牆的三幅畫
 // [12/13] 醫療也有叫號（藥櫃上面的叫號燈、門口左邊的抽號碼機，叫到去櫃台領藥）；KTV、餐廳補擺設
+// [12/14] 理財小站也有叫號（叫到到櫃台辦理）；書店、雜貨店補擺設
 // node test/test_queue.js（MAC=1 跑電腦版的檔）
 const L = require('../test_lib.js');
 const path = require('path');
@@ -217,6 +218,149 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   }
   L.check('M3 KTV and restaurant props at every size (ktvProps / tableware; the specials board is solid); counter and exit still reachable', props.every(x => x.feats.includes(x.cat === 'food' ? 'tableware' : 'ktvProps') && x.board && x.okC && x.pc.includes('櫃台') && x.okE && x.pe2.includes('走出店外')), props);
 
+  // F1 理財小站：三種大小都有叫號燈（北牆、店名招牌左邊 x −2.4，不碰到店名招牌）、兩面「抽號碼」；抽號碼機前面那一點是空的
+  //   （goInside 剛好站在那裡、沒被推開；從門口真的走得到是 test_reach R1 在看）；
+  //   叫到「請到櫃台辦理」→ 櫃台「到櫃台辦理（0xxx 號）」(按鈕 辦理) →「0xxx 號辦好了・謝謝你耐心等候」
+  const signAt = (r, role) => (r.signsAt || []).filter(x => x.role === role);
+  const signGap = (a, b) => Math.max(Math.abs(a.x - b.x) - (a.w + b.w) / 2, Math.abs(a.y - b.y) - (a.h + b.h) / 2);   // > 0：兩塊牌子沒疊在一起
+  const onSpot = async spot => { const p = await page.evaluate(() => brickTown.getPlayer()); return Math.hypot(p.x - spot[0], p.z - spot[1]); };
+  const fin = [];
+  for (const size of [1, 2, 3]) {
+    await page.evaluate(s => brickTown.previewInside({ cat: 'stock', size: s, name: '小小理財站', id: 'fin-' + s }) && brickTown.insideFreeze(true), size);
+    const r = await inside();
+    await page.evaluate(() => brickTown.goInside('ticket'));
+    const off = r.ticket ? await onSpot(r.ticket) : null;
+    const pr = await prompt();
+    const qs = signAt(r, 'queue')[0], nm = signAt(r, 'shopname')[0];
+    fin.push({ size, text: r.queue && r.queue.text, ticket: r.ticket, labels: r.signs.filter(x => x === '抽號碼').length, feats: r.features, off, pr,
+      signX: qs ? qs.x : null, gapToName: qs && nm ? +signGap(qs, nm).toFixed(3) : null });
+    texts.push(...r.signs);
+  }
+  await page.evaluate(() => brickTown.previewInside({ cat: 'stock', size: 1, name: '小小理財站', id: 'fin-flow' }) && brickTown.insideFreeze(true));
+  await page.evaluate(() => { for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); brickTown.goInside('ticket'); });
+  await page.click('canvas');
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(100);
+  const q0 = (await inside()).queue, fMine = q0 ? q0.mine : null;
+  let fCalled = null;
+  for (let k = 0; k < 40 && !fCalled && fMine != null; k++) { const r = await sim(0.5); if (r.queue && r.queue.called != null) fCalled = r.queue; }
+  const ft1 = await toasts();
+  // F1b 叫到的時候還站在抽號碼機前面：提示「看你的號碼（0xxx 號）」；再按只是再說一次「輪到 0xxx 號了」，不會重抽一張（重抽會把叫到的號碼弄丟）
+  await page.evaluate(() => { for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); });
+  const fbp = await page.evaluate(() => (brickTown.target() || {}).prompt || '');
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(100);
+  const fbt = await toasts(), fbq = (await inside()).queue;
+  await page.evaluate(() => { for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); brickTown.goInside('counter'); });
+  const fp = await prompt(), fa = await page.evaluate(() => document.getElementById('action-btn').textContent);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(100);
+  const ft2 = await toasts(), fq = (await inside()).queue, fp2 = await page.evaluate(() => (brickTown.target() || {}).prompt || '');
+  const fpad = n => String(n).padStart(4, '0');
+  texts.push(fp, fp2, fbp, ...ft1, ...fbt, ...ft2);
+  L.check('F1 finance station (all sizes): queue sign on the north wall left of the shop name (x −2.4, not touching it), two 抽號碼 labels, the machine spot is free; flow 請到櫃台辦理 → 到櫃台辦理（0xxx 號）(button 辦理) → 0xxx 號辦好了・謝謝你耐心等候 → counter back to normal; the desks are still there',
+    fin.every(x => /^0\d{3}$/.test(x.text || '') && x.ticket && x.labels === 2 && x.feats.includes('queue') && x.feats.includes('desks') && x.off != null && x.off < 1e-6 && x.pr.includes('抽號碼') &&
+      x.signX != null && Math.abs(x.signX + 2.4) < 1e-9 && x.gapToName > 0.25) &&
+    fMine != null && !!fCalled && fCalled.called === fMine && ft1.some(x => x.includes('輪到 ' + fpad(fMine) + ' 號了') && x.includes('請到櫃台辦理')) &&
+    fp.includes('到櫃台辦理（' + fpad(fMine) + ' 號）') && fa === '辦理' && ft2.some(x => x.includes(fpad(fMine) + ' 號辦好了') && x.includes('謝謝你耐心等候')) && !!fq && fq.called == null && !fp2.includes('辦理'),
+    { fin, fMine, fCalled, ft1, fp, fa, ft2, fp2 });
+  L.check('F1b called while still at the ticket machine: prompt 看你的號碼（0xxx 號）; pressing repeats 輪到 0xxx 號了・請到櫃台辦理 instead of drawing a new ticket; the counter still offers 辦理',
+    fMine != null && fbp.includes('看你的號碼（' + fpad(fMine) + ' 號）') && fbt.some(x => x.includes('輪到 ' + fpad(fMine) + ' 號了') && x.includes('請到櫃台辦理')) &&
+    !!fbq && fbq.called === fMine && fbq.mine == null && fp.includes('到櫃台辦理（' + fpad(fMine) + ' 號）'), { fbp, fbt, fbq, fp });
+  await page.evaluate(() => brickTown.goInside('ticket'));
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: SHOT('finance_queue') });
+
+  // F2 書店、雜貨店補擺設（bookProps、groceryProps）：三種大小都在；新書平台、踏凳、購物籃、冷凍櫃（只有 1、2 級）是實心的；
+  //   雜貨店兩塊分類牌掛在北牆、面向鏡頭、在貨架上面、不碰店名招牌；
+  //   走路（5 cm 的格子、八個方向；主角跟遊戲 pushOut 一樣是圓的，半徑少算 2 cm 當格子的誤差）：從門口到店裡每一個走得到的地方，
+  //   跟拿掉這些新擺設比最多多繞 1.5 m、被圍起來走不到的空地 ≤ 0.3 m²（只看站得開的地方：離東西 0.4 m 以上；貼牆那種剛好 0.7 m 的細縫本來就不會去走。
+  //   大的雜貨店木箱西南邊那一小塊：以前可以從木箱跟南牆中間剛好 0.7 m 的縫鑽過去，購物籃擋住那條縫之後從北邊繞，多 1.0 m）；
+  //   新擺設跟別的東西（牆除外）之間不留 0.55～0.75 m 的縫（主角 0.70 m 寬：這種縫有時過得去、有時卡住，看畫面快慢；上面少算的 2 cm 也由這條補）
+  await page.evaluate(() => { for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); });
+  const shops2 = [];
+  for (const [cat, name] of [['education', '小巷書店'], ['dailyNecessities', '轉角雜貨']]) for (const size of [1, 2, 3]) {
+    await page.evaluate(([c, s, n]) => brickTown.previewInside({ cat: c, size: s, name: n }), [cat, size, name]);
+    const r = await inside();
+    const g = await page.evaluate(([c, s]) => {
+      const S = brickTown.debugInsideCols(), R = S.room, hw = R.w / 2, hd = R.d / 2, pr = S.r, st = 0.05;
+      // 找新擺設的實心方塊：包住這一點、而且不大（< 1.5 m）。平台、冷凍櫃用靠北邊一點的 hd − 0.72（往北挪了也還找得到，才會由下面走路、縫的檢查來抓）
+      const centers = c === 'education' ? [[1.7, hd - 0.72], [-(hw - 0.85), -hd + 1.0]] : [[-1.35, hd - 0.65]].concat(s <= 2 ? [[1.55, hd - 0.72]] : []);
+      const own = centers.map(([x, z]) => S.cols.find(k => k.minx < x && x < k.maxx && k.minz < z && z < k.maxz && k.maxx - k.minx < 1.5 && k.maxz - k.minz < 1.5) || null);
+      const ownSet = new Set(own.filter(Boolean));
+      const nx = Math.round(R.w / st), nz = Math.round(R.d / st), N = (nx + 1) * (nz + 1);
+      const re = pr - 0.02, hits = (k, x, z) => { const dx = Math.max(k.minx - x, 0, x - k.maxx), dz = Math.max(k.minz - z, 0, z - k.maxz); return dx * dx + dz * dz < re * re; };
+      const grid = cols => { const F = new Uint8Array(N); for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) { const x = -hw + i * st, z = -hd + j * st; F[i * (nz + 1) + j] = cols.some(k => hits(k, x, z)) ? 0 : 1; } return F; };
+      const bfs = F => {
+        const D = new Int32Array(N).fill(-1), s0 = Math.round(hw / st) * (nz + 1) + Math.round((2 * hd - 1.6) / st);
+        if (!F[s0]) return D;
+        const q = [s0]; D[s0] = 0;
+        for (let h = 0; h < q.length; h++) {
+          const v = q[h], i = (v / (nz + 1)) | 0, j = v % (nz + 1);
+          for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) { const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii > nx || jj > nz) continue; const w = ii * (nz + 1) + jj; if (!F[w] || D[w] >= 0) continue; D[w] = D[v] + 1; q.push(w); }
+        }
+        return D;
+      };
+      const Fa = grid(S.cols), Da = bfs(Fa), Db = bfs(grid(S.cols.filter(k => !ownSet.has(k))));
+      const roomy = new Uint8Array(N);
+      for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) { const x = -hw + i * st, z = -hd + j * st; roomy[i * (nz + 1) + j] = S.cols.some(k => { const dx = Math.max(k.minx - x, 0, x - k.maxx), dz = Math.max(k.minz - z, 0, z - k.maxz); return dx * dx + dz * dz < 0.16; }) ? 0 : 1; }
+      let worst = 0, lost = 0;
+      for (let v = 0; v < N; v++) { if (Db[v] < 0 || !Fa[v] || !roomy[v]) continue; if (Da[v] < 0) { lost += st * st; continue; } worst = Math.max(worst, (Da[v] - Db[v]) * st); }
+      const isWall = k => k.maxx - k.minx >= R.w || k.maxz - k.minz >= R.d;
+      const gap = (a, b) => Math.hypot(Math.max(0, a.minx - b.maxx, b.minx - a.maxx), Math.max(0, a.minz - b.maxz, b.minz - a.maxz));
+      const tight = [];
+      for (const a of own) if (a) for (const b of S.cols) { if (ownSet.has(b) || isWall(b)) continue; const d = gap(a, b); if (d > 0.55 && d < 0.75) tight.push(+d.toFixed(3)); }
+      return { solid: own.every(Boolean) && own.length === centers.length, worst: +worst.toFixed(2), lost: +lost.toFixed(3), tight, hd, hw };
+    }, [cat, size]);
+    const nm = signAt(r, 'shopname')[0], aisle = signAt(r, 'aisle');
+    const aisleOk = cat !== 'dailyNecessities' || (aisle.length === 2 && aisle.map(x => x.text).sort().join('|') === ['清潔・衛生', '零食・飲料'].sort().join('|') &&
+      aisle.every(x => Math.abs(x.z - (-g.hd + 0.04)) < 1e-6 && Math.abs(x.ry) < 1e-9 && x.y - x.h / 2 > 1.9 && x.y + x.h / 2 < 3.0 && !!nm && signGap(x, nm) > 0.2 && Math.abs(x.x) < g.hw - 0.3));
+    shops2.push({ cat, size, feats: r.features, signs: r.signs, g, aisleOk, freezer: r.features.includes('freezer') });
+    texts.push(...r.signs);
+    if (size === 2) { await page.evaluate(() => brickTown.goInside('entry')); await page.waitForTimeout(200); await page.screenshot({ path: SHOT(cat === 'education' ? 'book_props' : 'grocery_props') }); }
+  }
+  L.check('F2 bookstore and grocery props at every size (solid new-book table, step stool, basket stack, freezer only at sizes 1-2; aisle signs on the north wall facing the camera); walking: at most 1.5 m extra to any roomy spot, no walled-off floor, no 0.55-0.75 m slits next to the new props',
+    shops2.every(x => x.feats.includes(x.cat === 'education' ? 'bookProps' : 'groceryProps') && x.g.solid && x.g.worst <= 1.5 && x.g.lost <= 0.3 && x.g.tight.length === 0 && x.aisleOk &&
+      (x.cat !== 'dailyNecessities' || x.freezer === (x.size <= 2))), shops2.map(x => ({ cat: x.cat, size: x.size, g: x.g, aisleOk: x.aisleOk, freezer: x.freezer })));
+
+  // F3 看得到的小東西也在該在的地方（只看朝上的面：高度、大小、位置）：每張看書桌一盞檯燈（燈罩頂 1.20 m）、新書平台上 11 本書（平台頂 0.68 m 起一本 5 cm）、
+  //   踏凳上面那一階（0.5 m）；雜貨店三個籃子的籃邊（y0＋0.125）、提把（0.49 m）、冷凍櫃的蓋子（0.83 m，1、2 級）
+  const upFaces = () => page.evaluate(() => {
+    const out = [], sc = brickTown.debugScene().scene;
+    sc.traverse(m => {
+      if (!m.isMesh || m.userData.kind !== 'interior') return;
+      const pos = m.geometry && m.geometry.attributes.position, nor = m.geometry && m.geometry.attributes.normal;
+      if (!pos || !nor || pos.count % 4) return;
+      m.updateMatrixWorld(true);
+      const e = m.matrixWorld.elements;
+      for (let q = 0; q < pos.count; q += 4) {
+        if (nor.getY(q) < 0.999) continue;
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y = 0;
+        for (let k = 0; k < 4; k++) { const x = pos.getX(q + k), yy = pos.getY(q + k), z = pos.getZ(q + k); const wx = e[0] * x + e[4] * yy + e[8] * z + e[12], wy = e[1] * x + e[5] * yy + e[9] * z + e[13], wz = e[2] * x + e[6] * yy + e[10] * z + e[14]; x0 = Math.min(x0, wx); x1 = Math.max(x1, wx); z0 = Math.min(z0, wz); z1 = Math.max(z1, wz); y += wy / 4; }
+        out.push({ y: Math.round(y * 1000) / 1000, x: (x0 + x1) / 2, z: (z0 + z1) / 2, w: Math.round((x1 - x0) * 1000) / 1000, d: Math.round((z1 - z0) * 1000) / 1000 });
+      }
+    });
+    return out;
+  });
+  const near = (a, b) => Math.abs(a - b) < 2e-3;
+  const props3 = [];
+  for (const [cat, name] of [['education', '小巷書店'], ['dailyNecessities', '轉角雜貨']]) for (const size of [1, 2, 3]) {
+    await page.evaluate(([c, s, n]) => brickTown.previewInside({ cat: c, size: s, name: n }), [cat, size, name]);
+    const r = await inside(), hw = r.w / 2, hd = r.d / 2, F = await upFaces();
+    const count = (y, w, d, rect) => F.filter(f => near(f.y, y) && near(f.w, w) && near(f.d, d) && (!rect || (f.x > rect[0] && f.x < rect[1] && f.z > rect[2] && f.z < rect[3]))).length;
+    // 大的面會切成幾塊小格（貼圖一格一格）：加起來的面積
+    const area = (y, rect) => +F.filter(f => near(f.y, y) && f.x > rect[0] && f.x < rect[1] && f.z > rect[2] && f.z < rect[3]).reduce((n, f) => n + f.w * f.d, 0).toFixed(4);
+    if (cat === 'education') {
+      const books = [0.73, 0.78, 0.83, 0.88].reduce((n, y) => n + count(y, 0.18, 0.24, [1.15, 2.25, hd - 0.8, hd - 0.1]), 0);
+      props3.push({ cat, size, lamps: count(1.2, 0.16, 0.12), tables: { 1: 1, 2: 2, 3: 4 }[size], books, step: count(0.5, 0.5, 0.2, [-hw + 0.5, -hw + 1.2, -hd + 0.6, -hd + 1.2]) });
+    } else {
+      const rims = [0.125, 0.255, 0.385].reduce((n, y) => n + count(y, 0.44, 0.32, [-1.6, -1.1, hd - 0.85, hd - 0.45]), 0);
+      props3.push({ cat, size, rims, handle: count(0.49, 0.03, 0.26, [-1.6, -1.1, hd - 0.85, hd - 0.45]), lid: area(0.83, [0.9, 2.2, hd - 0.8, hd - 0.1]) });
+    }
+  }
+  L.check('F3 the small visible parts are where they belong: a lamp on every reading table, 11 books on the new-book table, the stool\'s top step; three basket rims and the handle; the freezer lid at sizes 1-2 only',
+    props3.every(x => x.cat === 'education' ? x.lamps === x.tables && x.books === 11 && x.step === 1 : x.rims === 3 && x.handle === 1 && Math.abs(x.lid - (x.size <= 2 ? 1.14 * 0.54 : 0)) < 0.01), props3);
+
   // 截圖：稅務的叫號燈、抽號碼機
   await page.evaluate(() => brickTown.previewInside({ cat: 'tax', size: 2, name: '稅務小站', id: 'tax-a' }));
   await page.evaluate(() => brickTown.goInside('ticket'));
@@ -252,6 +396,51 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   const q11 = await page.evaluate(() => brickTown.inside().queue);
   const pe11 = errors.filter(e => !/fonts\.(googleapis|gstatic)|Failed to load resource/.test(e));
   L.check('Q11 phone: action button says 抽號碼 and a tap takes a number', act === '抽號碼' && q11.mine != null && pe11.length === 0, { act, q11, pe11 });
+
+  // Q13 [12/14] 手機直拿：站在門口、抽號碼機前面時，叫號燈至少 9 成看得到——在畫面裡、沒被右上角小地圖和按鈕蓋住（畫面上那一點最上面是 3D 畫布）、
+  //   也沒被店裡的東西擋住（從鏡頭往那一點，第一個碰到的是叫號燈）。理財小站、醫療（12/14 從右邊改到店名招牌左邊）、稅務，三種大小
+  const seen13 = [];
+  for (const cat of ['stock', 'medical', 'tax']) for (const size of [1, 2, 3]) for (const spot of ['entry', 'ticket']) {
+    await page.evaluate(([c, s, sp]) => { brickTown.previewInside({ cat: c, size: s, name: '小小店', id: 'q13-' + c + s }); brickTown.insideFreeze(true); for (const t of document.querySelectorAll('[data-testid=toast]')) t.remove(); brickTown.goInside(sp); }, [cat, size, spot]);
+    await page.waitForTimeout(250);
+    const v = await page.evaluate(() => {
+      const T = window.THREE, sc = brickTown.debugScene().scene, canvas = document.getElementById('scene');
+      let cam = null, sign = null;
+      sc.traverse(o => { if (o.isCamera && !cam) cam = o; if (o.isMesh && o.userData.signRole === 'queue') sign = o; });
+      if (!cam || !sign) return null;
+      const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+      const solid = []; sc.traverse(o => { if (o.isMesh && (o.userData.kind === 'interior' || o === sign) && shown(o)) solid.push(o); });
+      cam.updateMatrixWorld(); sign.updateMatrixWorld(true);
+      const W = innerWidth, H = innerHeight, hw = sign.userData.signW / 2, hh = sign.userData.signH / 2, rc = new T.Raycaster(), eye = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+      let tot = 0, ok = 0; const why = {};
+      for (let i = 0; i <= 10; i++) for (let j = 0; j <= 4; j++) {
+        tot++;
+        const p = new T.Vector3(-hw * 0.95 + 1.9 * hw * i / 10, -hh * 0.9 + 1.8 * hh * j / 4, 0.002).applyMatrix4(sign.matrixWorld), sp = p.clone().project(cam);
+        const x = (sp.x + 1) / 2 * W, y = (1 - sp.y) / 2 * H;
+        if (x < 0 || y < 0 || x >= W || y >= H || sp.z > 1) { why.off = (why.off || 0) + 1; continue; }
+        let top = null;
+        for (const q of document.elementsFromPoint(x, y)) {
+          if (q === canvas) { top = q; break; }
+          const cs = getComputedStyle(q);
+          const paints = q.tagName === 'BUTTON' || q.tagName === 'CANVAS' || (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') || cs.backgroundImage !== 'none';
+          if (paints && cs.visibility !== 'hidden' && +cs.opacity > 0.05) { top = q; break; }
+        }
+        if (top !== canvas) { const k = top ? (top.id || top.getAttribute('data-testid') || top.tagName) : 'none'; why[k] = (why[k] || 0) + 1; continue; }
+        rc.set(eye, p.clone().sub(eye).normalize());
+        const hit = rc.intersectObjects(solid, false)[0];
+        if (!hit || (hit.object !== sign && hit.distance < eye.distanceTo(p) - 0.01)) { why.blocked = (why.blocked || 0) + 1; continue; }
+        ok++;
+      }
+      return { pct: Math.round(100 * ok / tot), why };
+    });
+    seen13.push({ cat, size, spot, pct: v ? v.pct : null, why: v ? v.why : null });
+  }
+  await page.evaluate(() => { brickTown.previewInside({ cat: 'stock', size: 2, name: '小小理財站', id: 'q13-shot' }); brickTown.insideFreeze(true); brickTown.goInside('ticket'); });
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: SHOT('finance_queue_phone') });
+  const pe13 = errors.filter(e => !/fonts\.(googleapis|gstatic)|Failed to load resource/.test(e));
+  L.check('Q13 phone portrait: at the entry and at the ticket machine at least 90% of the queue sign is on screen, not under the HUD and not hidden by furniture (finance station, medical, tax; sizes 1-3); no page errors',
+    seen13.length === 18 && seen13.every(x => x.pct != null && x.pct >= 90) && pe13.length === 0, seen13.filter(x => !(x.pct >= 90)).concat([{ min: Math.min(...seen13.map(x => x.pct == null ? -1 : x.pct)), pe13: pe13.slice(0, 3) }]));
   await ctx.close();
   await b.close(); server.close();
   const r = L.summary();

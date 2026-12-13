@@ -38,10 +38,10 @@ const L = require('../test_lib.js');
       const solid = cs && cs[0] === 0 ? !near(0, -hd + 1.0) : true;
       return { counter: cs ? near(cs[0], cs[1]) : null, exit: ex ? near(ex[0], ex[1] - 0.2) : null, solid, reach, ticket: T ? near(T[0], T[1]) : null };
     }, { cat, size, name: '我的店' });
-    if (r.startBlocked || !r.counter || !r.exit || !r.solid || ((cat === 'tax' || cat === 'medical') && !r.ticket)) bad.push({ cat, size, r });
+    if (r.startBlocked || !r.counter || !r.exit || !r.solid || ((cat === 'tax' || cat === 'medical' || cat === 'stock') && !r.ticket)) bad.push({ cat, size, r });
   }
   await page.evaluate(() => brickTown.leaveShop());
-  L.check('R1 every kind × size: from the entry the player reaches the counter and the exit (and never walks through the counter); tax and medical: also the ticket machine', bad.length === 0, bad);
+  L.check('R1 every kind × size: from the entry the player reaches the counter and the exit (and never walks through the counter); tax, medical and the finance station: also the ticket machine', bad.length === 0, bad);
   await ctx.close(); await b.close(); server.close();
   const res = L.summary();
   process.exit(res.fails ? 1 : 0);
