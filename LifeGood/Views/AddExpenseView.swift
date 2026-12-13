@@ -2510,6 +2510,12 @@ struct AddExpenseView: View {
         return [recent] + base
     }
 
+    /// [v25.684] 選人單搜尋時的「整批帶入」：組織圖的部門（連下面的部門）、沒連部門的部屬課別（PeoplePickerSheet.swift）
+    private var peopleBatches: [PeopleBatch] {
+        PeopleBatchBuilder.batches(departments: lifeStore.departments, subordinates: lifeStore.subordinates,
+                                   orgPeople: lifeStore.orgPeople)
+    }
+
     /// 打開選人清單（同行人員那邊先算一次「最近一起吃過」）
     private func openPeoplePicker(_ k: PeoplePickerKind) {
         if k == .dining {
@@ -2527,12 +2533,14 @@ struct AddExpenseView: View {
                               subtitle: ExpenseSplitText.pickerSubtitle, groups: diningGroups,
                               selection: $selectedDiningMembers, meName: splitMeName,
                               lockedNames: splitLockedNames, allowTyping: true, accent: .green,
-                              pendingFriends: $pendingFriends, friendKeys: PersonLedger.knownKeys(life: lifeStore))
+                              pendingFriends: $pendingFriends, friendKeys: PersonLedger.knownKeys(life: lifeStore),
+                              batches: peopleBatches)
         case .social:
             PeoplePickerSheet(title: "收受人", prompt: "搜尋姓名、部門、公司、職稱", subtitle: nil,
                               groups: socialRecipientGroups, selection: $selectedSocialRecipients, meName: nil,
                               lockedNames: [], allowTyping: true, accent: .pink,
-                              pendingFriends: $pendingFriends, friendKeys: PersonLedger.knownKeys(life: lifeStore))
+                              pendingFriends: $pendingFriends, friendKeys: PersonLedger.knownKeys(life: lifeStore),
+                              batches: peopleBatches)
         }
     }
 

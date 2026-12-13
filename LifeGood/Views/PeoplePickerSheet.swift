@@ -7,6 +7,10 @@ import SwiftUI
 // - 打的名字只放進 selection（存檔照舊串進 diningMember／socialRecipient），不建人際關係、不寫 store、不寫 UserDefaults。
 // - 已還錢的人（lockedNames）不能取消：跳提示。
 // - 每一列都是 fileprivate struct（純值＋closure）、清單包 AnyView（25.618 記帳表單閃退的教訓：型別不要疊太深）。
+// - [v25.684] 整批選：使用者「目前選人系統都一個一個選，有辦法讓我搜尋組織直接帶入整批人嗎」（想請全課的同仁吃飯）。
+//   ① 搜尋框打部門、課別的名字 → 最上面「整批帶入」：組織圖的部門連下面的部門、部屬和組織圖的同事一起，點一下全部選進來（PeopleBatchBuilder）；
+//   ② 每一組標題右邊〔全選〕：搜尋時只選看得到的那幾位（例如打公司名，名片只剩那家公司的人，一次選完）。
+//   全部都選了再點一次＝全部取消（已還錢的人留著）；名字不合格的跳過；只改 selection，不寫任何東西。
 
 /// 哪一個選單（sheet(item:) 的 item）
 enum PeoplePickerKind: String, Identifiable {
@@ -41,6 +45,113 @@ struct PeopleGroup: Identifiable, Equatable {
     }
 }
 
+/// [v25.684] 整批帶入的一個單位：組織圖的部門（連下面的部門），或沒連到部門的部屬手打的課別字
+struct PeopleBatch: Identifiable, Equatable {
+    /// "dept:<部門 id>"／"text:<課別字>"
+    let id: String
+    /// 單位名（部門名稱，沒有名稱用代碼；手打的課別字）
+    let title: String
+    /// 搜尋比對用（名稱、代碼、課別字；去前後空白、沒有空的）
+    let keys: [String]
+    /// 帶入的名字（去重、照名字排；在職的部屬＋沒離職的組織同事；已轉出、已離職的不算）
+    let names: [String]
+    /// 「含 檢驗一課、檢驗二課」「部屬的課別」（沒有＝""）
+    let note: String
+}
+
+/// [v25.684] 整批帶入的名單（純函式；AddExpenseView 每次打開選人單算一次，不存）
+enum PeopleBatchBuilder {
+    /// 一個單位至少幾個人才列（一個人直接點那一列就好）
+    static let minPeople = 2
+    /// 搜尋時最多列幾個單位（打「課」會比對到每一個課：多的寫一行請你打完整一點）
+    static let maxShown = 6
+
+    /// 組織圖的部門：自己＋ downstreamIds 往下的部門（繞圈、重複的只走一次）裡的人。已併入的部門不列，
+    /// 但人還掛在已併入的舊部門的，算在最後併進的那個部門（OrgReorgIndex.finalTarget）。
+    /// 沒連到部門（或連到的部門已經刪掉）的部屬：照手打的課別字各一個單位（同「部屬・課別」那一組的字）
+    static func batches(departments: [Department], subordinates: [Subordinate], orgPeople: [OrgPerson]) -> [PeopleBatch] {
+        var byId: [UUID: Department] = [:]
+        for d in departments where byId[d.id] == nil { byId[d.id] = d }
+        var namesIn: [UUID: [String]] = [:]
+        func put(_ dept: UUID?, _ raw: String) {
+            guard let d = dept else { return }
+            let n = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !n.isEmpty else { return }
+            namesIn[OrgReorgIndex.finalTarget(d), default: []].append(n)
+        }
+        for s in subordinates where !OrgMoveIndex.isArchived(s.id) { put(s.departmentId, s.name) }
+        for p in orgPeople where !p.isInactive { put(p.departmentId, p.name) }
+
+        var out: [PeopleBatch] = []
+        for d in OrgReorgPlan.pickable(departments) {
+            var order: [UUID] = []
+            var seen = Set<UUID>()
+            var stack: [UUID] = [d.id]
+            while let cur = stack.popLast() {
+                guard !seen.contains(cur), let dep = byId[cur] else { continue }
+                seen.insert(cur)
+                if cur != d.id && OrgReorgIndex.isMerged(cur) { continue }   // 併掉的舊部門：人已經算在留下的那個
+                order.append(cur)
+                stack.append(contentsOf: dep.downstreamIds.reversed())
+            }
+            var names: [String] = []
+            var used = Set<String>()
+            for id in order {
+                for n in namesIn[id] ?? [] where !used.contains(n) {
+                    used.insert(n)
+                    names.append(n)
+                }
+            }
+            let title = OrgReorgPlan.short(code: d.code, name: d.name)
+            guard names.count >= minPeople, !title.isEmpty else { continue }
+            let subs: [String] = order.dropFirst().compactMap { id in byId[id] }
+                .map { x in OrgReorgPlan.short(code: x.code, name: x.name) }.filter { x in !x.isEmpty }
+            let keys: [String] = [d.name, d.code].map { x in x.trimmingCharacters(in: .whitespaces) }.filter { x in !x.isEmpty }
+            out.append(PeopleBatch(id: "dept:" + d.id.uuidString, title: title, keys: keys, names: sortedNames(names), note: subNote(subs)))
+        }
+
+        var textBuckets: [String: [String]] = [:]
+        for s in subordinates where !OrgMoveIndex.isArchived(s.id) {
+            if let d = s.departmentId, byId[d] != nil { continue }
+            let raw = s.department.trimmingCharacters(in: .whitespaces)
+            let n = s.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty, !n.isEmpty else { continue }
+            textBuckets[raw, default: []].append(n)
+        }
+        for (raw, list) in textBuckets {
+            let names = sortedNames(Array(Set(list)))
+            guard names.count >= minPeople else { continue }
+            out.append(PeopleBatch(id: "text:" + raw, title: raw, keys: [raw], names: names, note: "部屬的課別"))
+        }
+        return out.sorted { a, b in
+            if a.title != b.title { return a.title.localizedStandardCompare(b.title) == .orderedAscending }
+            return a.id < b.id
+        }
+    }
+
+    /// 搜尋字比對名稱、代碼（不分大小寫、包含就算）；完全一樣的排前面。最多 maxShown 個，more＝沒列出來的有幾個
+    static func matching(_ all: [PeopleBatch], query: String) -> (list: [PeopleBatch], more: Int) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return ([], 0) }
+        let hits = all.filter { b in b.keys.contains { k in k.lowercased().contains(q) } }
+        let exact = hits.filter { b in b.keys.contains { k in k.lowercased() == q } }
+        let rest = hits.filter { b in !b.keys.contains { k in k.lowercased() == q } }
+        let ordered = exact + rest
+        return (Array(ordered.prefix(maxShown)), max(0, ordered.count - maxShown))
+    }
+
+    private static func sortedNames(_ list: [String]) -> [String] {
+        list.sorted { a, b in a.localizedStandardCompare(b) == .orderedAscending }
+    }
+
+    /// 「含 檢驗一課、檢驗二課」；超過 3 個「含 一課、二課、三課 等 5 個單位」
+    private static func subNote(_ subs: [String]) -> String {
+        guard !subs.isEmpty else { return "" }
+        if subs.count <= 3 { return "含 " + subs.joined(separator: "、") }
+        return "含 " + subs.prefix(3).joined(separator: "、") + " 等 \(subs.count) 個單位"
+    }
+}
+
 struct PeoplePickerSheet: View {
     let title: String
     let prompt: String
@@ -60,6 +171,8 @@ struct PeoplePickerSheet: View {
     @Binding private var pendingFriends: Set<String>
     /// [v25.636] 名單上已經有的名字 key（PersonLedger.knownKeys）；nil＝沒有〔存成朋友〕
     let friendKeys: Set<String>?
+    /// [v25.684] 搜尋時最上面「整批帶入」的單位（PeopleBatchBuilder.batches；空的＝沒有那一區）
+    let batches: [PeopleBatch]
 
     @EnvironmentObject var subscription: SubscriptionManager
     @State private var query = ""
@@ -74,10 +187,10 @@ struct PeoplePickerSheet: View {
                   pendingFriends: .constant([]), friendKeys: nil)
     }
 
-    /// [v25.636] 多〔存成朋友〕
+    /// [v25.636] 多〔存成朋友〕；[v25.684] 多「整批帶入」的單位
     init(title: String, prompt: String, subtitle: String?, groups: [PeopleGroup], selection: Binding<Set<String>>,
          meName: String?, lockedNames: Set<String>, allowTyping: Bool, accent: Color,
-         pendingFriends: Binding<Set<String>>, friendKeys: Set<String>?) {
+         pendingFriends: Binding<Set<String>>, friendKeys: Set<String>?, batches: [PeopleBatch] = []) {
         self.title = title
         self.prompt = prompt
         self.subtitle = subtitle
@@ -89,6 +202,7 @@ struct PeoplePickerSheet: View {
         self.accent = accent
         _pendingFriends = pendingFriends
         self.friendKeys = friendKeys
+        self.batches = batches
     }
 
     var body: some View {
@@ -207,12 +321,45 @@ struct PeoplePickerSheet: View {
         lockedNames.contains(name) && selection.contains(name)
     }
 
+    /// [v25.684] 一整組／一整批裡能勾的名字（名字不合格的跳過）
+    private func pickableNames(_ names: [String]) -> [String] {
+        names.filter { n in PersonLedger.canPick(n) }
+    }
+
+    private func pickedCount(_ names: [String]) -> Int {
+        pickableNames(names).filter { n in selection.contains(n) }.count
+    }
+
+    /// [v25.684] 整組／整批：還有沒勾的 → 全部勾；已經全部勾了 → 全部取消（已還錢的人留著，跳提示）
+    private func toggleMany(_ names: [String]) {
+        let list = pickableNames(names)
+        guard !list.isEmpty else { return }
+        if list.allSatisfy({ n in selection.contains(n) }) {
+            var keptLocked = false
+            for n in list {
+                if lockedNames.contains(n) { keptLocked = true; continue }
+                selection.remove(n)
+                pendingFriends.remove(n)
+            }
+            if keptLocked { lockedAlert = true }
+        } else {
+            selection.formUnion(list)
+        }
+    }
+
+    /// [v25.684] 「整批帶入」那一列：選完把搜尋字清掉（回到上面「已選（N）」看得到選了誰）
+    private func toggleBatch(_ b: PeopleBatch) {
+        toggleMany(b.names)
+        query = ""
+    }
+
     // MARK: - 清單
 
     private var pickerList: some View {
         let shown = filteredGroups
         let adding = addRow
         let showMe = searching ? meHit : (me != nil)
+        let found = searching ? PeopleBatchBuilder.matching(batches, query: trimmedQuery) : (list: [PeopleBatch](), more: 0)
         return List {
             if !searching {
                 if let s = subtitle, !s.isEmpty {
@@ -237,6 +384,20 @@ struct PeoplePickerSheet: View {
                     }
                 }
             }
+            if !found.list.isEmpty {
+                Section {
+                    ForEach(found.list) { b in
+                        PeopleBatchRow(title: b.title, note: b.note, total: pickableNames(b.names).count,
+                                       picked: pickedCount(b.names), onTap: { toggleBatch(b) })
+                    }
+                } header: {
+                    Text("整批帶入").textCase(nil)
+                } footer: {
+                    if found.more > 0 {
+                        Text("還有 \(found.more) 個單位，名字打完整一點就找得到")
+                    }
+                }
+            }
             if let row = adding {
                 Section {
                     PeopleAddRowView(row: row, onAdd: { add(row) })
@@ -253,12 +414,17 @@ struct PeoplePickerSheet: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             ForEach(shown) { g in
-                Section(g.title) {
+                Section {
                     ForEach(g.people) { c in
                         PeoplePickerRow(title: c.name, detail: c.detail, picked: selection.contains(c.name),
                                         locked: isLocked(c.name), blocked: !PersonLedger.canPick(c.name),
                                         onToggle: { toggle(c.name) })
                     }
+                } header: {
+                    // [v25.684] 標題右邊〔全選〕（搜尋時只算看得到的那幾位）；一組只有一位不放
+                    PeopleGroupHeader(title: g.title, total: pickableNames(g.people.map { c in c.name }).count,
+                                      picked: pickedCount(g.people.map { c in c.name }),
+                                      onTap: { toggleMany(g.people.map { c in c.name }) })
                 }
             }
         }
@@ -397,6 +563,68 @@ fileprivate struct PeopleAddRowView: View {
         }
         .buttonStyle(.plain)
         .disabled(!row.enabled)
+    }
+}
+
+/// [v25.684] 「整批帶入」的一個單位：「帶入「品保課」全部 12 人」＋小字（含哪些單位、已選幾位）；全部選了＝打勾、再點一次全部取消
+fileprivate struct PeopleBatchRow: View {
+    let title: String
+    let note: String
+    let total: Int
+    let picked: Int
+    let onTap: () -> Void
+
+    private var all: Bool { total > 0 && picked >= total }
+
+    private var line: String {
+        var parts: [String] = []
+        if all { parts.append("再點一次全部取消") } else if picked > 0 { parts.append("已選 \(picked)／\(total)") }
+        if !note.isEmpty { parts.append(note) }
+        return parts.joined(separator: "・")
+    }
+
+    var body: some View {
+        Button {
+            onTap()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: all ? "checkmark.circle.fill" : "person.3.fill")
+                    .foregroundStyle(all ? Color.green : Color.accentColor)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(all ? "「\(title)」\(total) 人都帶入了" : "帶入「\(title)」全部 \(total) 人")
+                        .foregroundStyle(Color.primary)
+                    if !line.isEmpty {
+                        Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(total == 0)
+    }
+}
+
+/// [v25.684] 一組的標題＋右邊〔全選（N）〕／〔取消全選〕（.borderless：List 的標題裡也點得到）
+fileprivate struct PeopleGroupHeader: View {
+    let title: String
+    let total: Int
+    let picked: Int
+    let onTap: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+            Spacer(minLength: 8)
+            if total >= 2 {
+                Button(picked >= total ? "取消全選" : "全選（\(total)）") { onTap() }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+            }
+        }
+        .textCase(nil)
     }
 }
 
