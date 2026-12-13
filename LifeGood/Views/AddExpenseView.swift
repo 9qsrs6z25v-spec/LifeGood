@@ -100,6 +100,8 @@ struct AddExpenseView: View {
     @State private var loadedSplit: ExpenseSplit?
     /// [v25.634] 「最近一起吃過」：打開同行人員選單時算一次（不放 computed property 一直重算；不存新資料）
     @State private var recentCompanions: [String] = []
+    /// [v25.684] 選人單搜尋時的「整批帶入」：組織圖的部門（連下面的部門）、沒連部門的部屬課別（打開選人單時算一次；PeoplePickerSheet.swift）
+    @State private var peopleBatches: [PeopleBatch] = []
     /// [v25.634] 換成不能分帳的分類、有人還沒還：存檔前先問（SplitDropDialog）
     @State private var splitDropAsk: SplitDropAsk?
     @State private var splitDropResolved = false
@@ -2510,14 +2512,11 @@ struct AddExpenseView: View {
         return [recent] + base
     }
 
-    /// [v25.684] 選人單搜尋時的「整批帶入」：組織圖的部門（連下面的部門）、沒連部門的部屬課別（PeoplePickerSheet.swift）
-    private var peopleBatches: [PeopleBatch] {
-        PeopleBatchBuilder.batches(departments: lifeStore.departments, subordinates: lifeStore.subordinates,
-                                   orgPeople: lifeStore.orgPeople)
-    }
-
     /// 打開選人清單（同行人員那邊先算一次「最近一起吃過」）
+    /// [v25.684] 「整批帶入」的單位也在這裡算一次（放 @State：選人單開著時每點一個人表單都會重畫，不要每次重算整棵組織樹）
     private func openPeoplePicker(_ k: PeoplePickerKind) {
+        peopleBatches = PeopleBatchBuilder.batches(departments: lifeStore.departments, subordinates: lifeStore.subordinates,
+                                                   orgPeople: lifeStore.orgPeople)
         if k == .dining {
             recentCompanions = SplitPeople.recentCompanions(expenses: store.expenses, meName: splitMeName,
                                                             now: Date(), calendar: .current)

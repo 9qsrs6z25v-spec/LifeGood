@@ -59,7 +59,7 @@ struct PeopleBatch: Identifiable, Equatable {
     let note: String
 }
 
-/// [v25.684] 整批帶入的名單（純函式；AddExpenseView 每次打開選人單算一次，不存）
+/// [v25.684] 整批帶入的名單（純函式；AddExpenseView 打開選人單時算一次放在 @State，不存）
 enum PeopleBatchBuilder {
     /// 一個單位至少幾個人才列（一個人直接點那一列就好）
     static let minPeople = 2
@@ -68,22 +68,61 @@ enum PeopleBatchBuilder {
 
     /// 組織圖的部門：自己＋ downstreamIds 往下的部門（繞圈、重複的只走一次）裡的人。已併入的部門不列，
     /// 但人還掛在已併入的舊部門的，算在最後併進的那個部門（OrgReorgIndex.finalTarget）。
-    /// 沒連到部門（或連到的部門已經刪掉）的部屬：照手打的課別字各一個單位（同「部屬・課別」那一組的字）
+    /// 部屬沒連到部門（或連到的部門已經刪掉）時：手打的課別字剛好是某一個部門的名稱、代碼（OrgReorgPlan.autoTexts）就算在那個部門
+    /// （同「部屬・課別」那一組把連到的、手打的合在一起）；對不到、或對到兩個以上的，照課別字自己一個單位。
+    /// 部屬和連到它的組織同事是同一個人：只算一次、名字照部屬的；組織那邊標了已離職的，部屬也不算（審查）
     static func batches(departments: [Department], subordinates: [Subordinate], orgPeople: [OrgPerson]) -> [PeopleBatch] {
         var byId: [UUID: Department] = [:]
         for d in departments where byId[d.id] == nil { byId[d.id] = d }
+        let live = OrgReorgPlan.pickable(departments)
+        // 課別字 → 部門（名稱、代碼、「代碼 — 名稱」…；同一個字對到兩個部門的不算）
+        var textOwner: [String: UUID] = [:]
+        var textShared = Set<String>()
+        for d in live {
+            for t in OrgReorgPlan.autoTexts(code: d.code, name: d.name) where !t.isEmpty {
+                if let o = textOwner[t], o != d.id { textShared.insert(t) } else { textOwner[t] = d.id }
+            }
+        }
+        for t in textShared { textOwner[t] = nil }
         var namesIn: [UUID: [String]] = [:]
-        func put(_ dept: UUID?, _ raw: String) {
-            guard let d = dept else { return }
+        func put(_ dept: UUID, _ raw: String) {
             let n = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !n.isEmpty else { return }
-            namesIn[OrgReorgIndex.finalTarget(d), default: []].append(n)
+            namesIn[OrgReorgIndex.finalTarget(dept), default: []].append(n)
         }
-        for s in subordinates where !OrgMoveIndex.isArchived(s.id) { put(s.departmentId, s.name) }
-        for p in orgPeople where !p.isInactive { put(p.departmentId, p.name) }
+        func existing(_ id: UUID?) -> UUID? {
+            guard let id, byId[id] != nil else { return nil }
+            return id
+        }
+        // 部屬 ↔ 組織同事（linkedSubordinateId）
+        var linkedPerson: [UUID: OrgPerson] = [:]
+        var leftLinked = Set<UUID>()
+        for p in orgPeople {
+            guard let sid = p.linkedSubordinateId else { continue }
+            if p.isInactive { leftLinked.insert(sid) } else { linkedPerson[sid] = p }
+        }
+        var counted = Set<UUID>()
+        var textBuckets: [String: [String]] = [:]
+        for s in subordinates where !OrgMoveIndex.isArchived(s.id) && !leftLinked.contains(s.id) {
+            let n = s.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !n.isEmpty else { continue }
+            let raw = s.department.trimmingCharacters(in: .whitespaces)
+            if let d = existing(s.departmentId) ?? textOwner[raw] ?? existing(linkedPerson[s.id]?.departmentId) {
+                put(d, n)
+                counted.insert(s.id)
+            } else if !raw.isEmpty {
+                textBuckets[raw, default: []].append(n)
+                counted.insert(s.id)
+            }
+        }
+        for p in orgPeople where !p.isInactive {
+            if let sid = p.linkedSubordinateId, counted.contains(sid) { continue }   // 部屬那邊算過了
+            if let d = existing(p.departmentId) { put(d, p.name) }
+        }
 
         var out: [PeopleBatch] = []
-        for d in OrgReorgPlan.pickable(departments) {
+        var parentOf: [UUID: UUID] = [:]
+        for d in live {
             var order: [UUID] = []
             var seen = Set<UUID>()
             var stack: [UUID] = [d.id]
@@ -94,6 +133,7 @@ enum PeopleBatchBuilder {
                 order.append(cur)
                 stack.append(contentsOf: dep.downstreamIds.reversed())
             }
+            for c in d.downstreamIds where parentOf[c] == nil { parentOf[c] = d.id }
             var names: [String] = []
             var used = Set<String>()
             for id in order {
@@ -109,14 +149,17 @@ enum PeopleBatchBuilder {
             let keys: [String] = [d.name, d.code].map { x in x.trimmingCharacters(in: .whitespaces) }.filter { x in !x.isEmpty }
             out.append(PeopleBatch(id: "dept:" + d.id.uuidString, title: title, keys: keys, names: sortedNames(names), note: subNote(subs)))
         }
-
-        var textBuckets: [String: [String]] = [:]
-        for s in subordinates where !OrgMoveIndex.isArchived(s.id) {
-            if let d = s.departmentId, byId[d] != nil { continue }
-            let raw = s.department.trimmingCharacters(in: .whitespaces)
-            let n = s.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !raw.isEmpty, !n.isEmpty else { continue }
-            textBuckets[raw, default: []].append(n)
+        // 同名的部門（一廠、二廠都有「行政課」）：有代碼的寫「代碼 — 名稱」，沒有的在小字寫屬於哪個單位
+        var titleCount: [String: Int] = [:]
+        for b in out { titleCount[b.title, default: 0] += 1 }
+        out = out.map { (b: PeopleBatch) -> PeopleBatch in
+            guard (titleCount[b.title] ?? 0) > 1, b.id.hasPrefix("dept:"), let id = UUID(uuidString: String(b.id.dropFirst(5))), let d = byId[id] else { return b }
+            let code = d.code.trimmingCharacters(in: .whitespaces)
+            if !code.isEmpty { return PeopleBatch(id: b.id, title: OrgReorgPlan.label(code: d.code, name: d.name), keys: b.keys, names: b.names, note: b.note) }
+            guard let pid = parentOf[id], let pd = byId[pid] else { return b }
+            let pn = OrgReorgPlan.short(code: pd.code, name: pd.name)
+            guard !pn.isEmpty else { return b }
+            return PeopleBatch(id: b.id, title: b.title, keys: b.keys, names: b.names, note: b.note.isEmpty ? "屬於 \(pn)" : "屬於 \(pn)・" + b.note)
         }
         for (raw, list) in textBuckets {
             let names = sortedNames(Array(Set(list)))
@@ -347,19 +390,21 @@ struct PeoplePickerSheet: View {
         }
     }
 
-    /// [v25.684] 「整批帶入」那一列：選完把搜尋字清掉（回到上面「已選（N）」看得到選了誰）
+    /// [v25.684] 「整批帶入」那一列：搜尋字留著（那一列變成「都帶入了」、上面寫已選 N；再點一次全部取消。
+    /// 審查：清掉的話列表一下子換掉，手指剛好落在「不指定」會把人全清掉）
     private func toggleBatch(_ b: PeopleBatch) {
         toggleMany(b.names)
-        query = ""
     }
 
     // MARK: - 清單
 
     private var pickerList: some View {
         let shown = filteredGroups
-        let adding = addRow
         let showMe = searching ? meHit : (me != nil)
         let found = searching ? PeopleBatchBuilder.matching(batches, query: trimmedQuery) : (list: [PeopleBatch](), more: 0)
+        // 打的字剛好是單位名（「品保課」）：不出〔＋ 加「品保課」〕（會加一個叫品保課的人，分帳還多一份要還我；審查）
+        let unitTyped = found.list.contains { b in b.keys.contains { k in k.lowercased() == trimmedQuery.lowercased() } }
+        let adding = unitTyped ? nil : addRow
         return List {
             if !searching {
                 if let s = subtitle, !s.isEmpty {
@@ -388,7 +433,8 @@ struct PeoplePickerSheet: View {
                 Section {
                     ForEach(found.list) { b in
                         PeopleBatchRow(title: b.title, note: b.note, total: pickableNames(b.names).count,
-                                       picked: pickedCount(b.names), onTap: { toggleBatch(b) })
+                                       picked: pickedCount(b.names), skipped: b.names.count - pickableNames(b.names).count,
+                                       onTap: { toggleBatch(b) })
                     }
                 } header: {
                     Text("整批帶入").textCase(nil)
@@ -572,6 +618,8 @@ fileprivate struct PeopleBatchRow: View {
     let note: String
     let total: Int
     let picked: Int
+    /// 名字有逗號、「、」、分號或太長（PersonLedger.canPick 不過）沒帶入的人數：寫出來，標題不寫「全部」
+    let skipped: Int
     let onTap: () -> Void
 
     private var all: Bool { total > 0 && picked >= total }
@@ -579,6 +627,7 @@ fileprivate struct PeopleBatchRow: View {
     private var line: String {
         var parts: [String] = []
         if all { parts.append("再點一次全部取消") } else if picked > 0 { parts.append("已選 \(picked)／\(total)") }
+        if skipped > 0 { parts.append("\(skipped) 位名字有逗號或太長，沒帶入") }
         if !note.isEmpty { parts.append(note) }
         return parts.joined(separator: "・")
     }
@@ -590,9 +639,9 @@ fileprivate struct PeopleBatchRow: View {
             HStack(spacing: 10) {
                 Image(systemName: all ? "checkmark.circle.fill" : "person.3.fill")
                     .foregroundStyle(all ? Color.green : Color.accentColor)
-                    .frame(width: 26)
+                    .frame(minWidth: 26)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(all ? "「\(title)」\(total) 人都帶入了" : "帶入「\(title)」全部 \(total) 人")
+                    Text(all ? "「\(title)」\(total) 人都帶入了" : (skipped > 0 ? "帶入「\(title)」\(total) 人" : "帶入「\(title)」全部 \(total) 人"))
                         .foregroundStyle(Color.primary)
                     if !line.isEmpty {
                         Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2)
