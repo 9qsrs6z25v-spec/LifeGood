@@ -327,6 +327,9 @@ button, input, select, textarea { font-family: var(--font); }
 /* [12/13] 打擊練習：球飛過來的時候提示列變淡（手機上提示會擋到球的後半段：直拿在按鈕上面、橫拿的低球打到那一下剛好在提示後面）；點它照樣能揮棒 */
 .compact.mini-on #hud > #prompt-wrap { transition: opacity 0.15s; }
 .compact.mini-on.mini-fly #hud > #prompt-wrap { opacity: 0.3; }
+/* [12/14] 唱歌唱完放煙火的時候：上面的面板、下面空了的音符條變淡（手機橫拿、視窗矮的時候煙火在它們後面）；〔不玩了〕照樣按得到 */
+#mini-hud, #mini-lane { transition: opacity 0.25s; }
+.mini-on.mini-cheer #mini-hud, .mini-on.mini-cheer #mini-lane { opacity: 0.15; }
 /* [12/12] 手機直拿：〔球速〕放在〔中〕右邊，左下那排跟以前一樣高（提示不用往上移：往上移會擋到飛過來的球、也會跟上面的面板疊在一起） */
 .compact #mini-moves.mh-zones { display: grid; grid-template-columns: auto auto; column-gap: 8px; align-items: center; }
 .compact #mini-moves.mh-zones .mh-speed { margin-top: 0; }

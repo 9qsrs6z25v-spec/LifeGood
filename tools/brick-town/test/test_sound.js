@@ -243,6 +243,7 @@ const GAP = { ballpin: 0.05, pin: 0.03, down: 0.04, pit: 0.1, pinpit: 0.1, click
     await page.waitForSelector('[data-testid=mini-end-big]', { timeout: 20000 });
     const t = await page.evaluate(() => { const e = document.querySelector('[data-testid=mini-sound-hint]'); return e ? e.textContent : null; });
     const all = await page.evaluate(() => document.querySelector('[data-testid=sheet]').innerText);
+    await page.waitForTimeout(450);   // [12/14] 唱歌的結算卡剛跳出來 0.4 秒內點不算
     await page.click('[data-testid=mini-back]');
     await page.waitForFunction(() => !document.querySelector('[data-testid=sheet]'));
     return { t, all };

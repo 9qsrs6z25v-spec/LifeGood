@@ -26,6 +26,7 @@ node test/test_games.js         # 需要 Playwright＋Chromium
 node test/test_sound.js         # 小遊戲音效：預設關、每一種聲音離線量大小、快轉照數不出聲、背景／對話框時滾動聲停
 node test/test_ktv.js           # KTV 選歌：六首原創短曲、上下鍵／數字鍵／點一下、再唱一首停在下一首、伴奏、手機版面
 node test/test_target.js        # 撞球目標球的黃點（方向、長短、碰到別顆球或邊框就停、洞口那一點）、球碰球照剛好碰到那一刻算、打擊時手機提示變淡
+node test/test_cheer.js         # 撞球「白球可能會進洞」的提醒（直接進、邊框線再過去一點、碰邊框反彈一次再擦進去）、KTV 唱完的煙火（點一下跳過、面板變淡、不碰天花板、減少動態效果）
 node test/test_zfight.js        # 重疊閃爍檢查（店裡 17 種 × 3 種大小、小鎮每一種店 1～3 級）；修的時候用 test/zfight_report.js 看分類
 ```
 

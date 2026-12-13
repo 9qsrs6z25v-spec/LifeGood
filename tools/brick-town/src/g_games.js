@@ -299,6 +299,12 @@ function batSwingCurve(s, zone) {
 //   白球第一個碰到的是球才算數：碰到之後，碰撞前速度的 SPIN_K 倍慢慢（SPIN_A m/s²）加到白球上，
 //   往前（推）或往後（拉）；拉桿走越遠越拉不回來（走 DRAW_L 公尺剩一半）。先碰到邊框就當作沒有桿法。
 const POOL = { R: 0.035, CAP_C: 0.095, CAP_S: 0.075, FR: 0.35, E_BALL: 0.95, E_RAIL: 0.75, BALLS: 6, SPIN_K: 0.4, SPIN_A: 2.4, DRAW_L: 1.5 };
+// [12/14] 白球可能會進洞時上面那行多寫的字（只看方向：力道太小、走不到洞口也一樣寫）
+const POOL_POCKET_WARN = '這個方向白球可能會進洞';
+// [12/14] 瞄準時先碰到邊框，也再看兩件事（poolStep 是先走一步、先判斷進洞，再推回邊框、反彈）：
+//   BAND：邊框線再過去這麼遠以內就走進洞口範圍＝可能直接進洞（白球最快 3 m/s，一步 MG.DT 秒最多跨過去這麼多）
+//   BOUNCE：照 poolStep 反彈一次（垂直邊框的速度反向、乘 E_RAIL，沿著邊框的不變），反彈之後這麼遠以內先走進洞口範圍＝擦邊進洞
+const POOL_PEEK = { BAND: 3 * MG.DT, BOUNCE: 0.4 };
 // [12/13] 目標球的黃點：最多 N 點、從球邊往外 GAP 起每 STEP 一點；大小到 FULL（切 40° 左右）就畫滿
 const POOL_TGT = { N: 8, GAP: 0.03, STEP: 0.05, FULL: 0.75 };
 // [12/13] 檯面上三排點的高度（離檯面）：白色瞄準線最低、黃點中間、白球的藍點最上面（藍點小，推桿正面撞、拉桿往回時疊在別排上面也看得到；不同高度才不會閃）
@@ -397,23 +403,54 @@ function poolRespot(g) {
     if (!g.balls.some(b => b !== c && b.on && Math.hypot(b.x - c.x, b.z - c.z) < 2.2 * R)) break;
   }
 }
-// 瞄準線：從白球沿方向走，先碰到哪一顆球（球心距 2R）或邊框；回傳碰到時白球的位置
-function poolAimHit(g, ang) {
-  const T = g.T, R = POOL.R, c = g.balls[0], dx = Math.sin(ang), dz = -Math.cos(ang);
-  let best = Infinity, ball = null;
+// 從 (ox, oz) 沿 (dx, dz) 走：先碰到哪一顆球（球心距 2R，白球自己不算）或邊框（rail：0 長邊、1 短邊、−1 不是邊框）；
+// pocket：在那之前（邊框的話：再過去 POOL_PEEK.BAND 以內）、也在 maxT 以內，最早走進洞口範圍是走多遠（沒有：Infinity）
+function poolRay(g, ox, oz, dx, dz, maxT) {
+  const T = g.T, R = POOL.R, c = g.balls[0];
+  let t = Infinity, ball = null, rail = -1;
   for (const b of g.balls) {
     if (b === c || !b.on) continue;
-    const ox = c.x - b.x, oz = c.z - b.z, bq = ox * dx + oz * dz, cq = ox * ox + oz * oz - 4 * R * R, disc = bq * bq - cq;
+    const qx = ox - b.x, qz = oz - b.z, bq = qx * dx + qz * dz, cq = qx * qx + qz * qz - 4 * R * R, disc = bq * bq - cq;
     if (disc < 0) continue;
-    const t = -bq - Math.sqrt(disc);
-    if (t > 1e-4 && t < best) { best = t; ball = b; }
+    const s = -bq - Math.sqrt(disc);
+    if (s > 1e-4 && s < t) { t = s; ball = b; }
   }
   const lx = T.HX - R, lz = T.HZ - R;
-  for (const [v, d, lim] of [[c.x, dx, lx], [c.z, dz, lz]]) {
-    const t = d > 1e-6 ? (lim - v) / d : d < -1e-6 ? (-lim - v) / d : Infinity;
-    if (t < best) { best = t; ball = null; }
+  [[ox, dx, lx], [oz, dz, lz]].forEach(([v, d, lim], k) => {
+    const s = d > 1e-6 ? (lim - v) / d : d < -1e-6 ? (-lim - v) / d : Infinity;
+    if (s < t) { t = s; ball = null; rail = k; }
+  });
+  const lim = Math.min(maxT, rail >= 0 ? t + POOL_PEEK.BAND : t);
+  let pocket = Infinity;
+  for (const [px, pz, cr] of poolPockets(T)) {
+    const qx = ox - px, qz = oz - pz, bq = qx * dx + qz * dz, cq = qx * qx + qz * qz - cr * cr, disc = bq * bq - cq;
+    if (disc < 0) continue;
+    const s = cq <= 0 ? 0 : -bq - Math.sqrt(disc);
+    if (s >= 0 && s < lim && s < pocket) pocket = s;
   }
-  return { t: best, x: c.x + dx * best, z: c.z + dz * best, ball: ball ? ball.id : null };
+  return { t, ball, rail, pocket };
+}
+// 瞄準線：從白球沿方向走，先碰到哪一顆球（球心距 2R）或邊框；回傳碰到時白球的位置
+// [12/14] 白球路上先走進洞口範圍（跟 poolStep 同一個判斷）＝可能會進洞：pocket true、ball null（不畫碰到之後的點）
+//   直接進洞：瞄準線停在洞口；先碰邊框再擦進洞（POOL_PEEK）：瞄準線照舊停在邊框
+//   mx mz：橘框畫在哪（白球走進洞口範圍的那一點）；md：白球走到那裡一共多遠
+function poolAimHit(g, ang) {
+  const c = g.balls[0], dx = Math.sin(ang), dz = -Math.cos(ang), a = poolRay(g, c.x, c.z, dx, dz, Infinity);
+  const out = (t, ball, pocket, mx, mz, md) => ({ t, x: c.x + dx * t, z: c.z + dz * t, ball: ball ? ball.id : null, pocket, mx, mz, md });
+  if (a.pocket < Infinity) { const x = c.x + dx * a.pocket, z = c.z + dz * a.pocket; return out(a.pocket, null, true, x, z, a.pocket); }
+  const hx = c.x + dx * a.t, hz = c.z + dz * a.t;
+  if (a.rail >= 0) {
+    let rx = a.rail === 0 ? -dx * POOL.E_RAIL : dx, rz = a.rail === 1 ? -dz * POOL.E_RAIL : dz;
+    const n = Math.hypot(rx, rz) || 1;
+    rx /= n; rz /= n;
+    // 反彈的那一點：poolStep 跨過邊框線那一步只把垂直邊框的位置推回來，沿著邊框的照走，所以真的反彈點會往前挪 0～BAND×沿邊框的分量；兩頭都看
+    const tx = a.rail === 0 ? 0 : dx, tz = a.rail === 0 ? dz : 0;
+    for (const f of [0, POOL_PEEK.BAND]) {
+      const ox = hx + tx * f, oz = hz + tz * f, b = poolRay(g, ox, oz, rx, rz, POOL_PEEK.BOUNCE);
+      if (b.pocket < Infinity) return out(a.t, null, true, ox + rx * b.pocket, oz + rz * b.pocket, a.t + f + b.pocket);
+    }
+  }
+  return out(a.t, a.ball, false, hx, hz, a.t);
 }
 // 瞄準時：白球碰到那顆球之後大概往哪走（照桿法）。x z 是碰到的位置；dx dz 方向；mag 是跟出桿速度比的大小（停住≈0）
 // 先碰到邊框、或前面沒有球：null
@@ -551,7 +588,7 @@ function endMini(quiet) {
   if (m.ghosted) for (const o of m.ghosted) o.material = MAT.atlas;
   if (m.hud) { m.hud.root.remove(); m.hud.meter.remove(); if (m.hud.moves) m.hud.moves.remove(); if (m.hud.lane) m.hud.lane.remove(); }
   player.group.rotation.z = 0;
-  root.classList.remove('mini-on', 'mini-fly');
+  root.classList.remove('mini-on', 'mini-fly', 'mini-cheer');
   player.armL.rotation.set(0, 0, 0); player.armR.rotation.set(0, 0, 0); player.bob.position.y = 0;
   if (inShop) {
     player.x = m.spot[0]; player.z = m.spot[1]; player.yaw = m.spotYaw; player.vx = player.vz = 0;
@@ -828,6 +865,10 @@ function poolOpen(m, T) {
   for (let k = 0; k < POOL_TGT.N; k++) { const o = mgMesh(m, tgeo, MAT.glow, k > 0); o.castShadow = false; m.target.push(o); }
   m.ghost = mgGeoMesh(m, g => { const s = POOL.R * 2, t = 0.008; for (const sz of [-1, 1]) { box(g, { x: 0, y: 0, z: sz * (s / 2 - t / 2), w: s, h: 0.004, d: t, tile: TL.white, c: lin(0xFFF3C4) }); box(g, { x: sz * (s / 2 - t / 2), y: 0, z: 0, w: t, h: 0.004, d: s - 2 * t, tile: TL.white, c: lin(0xFFF3C4) }); } }, MAT.glow);
   m.ghost.castShadow = false;
+  // [12/14] 白球可能會進洞：走進洞口範圍的那一點一個橘色框（直接進洞的時候瞄準線也停在那裡）
+  m.pocketMark = mgGeoMesh(m, g => { const s = POOL.R * 2, t = 0.008; for (const sz of [-1, 1]) { box(g, { x: 0, y: 0, z: sz * (s / 2 - t / 2), w: s, h: 0.004, d: t, tile: TL.white, c: lin(0xF2A33A) }); box(g, { x: sz * (s / 2 - t / 2), y: 0, z: 0, w: t, h: 0.004, d: s - 2 * t, tile: TL.white, c: lin(0xF2A33A) }); } }, MAT.glow);
+  m.pocketMark.castShadow = false;
+  m.pocketMark.visible = false;
   // 球桿：本地 −z 朝出桿方向，桿頭在原點、桿尾往 +z 1.1 m
   m.cue = mgGeoMesh(m, g => {
     box(g, { x: 0, y: -0.006, z: 0.006, w: 0.012, h: 0.012, d: 0.012, tile: TL.paint, c: lin(0x3B82C4) });
@@ -900,6 +941,10 @@ function poolSync(m) {
   });
   m.ghost.visible = !!hit && m.ph !== 'shoot' && hit.ball != null && hit.t < 0.06 + 18 * 0.05;
   if (m.ghost.visible) m.ghost.position.set(T.x + hit.x, T.y + 0.003, T.z + hit.z);
+  // [12/14] 這個方向白球可能會進洞：走進洞口範圍的那一點畫橘框、上面那行寫出來（洞口比瞄準線遠的時候也寫：只是框看不到）
+  m.pocketWarn = !!hit && m.ph !== 'shoot' && !!hit.pocket;
+  m.pocketMark.visible = m.pocketWarn && hit.md < 0.06 + 18 * 0.05;
+  if (m.pocketMark.visible) m.pocketMark.position.set(T.x + hit.mx, T.y + 0.003, T.z + hit.mz);
   // 碰到之後的路：最多 6 點，越快越長；停住（定桿正面撞）就沒有；出了檯面就不畫
   const aft = m.ghost.visible ? poolAfter(g, m.aim, m.spin, hit) : null, na = aft ? Math.round(6 * Math.min(1, aft.mag / 0.5)) : 0;
   let cut = false;
@@ -959,8 +1004,45 @@ function ktvOpen(m, V, songK) {
   // 手上的麥克風
   m.mic = mgGeoMesh(m, g => { box(g, { x: 0, y: 0, z: 0, w: 0.05, h: 0.16, d: 0.05, tile: TL.metal, c: lin(0x2B2B35) }); box(g, { x: 0, y: 0.16, z: 0, w: 0.08, h: 0.08, d: 0.08, tile: TL.metal, c: lin(0xC9CED8) }); });
 }
+// [12/14] 唱完放一小段煙火（KTV_CHEER.T 秒）再出結算卡；減少動態效果時不放、直接結算；放的時候點一下（空白鍵）直接看結果
+// SPOTS：每一束在螢幕前面哪裡炸（z＝螢幕寬的幾倍、y 高度）：左右兩邊各一束、上面中間一束（主角站在螢幕正前方，中間低的會被頭擋住）
+// FRONT：離螢幕多遠炸（大間店螢幕兩邊落地音箱的前面，火花往下掉也不會穿進音箱）
+const KTV_CHEER = { T: 1.6, SPARKS: 12, LIFE: 0.9, SPEED: 0.85, G: 0.7, SIZE: 0.07, FRONT: 0.65, SPOTS: [[-0.38, 1.85], [0.38, 1.95], [0, 2.5]], COLS: [0xF2C14E, 0x2DE0E8, 0x9B6BFF, 0xFFFFFF] };
+// 一顆火花在 LIFE 秒內最多往上升多高（vy：一開始往上的速度）；ktvVyFor 反過來：最多升 room 公尺的話，往上的速度最多多少
+const ktvRise = vy => { const G = KTV_CHEER.G, L = KTV_CHEER.LIFE; return vy <= 0 ? 0 : vy < G * L ? vy * vy / (2 * G) : vy * L - G * L * L / 2; };
+const ktvVyFor = room => { const G = KTV_CHEER.G, L = KTV_CHEER.LIFE, r = Math.max(0, room), v = Math.sqrt(2 * G * r); return v < G * L ? v : (r + G * L * L / 2) / L; };
+function ktvFireworks(m) {
+  const V = m.V, rng = mgRng((m.seed ^ 0x5F3759DF) >>> 0), z = KTV_CHEER.SIZE;
+  const geos = KTV_CHEER.COLS.map(c => { const g = new Geo(); box(g, { x: 0, y: -z / 2, z: 0, w: z, h: z, d: z, tile: TL.white, c: lin(c) }); return g.build(); });
+  m.sparks = [];
+  for (let b = 0; b < KTV_CHEER.SPOTS.length; b++) {
+    const [fz, fy] = KTV_CHEER.SPOTS[b], bx = V.x + KTV_CHEER.FRONT, by = fy + rng() * 0.1, bz = V.z + fz * V.w, t0 = b * 0.3;
+    // 不碰到天花板：這一束往上的速度一起縮（炸得最高、飛得最快的那顆也到不了），樣子還是一圈、只是上半圈扁一點
+    const kUp = Math.min(1, ktvVyFor(IN.H - 0.05 - z / 2 - (fy + 0.1)) / (KTV_CHEER.SPEED * 1.25));
+    for (let k = 0; k < KTV_CHEER.SPARKS; k++) {
+      const a = (k + rng() * 0.5) / KTV_CHEER.SPARKS * Math.PI * 2, sp = KTV_CHEER.SPEED * (0.75 + rng() * 0.5), ci = (b + k) % geos.length;
+      const o = mgMesh(m, geos[ci], MAT.glow, m.sparks.some(x => x.ci === ci));
+      o.castShadow = false; o.visible = false;
+      const vy = Math.sin(a) * sp;
+      m.sparks.push({ o, ci, bx, by, bz, vx: (rng() - 0.5) * 0.2, vy: vy > 0 ? vy * kUp : vy, vz: Math.cos(a) * sp, t0 });
+    }
+  }
+  mgSound(m, 'chime', 0.6);
+}
+// 煙火放完（或點了直接看結果、或放到一半改成減少動態效果）：火花收起來、上面的面板變回來、出結算卡
+function ktvCheerEnd(m) {
+  m.ph = 'done';
+  if (m.sparks) for (const sp of m.sparks) sp.o.visible = false;
+  root.classList.remove('mini-cheer');
+  miniEndCard(m);
+}
 function ktvTick(m, h) {
   const S = m.song;
+  if (m.ph === 'cheer') {
+    m.cheerT += h;
+    if (reduceMotion() || m.cheerT >= KTV_CHEER.T) ktvCheerEnd(m);
+    return;
+  }
   if (m.ph !== 'play') return;
   const t0 = m.t;
   m.t += h;
@@ -975,9 +1057,14 @@ function ktvTick(m, h) {
     const bar = Math.floor((b - S.lead) / S.beats), beat = (b - S.lead) % S.beats;
     if (beat === 0) { mgSound(m, 'bass', 1, S.prog[bar % 4]); mgSound(m, 'kick', 1); } else mgSound(m, 'hat', 0.6);
   }
-  if (m.t >= S.len) { m.ph = 'done'; m.t = S.len; miniEndCard(m); }
+  if (m.t >= S.len) {
+    m.t = S.len;
+    if (reduceMotion()) ktvCheerEnd(m);
+    else { m.ph = 'cheer'; m.cheerT = 0; ktvFireworks(m); }
+  }
 }
 function ktvAct(m) {
+  if (m.ph === 'cheer') { ktvCheerEnd(m); return true; }   // [12/14] 放煙火的時候點一下：直接看結果
   if (m.ph !== 'play') return false;
   const n = ktvJudge(m.song, m.t);
   if (!n) return true;   // 沒有音符在附近：當作空按，不算什麼
@@ -999,6 +1086,15 @@ function ktvSync(m) {
   // 麥克風在舉起來的那隻手上（主角面向 −x；舉起來的手在 +z 那一側、往前 0.42 m），頭往主角的臉傾
   m.mic.position.set(player.x - 0.42, 1.12 + player.bob.position.y, player.z + 0.34);
   m.mic.rotation.set(0, 0, -0.6);
+  // [12/14] 唱完的煙火：每一束晚 0.3 秒炸開，往四面散、慢慢往下掉、越來越小；放的時候上面的面板變淡（手機橫拿、視窗矮的時候煙火在面板後面）
+  root.classList.toggle('mini-cheer', m.ph === 'cheer' && !rm);
+  if (m.sparks) for (const sp of m.sparks) {
+    const lt = m.ph === 'cheer' && !rm ? m.cheerT - sp.t0 : -1;
+    sp.o.visible = lt >= 0 && lt < KTV_CHEER.LIFE;
+    if (!sp.o.visible) continue;
+    sp.o.position.set(sp.bx + sp.vx * lt, sp.by + sp.vy * lt - 0.5 * KTV_CHEER.G * lt * lt, sp.bz + sp.vz * lt);
+    sp.o.scale.setScalar(Math.max(0.05, 1 - lt / KTV_CHEER.LIFE));
+  }
 }
 
 // [12/11] 選歌：大螢幕前按空白鍵先選一首（上下鍵移、Enter 或數字鍵 1～6 選、手機直接點）；Esc 或〔先不唱〕關掉
@@ -1154,7 +1250,8 @@ function miniTarget() {
     if (m.ph === 'power') return { kind: 'mini', id: 'mini-power', label: '保齡球', prompt: pre + '照力道條出手', action: '出手' };
     return null;
   }
-  if (m.kind === 'ktv') return m.ph === 'play' ? { kind: 'mini', id: 'mini-sing', label: '唱歌', prompt: pre + '：音符滑到黃線的時候按', action: '按' } : null;
+  if (m.kind === 'ktv') return m.ph === 'play' ? { kind: 'mini', id: 'mini-sing', label: '唱歌', prompt: pre + '：音符滑到黃線的時候按', action: '按' }
+    : m.ph === 'cheer' ? { kind: 'mini', id: 'mini-skip', label: '唱歌', prompt: pre + '直接看結果', action: '看結果' } : null;   // [12/14] 放煙火的時候
   if (m.kind === 'billiards') {
     if (m.ph === 'aim') return { kind: 'mini', id: 'mini-aim', label: '撞球', prompt: pre + '定方向' + (isTouch ? '（左下可以轉方向、換桿法）' : '（A／D 轉方向、Q 換桿法）'), action: '定方向' };
     if (m.ph === 'power') return { kind: 'mini', id: 'mini-power', label: '撞球', prompt: pre + '照力道條出桿', action: '出桿' };
@@ -1281,7 +1378,7 @@ function miniHudUpdate(m) {
     H.key = key;
     H.board.textContent = '';
     H.board.append(h('div', { class: 'mh-k', tid: 'mini-perfect', text: '剛好 ' + m.perfect }), h('div', { class: 'mh-k', tid: 'mini-good', text: '不錯 ' + m.good }));
-    H.line.textContent = m.ph === 'done' ? '唱完了' : m.t < 0 ? '準備…' : '一首 ' + S.notes.length + ' 個音';
+    H.line.textContent = m.ph === 'done' || m.ph === 'cheer' ? '唱完了' : m.t < 0 ? '準備…' : '一首 ' + S.notes.length + ' 個音';
     H.msg.textContent = m.msg;
     return;
   }
@@ -1290,7 +1387,7 @@ function miniHudUpdate(m) {
     H.meter.hidden = !showMeter;
     if (showMeter) H.fill.style.width = (m.power * 100).toFixed(1) + '%';
     H.moves.hidden = m.ph !== 'aim';
-    const key = g.potted.join(',') + '|' + g.shots + '|' + m.ph + '|' + m.msg + '|' + m.spin;
+    const key = g.potted.join(',') + '|' + g.shots + '|' + m.ph + '|' + m.msg + '|' + m.spin + '|' + !!m.pocketWarn;
     if (key === H.key) return;
     H.key = key;
     const sb = H.moves && H.moves.querySelector('[data-testid=mini-spin]');
@@ -1301,7 +1398,8 @@ function miniHudUpdate(m) {
       H.board.append(h('div', { class: 'mh-b' + (inn ? ' in' : ''), tid: 'mini-ball-' + (k + 1), style: inn ? 'background:' + col : 'border-color:' + col, text: inn ? '✓' : '' }));
     });
     const left = POOL.BALLS - g.potted.length;
-    H.line.textContent = m.ph === 'done' ? '這局打完了：用了 ' + g.shots + ' 桿' : '第 ' + (m.ph === 'roll' || m.ph === 'result' ? g.shots : g.shots + 1) + ' 桿・桌上還有 ' + left + ' 顆' + (m.spin ? '・' + POOL_SPIN[m.spin] : '');
+    H.line.textContent = m.ph === 'done' ? '這局打完了：用了 ' + g.shots + ' 桿' : '第 ' + (m.ph === 'roll' || m.ph === 'result' ? g.shots : g.shots + 1) + ' 桿・桌上還有 ' + left + ' 顆' + (m.spin ? '・' + POOL_SPIN[m.spin] : '') +
+      (m.pocketWarn && (m.ph === 'aim' || m.ph === 'power') ? '・' + POOL_POCKET_WARN : '');
     H.msg.textContent = m.msg;
     return;
   }
@@ -1362,6 +1460,8 @@ function miniEndCard(m) {
       miniRestart(); closeSheet();
     } }, 'pri'), btn('回到店裡', { tid: 'mini-back', onclick: () => closeSheet() })],
     onClose: () => { if (mini && mini.ph === 'done') endMini(); },
+    // [12/14] 唱歌：煙火放完、或點一下直接看結果，結算卡才跳出來；剛跳出來 0.4 秒內點畫面不算（想跳過煙火多點的那一下不會把結算卡關掉）
+    settleMs: m.kind === 'ktv' ? 400 : 0,
   });
 }
 function miniInfo() {
@@ -1378,7 +1478,10 @@ function miniInfo() {
     const S = m.song, next = S.notes.find(n => !n.res && n.t >= m.t - KTV.GOOD);
     Object.assign(o, { song: S.name, songK: S.k, bpm: S.bpm, beats: S.beats, bars: S.bars, lead: S.lead, longNotes: S.notes.filter(n => n.long).length, beatsHeard: m.beatsHeard,
       notes: S.notes.length, perfect: m.perfect, good: m.good, t: m.t, len: S.len, played: m.played,
-      nextIn: next ? next.t - m.t : null, judged: S.notes.filter(n => n.res).length });
+      nextIn: next ? next.t - m.t : null, judged: S.notes.filter(n => n.res).length,
+      cheer: m.ph === 'cheer', cheerT: m.cheerT || 0, sparks: m.sparks ? m.sparks.length : 0, sparksShown: m.sparks ? m.sparks.filter(x => x.o.visible).length : 0,
+      sparkTop: m.sparks ? Math.max(...m.sparks.map(x => x.by + ktvRise(x.vy) + KTV_CHEER.SIZE / 2)) : null,
+      sparkX: m.sparks ? [Math.min(...m.sparks.map(x => x.bx - Math.abs(x.vx) * KTV_CHEER.LIFE)) - KTV_CHEER.SIZE / 2 - m.V.x, Math.max(...m.sparks.map(x => x.bx + Math.abs(x.vx) * KTV_CHEER.LIFE)) + KTV_CHEER.SIZE / 2 - m.V.x] : null });
   } else if (m.kind === 'billiards') {
     const g = m.g;
     Object.assign(o, { shots: g.shots, potted: g.potted.slice(), aim: m.aim, power: m.power, cueIn: g.cueIn, T: Object.assign({}, m.T), spin: m.spin,
@@ -1387,7 +1490,9 @@ function miniInfo() {
       targetPts: (m.target || []).filter(o => o.visible).map(o => [o.position.x - m.T.x, o.position.z - m.T.z]),
       afterPts: (m.after || []).filter(o => o.visible).map(o => [o.position.x - m.T.x, o.position.z - m.T.z]),
       dotY: { aim: m.dots && m.dots[0].position.y - m.T.y, after: m.after && m.after[0].position.y - m.T.y, target: m.target && m.target[0].position.y - m.T.y },
-      cueY: m.cue ? m.cue.position.y - m.T.y - POOL.R : null, player: { x: player.x, z: player.z } });
+      cueY: m.cue ? m.cue.position.y - m.T.y - POOL.R : null, player: { x: player.x, z: player.z },
+      pocketWarn: !!m.pocketWarn, pocketMark: !!(m.pocketMark && m.pocketMark.visible), aimDots: (m.dots || []).filter(o => o.visible).length,
+      pocketMarkAt: m.pocketMark && m.pocketMark.visible ? [m.pocketMark.position.x - m.T.x, m.pocketMark.position.z - m.T.z] : null });
   } else {
     const g = m.g, b = m.ball;
     let swingIn = null;

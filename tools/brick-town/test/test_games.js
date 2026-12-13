@@ -264,6 +264,7 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   texts.push(card19.title + card19.big + card19.sub);
   // G20 再唱一首 → 回到選歌（游標在下一首）→ Enter 唱下一首；Esc 收乾淨
   const s0 = m.songK;
+  await page.waitForTimeout(450);   // [12/14] 唱歌的結算卡剛跳出來 0.4 秒內點不算
   await page.click('[data-testid=mini-again]');
   await page.waitForSelector('[data-testid=sheet][data-kind=ktv-pick]');
   await page.keyboard.press('Enter');
