@@ -7,6 +7,43 @@ const L = require('../test_lib.js');
 const path = require('path');
 const SHOT = n => path.join(L.DIR, 'shots', 'inside', n + '.png');
 require('fs').mkdirSync(path.join(L.DIR, 'shots', 'inside'), { recursive: true });
+// [12/15] 走路檢查（F2、M3 共用；整個丟進頁面裡跑）：centers＝新擺設實心方塊裡的一點（找包住它、而且不大 < 1.5 m 的那塊）
+//   5 cm 的格子、八個方向；主角跟遊戲 pushOut 一樣是圓的，半徑少算 2 cm 當格子的誤差。回傳：
+//   solid 每一點都找得到實心方塊；worst 從門口走到站得開的地方（離東西 0.4 m 以上）跟拿掉新擺設比最多多繞幾公尺；lost 被圍起來走不到的空地（m²）；
+//   tight 新擺設跟別的東西（牆除外）之間 0.55～0.75 m 的縫（主角 0.70 m 寬，這種縫看畫面快慢有時卡住）；counter、exit 從門口真的走得到
+const walkStats = centers => {
+  const S = brickTown.debugInsideCols(), R = S.room, hw = R.w / 2, hd = R.d / 2, pr = S.r, st = 0.05;
+  const own = centers.map(([x, z]) => S.cols.find(k => k.minx < x && x < k.maxx && k.minz < z && z < k.maxz && k.maxx - k.minx < 1.5 && k.maxz - k.minz < 1.5) || null);
+  const ownSet = new Set(own.filter(Boolean));
+  const nx = Math.round(R.w / st), nz = Math.round(R.d / st), N = (nx + 1) * (nz + 1);
+  const d2 = (k, x, z) => { const dx = Math.max(k.minx - x, 0, x - k.maxx), dz = Math.max(k.minz - z, 0, z - k.maxz); return dx * dx + dz * dz; };
+  const re = pr - 0.02;
+  const grid = cols => { const F = new Uint8Array(N); for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) { const x = -hw + i * st, z = -hd + j * st; F[i * (nz + 1) + j] = cols.some(k => d2(k, x, z) < re * re) ? 0 : 1; } return F; };
+  const bfs = F => {
+    const D = new Int32Array(N).fill(-1), s0 = Math.round(hw / st) * (nz + 1) + Math.round((2 * hd - 1.6) / st);
+    if (!F[s0]) return D;
+    const q = [s0]; D[s0] = 0;
+    for (let h = 0; h < q.length; h++) {
+      const v = q[h], i = (v / (nz + 1)) | 0, j = v % (nz + 1);
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) { const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii > nx || jj > nz) continue; const w = ii * (nz + 1) + jj; if (!F[w] || D[w] >= 0) continue; D[w] = D[v] + 1; q.push(w); }
+    }
+    return D;
+  };
+  const Fa = grid(S.cols), Da = bfs(Fa), Db = bfs(grid(S.cols.filter(k => !ownSet.has(k))));
+  let worst = 0, lost = 0;
+  for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
+    const v = i * (nz + 1) + j, x = -hw + i * st, z = -hd + j * st;
+    if (Db[v] < 0 || !Fa[v] || S.cols.some(k => d2(k, x, z) < 0.16)) continue;
+    if (Da[v] < 0) { lost += st * st; continue; }
+    worst = Math.max(worst, (Da[v] - Db[v]) * st);
+  }
+  const isWall = k => k.maxx - k.minx >= R.w || k.maxz - k.minz >= R.d;
+  const gap = (a, b) => Math.hypot(Math.max(0, a.minx - b.maxx, b.minx - a.maxx), Math.max(0, a.minz - b.maxz, b.minz - a.maxz));
+  const tight = [];
+  for (const a of own) if (a) for (const b of S.cols) { if (ownSet.has(b) || isWall(b)) continue; const g = gap(a, b); if (g > 0.55 && g < 0.75) tight.push(+g.toFixed(3)); }
+  const reach = (x, z) => { for (let a = -2; a <= 2; a++) for (let c = -2; c <= 2; c++) { const i = Math.round((x + hw) / st) + a, j = Math.round((z + hd) / st) + c; if (i >= 0 && j >= 0 && i <= nx && j <= nz && Da[i * (nz + 1) + j] >= 0) return true; } return false; };
+  return { solid: own.every(Boolean), worst: +worst.toFixed(2), lost: +lost.toFixed(3), tight, counter: S.counter ? reach(S.counter[0], S.counter[1]) : null, exit: reach(S.exit[0], S.exit[1] - 0.2), hd, hw };
+};
 const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排名', '贏過', '解鎖', '限時', '購買', '升級方案', '還沒做到', '比去年', '最好的一年', '升級', 'NT$'];
 (async () => {
   const { server, url } = await L.startServer();
@@ -201,22 +238,19 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   await page.waitForTimeout(200);
   await page.screenshot({ path: SHOT('medical_queue') });
 
-  // M3 KTV、餐廳補擺設（ktvProps、tableware）：三種大小都在，櫃台、出口照樣走得到
+  // M3 KTV、餐廳補擺設（ktvProps、tableware）：三種大小都在；[12/15] 櫃台、出口從門口真的走得到（walkStats；以前用 goInside 瞬移、擋住了也看不出來），
+  //   餐廳的今日推薦立牌是實心的、不會讓人多繞、旁邊沒有卡人的縫
   const props = [];
   for (const [cat, kind, feat, name] of [['friends', 'ktv', 'ktvProps', '好友 KTV'], ['food', null, 'tableware', '小餐館']]) for (const size of [1, 2, 3]) {
     await page.evaluate(([c, k, s, n]) => brickTown.previewInside(Object.assign({ cat: c, size: s, name: n }, k ? { kind: k } : {})), [cat, kind, size, name]);
     const r = await inside();
-    // 餐廳的今日推薦立牌擋得住人（擺設裡唯一新的實心東西）
-    const board = cat !== 'food' ? true : await page.evaluate(() => { const S = brickTown.debugInsideCols(), hd = S.room.d / 2, near = (a, b) => Math.abs(a - b) < 1e-6;
-      return S.cols.some(c => near(c.minx, 1.27) && near(c.maxx, 1.83) && near(c.minz, hd - 1.08) && near(c.maxz, hd - 0.82)); });
-    const okC = await page.evaluate(() => brickTown.goInside('counter'));
-    const pc = await prompt();
-    const okE = await page.evaluate(() => brickTown.goInside('exit'));
-    const pe2 = await prompt();
-    props.push({ cat, size, feats: r.features, board, okC, pc, okE, pe2 });
+    // 餐廳的今日推薦立牌（擺設裡唯一新的實心東西，(1.55, hd − 0.95)）；KTV 的新擺設都不擋路
+    const g = await page.evaluate(walkStats, cat === 'food' ? [[1.55, r.d / 2 - 0.95]] : []);
+    props.push({ cat, size, feats: r.features, g });
     if (size === 2) { await page.evaluate(() => brickTown.goInside('entry')); await page.waitForTimeout(200); await page.screenshot({ path: SHOT(cat === 'food' ? 'food_props' : 'ktv_props') }); }
   }
-  L.check('M3 KTV and restaurant props at every size (ktvProps / tableware; the specials board is solid); counter and exit still reachable', props.every(x => x.feats.includes(x.cat === 'food' ? 'tableware' : 'ktvProps') && x.board && x.okC && x.pc.includes('櫃台') && x.okE && x.pe2.includes('走出店外')), props);
+  L.check('M3 KTV and restaurant props at every size (ktvProps / tableware; the specials board is solid); walking from the entry reaches the counter and the exit, at most 1.5 m extra to any roomy spot, no walled-off floor, no 0.55-0.75 m slits',
+    props.every(x => x.feats.includes(x.cat === 'food' ? 'tableware' : 'ktvProps') && x.g.solid && x.g.counter && x.g.exit && x.g.worst <= 1.5 && x.g.lost <= 0.3 && x.g.tight.length === 0), props.map(x => ({ cat: x.cat, size: x.size, g: x.g })));
 
   // F1 理財小站：三種大小都有叫號燈（北牆、店名招牌左邊 x −2.4，不碰到店名招牌）、兩面「抽號碼」；抽號碼機前面那一點是空的
   //   （goInside 剛好站在那裡、沒被推開；從門口真的走得到是 test_reach R1 在看）；
@@ -282,36 +316,9 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   for (const [cat, name] of [['education', '小巷書店'], ['dailyNecessities', '轉角雜貨']]) for (const size of [1, 2, 3]) {
     await page.evaluate(([c, s, n]) => brickTown.previewInside({ cat: c, size: s, name: n }), [cat, size, name]);
     const r = await inside();
-    const g = await page.evaluate(([c, s]) => {
-      const S = brickTown.debugInsideCols(), R = S.room, hw = R.w / 2, hd = R.d / 2, pr = S.r, st = 0.05;
-      // 找新擺設的實心方塊：包住這一點、而且不大（< 1.5 m）。平台、冷凍櫃用靠北邊一點的 hd − 0.72（往北挪了也還找得到，才會由下面走路、縫的檢查來抓）
-      const centers = c === 'education' ? [[1.7, hd - 0.72], [-(hw - 0.85), -hd + 1.0]] : [[-1.35, hd - 0.65]].concat(s <= 2 ? [[1.55, hd - 0.72]] : []);
-      const own = centers.map(([x, z]) => S.cols.find(k => k.minx < x && x < k.maxx && k.minz < z && z < k.maxz && k.maxx - k.minx < 1.5 && k.maxz - k.minz < 1.5) || null);
-      const ownSet = new Set(own.filter(Boolean));
-      const nx = Math.round(R.w / st), nz = Math.round(R.d / st), N = (nx + 1) * (nz + 1);
-      const re = pr - 0.02, hits = (k, x, z) => { const dx = Math.max(k.minx - x, 0, x - k.maxx), dz = Math.max(k.minz - z, 0, z - k.maxz); return dx * dx + dz * dz < re * re; };
-      const grid = cols => { const F = new Uint8Array(N); for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) { const x = -hw + i * st, z = -hd + j * st; F[i * (nz + 1) + j] = cols.some(k => hits(k, x, z)) ? 0 : 1; } return F; };
-      const bfs = F => {
-        const D = new Int32Array(N).fill(-1), s0 = Math.round(hw / st) * (nz + 1) + Math.round((2 * hd - 1.6) / st);
-        if (!F[s0]) return D;
-        const q = [s0]; D[s0] = 0;
-        for (let h = 0; h < q.length; h++) {
-          const v = q[h], i = (v / (nz + 1)) | 0, j = v % (nz + 1);
-          for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) { const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii > nx || jj > nz) continue; const w = ii * (nz + 1) + jj; if (!F[w] || D[w] >= 0) continue; D[w] = D[v] + 1; q.push(w); }
-        }
-        return D;
-      };
-      const Fa = grid(S.cols), Da = bfs(Fa), Db = bfs(grid(S.cols.filter(k => !ownSet.has(k))));
-      const roomy = new Uint8Array(N);
-      for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) { const x = -hw + i * st, z = -hd + j * st; roomy[i * (nz + 1) + j] = S.cols.some(k => { const dx = Math.max(k.minx - x, 0, x - k.maxx), dz = Math.max(k.minz - z, 0, z - k.maxz); return dx * dx + dz * dz < 0.16; }) ? 0 : 1; }
-      let worst = 0, lost = 0;
-      for (let v = 0; v < N; v++) { if (Db[v] < 0 || !Fa[v] || !roomy[v]) continue; if (Da[v] < 0) { lost += st * st; continue; } worst = Math.max(worst, (Da[v] - Db[v]) * st); }
-      const isWall = k => k.maxx - k.minx >= R.w || k.maxz - k.minz >= R.d;
-      const gap = (a, b) => Math.hypot(Math.max(0, a.minx - b.maxx, b.minx - a.maxx), Math.max(0, a.minz - b.maxz, b.minz - a.maxz));
-      const tight = [];
-      for (const a of own) if (a) for (const b of S.cols) { if (ownSet.has(b) || isWall(b)) continue; const d = gap(a, b); if (d > 0.55 && d < 0.75) tight.push(+d.toFixed(3)); }
-      return { solid: own.every(Boolean) && own.length === centers.length, worst: +worst.toFixed(2), lost: +lost.toFixed(3), tight, hd, hw };
-    }, [cat, size]);
+    const hw2 = r.w / 2, hd2 = r.d / 2;
+    // 找新擺設的實心方塊：平台、冷凍櫃用靠北邊一點的 hd − 0.72（往北挪了也還找得到，才會由走路、縫的檢查來抓）
+    const g = await page.evaluate(walkStats, cat === 'education' ? [[1.7, hd2 - 0.72], [-(hw2 - 0.85), -hd2 + 1.0]] : [[-1.35, hd2 - 0.65]].concat(size <= 2 ? [[1.55, hd2 - 0.72]] : []));
     const nm = signAt(r, 'shopname')[0], aisle = signAt(r, 'aisle');
     const aisleOk = cat !== 'dailyNecessities' || (aisle.length === 2 && aisle.map(x => x.text).sort().join('|') === ['清潔・衛生', '零食・飲料'].sort().join('|') &&
       aisle.every(x => Math.abs(x.z - (-g.hd + 0.04)) < 1e-6 && Math.abs(x.ry) < 1e-9 && x.y - x.h / 2 > 1.9 && x.y + x.h / 2 < 3.0 && !!nm && signGap(x, nm) > 0.2 && Math.abs(x.x) < g.hw - 0.3));
@@ -320,7 +327,7 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
     if (size === 2) { await page.evaluate(() => brickTown.goInside('entry')); await page.waitForTimeout(200); await page.screenshot({ path: SHOT(cat === 'education' ? 'book_props' : 'grocery_props') }); }
   }
   L.check('F2 bookstore and grocery props at every size (solid new-book table, step stool, basket stack, freezer only at sizes 1-2; aisle signs on the north wall facing the camera); walking: at most 1.5 m extra to any roomy spot, no walled-off floor, no 0.55-0.75 m slits next to the new props',
-    shops2.every(x => x.feats.includes(x.cat === 'education' ? 'bookProps' : 'groceryProps') && x.g.solid && x.g.worst <= 1.5 && x.g.lost <= 0.3 && x.g.tight.length === 0 && x.aisleOk &&
+    shops2.every(x => x.feats.includes(x.cat === 'education' ? 'bookProps' : 'groceryProps') && x.g.solid && x.g.counter && x.g.exit && x.g.worst <= 1.5 && x.g.lost <= 0.3 && x.g.tight.length === 0 && x.aisleOk &&
       (x.cat !== 'dailyNecessities' || x.freezer === (x.size <= 2))), shops2.map(x => ({ cat: x.cat, size: x.size, g: x.g, aisleOk: x.aisleOk, freezer: x.freezer })));
 
   // F3 看得到的小東西也在該在的地方（只看朝上的面：高度、大小、位置）：每張看書桌一盞檯燈（燈罩頂 1.20 m）、新書平台上 11 本書（平台頂 0.68 m 起一本 5 cm）、

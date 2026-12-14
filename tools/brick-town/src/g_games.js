@@ -1461,7 +1461,8 @@ function miniEndCard(m) {
     } }, 'pri'), btn('回到店裡', { tid: 'mini-back', onclick: () => closeSheet() })],
     onClose: () => { if (mini && mini.ph === 'done') endMini(); },
     // [12/14] 唱歌：煙火放完、或點一下直接看結果，結算卡才跳出來；剛跳出來 0.4 秒內點畫面不算（想跳過煙火多點的那一下不會把結算卡關掉）
-    settleMs: m.kind === 'ktv' ? 400 : 0,
+    // [12/15] 保齡球、撞球、打擊練習也一樣：最後一球還在連點、或雙擊的第二下，不會一跳出來就把結算卡關掉、點到〔再一局〕（鍵盤照舊）
+    settleMs: 400,
   });
 }
 function miniInfo() {

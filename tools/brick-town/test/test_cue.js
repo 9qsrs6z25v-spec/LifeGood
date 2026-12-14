@@ -130,6 +130,7 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   await page.evaluate(() => { brickTown.miniAction(); brickTown.miniAction(); });
   await until(x => x.phase === 'done');
   await page.waitForSelector('[data-testid=sheet][data-kind=mini-end]');
+  await page.waitForTimeout(450);   // [12/15] 結算卡剛跳出來 0.4 秒內點不算（四種小遊戲都一樣）
   await page.click('[data-testid=mini-again]');
   await page.waitForTimeout(150);
   const m7c = await page.evaluate(() => ({ spin: brickTown.mini().spin, btn: document.querySelector('[data-testid=mini-spin]').textContent }));

@@ -92,6 +92,7 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   // S6 換過球速的一輪：結算卡不寫「都是…」；〔再一輪〕之後球速照舊（快），整輪都是快速直球 → 結算卡寫「都是快速直球」
   const r6 = await until(x => x.phase === 'done', 0.25);
   const sub1 = await page.evaluate(() => { const e = document.querySelector('[data-testid=mini-end-sub]'); return e ? e.textContent : null; });
+  await page.waitForTimeout(450);   // [12/15] 結算卡剛跳出來 0.4 秒內點不算（四種小遊戲都一樣）
   await page.click('[data-testid=mini-again]');
   await page.waitForTimeout(150);
   await page.evaluate(() => brickTown.miniFreeze(true));
@@ -110,6 +111,7 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   L.check('S6d with the end card open, Q and miniSpeed() change nothing', r6d.phase === 'done' && r6d.speed === 2 && r6d.speedPick === 2, { phase: r6d.phase, speed: r6d.speed, pick: r6d.speedPick });
 
   // S7 離開再進來還是快（這次開著的時候記住）；重新整理之後回到混合（沒有寫進存檔）
+  await page.waitForTimeout(450);   // [12/15] 結算卡剛跳出來 0.4 秒內點不算（四種小遊戲都一樣）
   await page.click('[data-testid=mini-back]');
   await page.waitForTimeout(150);
   const gone = await page.evaluate(() => brickTown.mini());

@@ -13,6 +13,9 @@ struct ChangelogEntry: Identifiable {
 /// 慣例：**每次改版在最上面新增一筆**（新到舊）。
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "25.688", build: 1441, date: "2026/12/15", notes: [
+            "【調整】**電腦版的磚頭小鎮：保齡球、撞球、打擊練習的結算卡也防連點**：剛跳出來 0.4 秒內點畫面不算，最後一球還在連點時不會一下子把結算卡關掉或點到〔再一局〕（唱歌本來就有）。",
+        ]),
         ChangelogEntry(version: "25.687", build: 1440, date: "2026/12/14", notes: [
             "【調整】**手機版拿掉磚頭小鎮**：設定頁不再有「搶先試玩」，管理控制台也拿掉那個開關，手機專心記帳和管理；電腦版的小鎮照舊。",
             "【說明】手機上玩過的小鎮進度沒有刪，只是不再顯示；App 也少帶一份小鎮的網頁檔。",

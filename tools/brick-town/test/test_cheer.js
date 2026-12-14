@@ -2,6 +2,7 @@
 //   上面那行寫「這個方向白球可能會進洞」（真的打出去會進洞）；
 //   KTV：唱完先放 1.6 秒小煙火再出結算卡（上面的面板變淡、火花不碰天花板、不穿進大店的落地音箱）；
 //   放的時候點一下（空白鍵）直接看結果；結算卡剛跳出來 0.4 秒內點畫面不算；減少動態效果時不放（放到一半改成減少也馬上收）
+// [12/15] E1：保齡球、撞球、打擊練習的結算卡也一樣，剛跳出來 0.4 秒內點畫面不算
 // node test/test_cheer.js（MAC=1 跑電腦版的檔）
 const L = require('../test_lib.js');
 const { devices } = require('playwright');
@@ -193,6 +194,47 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   }
   L.check('K8 sizes 1-3, several seeds: no spark ever reaches the 3 m ceiling or the big shop\'s floor speakers (x > 0.52 m from the screen)',
     k8.length === 12 && k8.every(o => o.phase === 'cheer' && o.top < 3.0 && o.xmin > 0.52), k8.filter(o => !(o.phase === 'cheer' && o.top < 3.0 && o.xmin > 0.52)).slice(0, 3).concat([{ maxTop: Math.max(...k8.map(o => o.top)), minX: Math.min(...k8.map(o => o.xmin)) }]));
+
+  // E1 [12/15] 保齡球、撞球、打擊練習的結算卡也一樣：剛跳出來馬上連點兩下（點在卡片旁邊）不會關掉；過 0.4 秒再點旁邊才關、小遊戲收掉
+  const plays = {
+    bowling: () => { for (let k = 0; k < 400; k++) { const x = brickTown.mini(); if (!x || x.phase === 'done') break; if (x.phase === 'aim') { brickTown.miniSet({ pos: 0, aim: 0, power: 1 }); brickTown.miniAction(); brickTown.miniAction(); } brickTown.miniSim(0.5); } },
+    billiards: () => { const T = brickTown.mini().T; brickTown.miniSet({ potted: [1, 2, 3, 4, 5], balls: [1, 2, 3, 4, 5].map(id => ({ id, on: false })).concat([{ id: 0, x: T.HX - 0.45, z: 0, on: true }, { id: 6, x: T.HX - 0.15, z: 0, on: true }]), aim: Math.PI / 2, power: 0.45, spin: 0 }); brickTown.miniAction(); brickTown.miniAction(); for (let k = 0; k < 100; k++) { const x = brickTown.miniSim(0.5); if (!x || x.phase === 'done') break; } },
+    batting: () => { for (let k = 0; k < 200; k++) { const x = brickTown.miniSim(0.5); if (!x || x.phase === 'done') break; } },
+  };
+  // 結算卡跳出來的時間、之後第一下 pointerdown 的時間：測試機很慢（電腦版的檔更慢），連點真的落在 0.3 秒內那一次才算數，太慢就重來（最多三次）
+  const armProbe = () => page.evaluate(() => {
+    window.__sheetT = null; window.__clickT = null;
+    if (!window.__probeOn) {
+      window.__probeOn = true;
+      new MutationObserver(() => { if (window.__sheetT == null && document.querySelector('[data-testid=sheet][data-kind=mini-end]')) window.__sheetT = performance.now(); }).observe(document.body, { childList: true, subtree: true });
+      addEventListener('pointerdown', () => { if (window.__sheetT != null && window.__clickT == null) window.__clickT = performance.now(); }, true);
+    }
+  });
+  const probeDt = () => page.evaluate(() => window.__sheetT != null && window.__clickT != null ? Math.round(window.__clickT - window.__sheetT) : null);
+  const e1 = [];
+  for (const [kind, spot, name, game] of [['bowling', 'lane1', '好友保齡球館', 'bowling'], ['billiards', 'table0', '撞球館', 'billiards'], ['stadium', 'cage0', '好友棒球場', 'batting']]) {
+    let res = null;
+    for (let attempt = 1; attempt <= 3 && !(res && res.valid); attempt++) {
+      await page.waitForFunction(() => !document.querySelector('[data-testid=sheet]')).catch(() => {});
+      await page.evaluate(([k, n]) => brickTown.previewInside({ cat: 'friends', kind: k, size: k === 'bowling' ? 2 : 1, name: n }), [kind, name]);
+      await page.evaluate(sp => brickTown.goInside(sp), spot);
+      await page.focus('#scene');
+      await page.keyboard.press('Space');
+      await page.waitForTimeout(200);
+      const started = await page.evaluate(() => { const x = brickTown.mini(); if (x) brickTown.miniFreeze(true); return x ? x.kind : null; });
+      await armProbe();
+      await page.evaluate(plays[game]);
+      await page.mouse.dblclick(8, vp.height * 0.45);
+      const dt = await probeDt(), kept = await cardOpen(), still = await info();
+      await page.waitForTimeout(450);
+      await page.mouse.click(8, vp.height * 0.45);
+      await page.waitForTimeout(150);
+      res = { game, attempt, started, dt, valid: dt != null && dt < 300, kept, phase: still && still.phase, closed: !(await cardOpen()), mini: await info() };
+    }
+    e1.push(res);
+  }
+  L.check('E1 bowling, billiards and batting end cards: a double click right as the card opens (first click within 0.3 s) does not close it; a click beside it after 0.4 s does (and ends the game)',
+    e1.every(x => x.started && x.valid && x.kept && x.phase === 'done' && x.closed && x.mini === null), e1.map(x => ({ game: x.game, attempt: x.attempt, dt: x.dt, kept: x.kept, phase: x.phase, closed: x.closed, mini: !!x.mini })));
   allErr.push(...errors.filter(PE));
   await ctx.close();
 

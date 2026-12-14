@@ -75,6 +75,7 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   L.check('G5 game over after 5 frames → card shows total', m.phase === 'done' && m.frames.length === 5 && card.title === '這局打完了' && card.big === '5 格共 ' + m.total + ' 分' && m.total === m.cum[4] && card.body.includes('不會換磚頭'), { m: [m.phase, m.frames, m.total], card });
   await page.screenshot({ path: SHOT('b4_card') });
   texts.push(card.body);
+  await page.waitForTimeout(450);   // [12/15] 結算卡剛跳出來 0.4 秒內點不算（四種小遊戲都一樣）
   await page.click('[data-testid=mini-again]');
   await page.waitForTimeout(150);
   m = await info();
@@ -138,6 +139,7 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   const card8 = await page.evaluate(() => ({ title: document.querySelector('.sh-title').textContent, big: document.querySelector('[data-testid=mini-end-big]').textContent, sub: document.querySelector('[data-testid=mini-end-sub]').textContent }));
   L.check('G8 slightly early → 安打 pulled left; 10 pitches → card 這輪打完了 with hits', early.res === 'hit' && early.vx < 0 && m.phase === 'done' && m.log.length === 10 && card8.title === '這輪打完了' && card8.big === '10 球打出 ' + m.hits + ' 支安打' && card8.sub.includes('全壘打 ' + m.homers), { early, log: m.log, card8 });
   texts.push(card8.title + card8.big + card8.sub);
+  await page.waitForTimeout(450);   // [12/15] 結算卡剛跳出來 0.4 秒內點不算（四種小遊戲都一樣）
   await page.click('[data-testid=mini-back]');
   await page.waitForTimeout(150);
   const e8 = await page.evaluate(() => ({ mini: brickTown.mini(), inside: !!brickTown.inside(), hud: !!document.getElementById('mini-hud') }));
@@ -197,6 +199,7 @@ const BANNED = ['失敗', '斷了', '可惜', '扣分', '降級', '落後', '排
   texts.push(card16.title + card16.big + card16.sub);
   await page.screenshot({ path: SHOT('q2_card') });
   // G17 再一局 → 白球直接打進角袋 → 放回來；左右鍵會轉方向；主角站在球台外面
+  await page.waitForTimeout(450);   // [12/15] 結算卡剛跳出來 0.4 秒內點不算（四種小遊戲都一樣）
   await page.click('[data-testid=mini-again]');
   await page.waitForTimeout(100);
   await page.evaluate(() => brickTown.miniFreeze(true));
