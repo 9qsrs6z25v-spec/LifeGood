@@ -14,6 +14,7 @@
  8. [12/7] 改到的 .swift 宣告的型別／全域常數，同一個 target 裡別的檔案沒有同名的（private、fileprivate 不算）
  9. [12/7] 只在 iOS target 的檔案新增的行不准 import AppKit；只在 Mac target 的不准 import UIKit
 --pbx-files：這版有新增檔案，project.pbxproj 可以多「加檔案」那幾種行（PBXBuildFile、PBXFileReference、清單裡的一行），但不准刪別的行
+--pbx-remove：這版有拿掉檔案（12/14 加），project.pbxproj 可以少同樣那幾種行；拿掉的那幾個編號在專案檔裡要完全不見（不留半套）
 --new-keys 鍵1,鍵2：這版刻意新增的 life_*_vN／lifegood_*_vN 鍵（只存這台、不同步的也要寫出來；12/10 加）。放在 --allow 前面
 """
 import os
@@ -158,7 +159,8 @@ def main():
         sys.exit(2)
     base = args[0]
     pbx_files = '--pbx-files' in args
-    args = [a for a in args if a != '--pbx-files']
+    pbx_remove = '--pbx-remove' in args
+    args = [a for a in args if a not in ('--pbx-files', '--pbx-remove')]
     new_keys_ok = set()
     if '--new-keys' in args:
         i = args.index('--new-keys')
@@ -178,10 +180,20 @@ def main():
     odd = [l for l in pdiff if not re.match(r'^[+-]\s*(CURRENT_PROJECT_VERSION|MARKETING_VERSION) = [0-9.]+;$', l)]
     if pbx_files:
         odd = [l for l in odd if not (l.startswith('+') and any(re.match(p, l[1:]) for p in PBX_ADD))]
-        check('2 project.pbxproj: only version lines + added file lines (--pbx-files)', not odd, odd[:5])
+    removed_ids = set()
+    if pbx_remove:
+        gone = [l for l in odd if l.startswith('-') and any(re.match(p, l[1:]) for p in PBX_ADD)]
+        removed_ids = {re.match(r'^-\s*([0-9A-F]{16,24}) ', l).group(1) for l in gone}
+        odd = [l for l in odd if l not in gone]
+    if pbx_files or pbx_remove:
+        check('2 project.pbxproj: only version lines + added / removed file lines (--pbx-files / --pbx-remove)', not odd, odd[:5])
     else:
         check('2 project.pbxproj: only version lines changed', not odd, odd)
     pbx = open(f'{ROOT}/{PBX}', encoding='utf-8').read()
+    if pbx_remove:
+        # 拿掉的那幾行，行首的編號在新的專案檔裡一個都不能留（清單裡還指著、定義卻沒了＝Xcode 打不開）
+        left = sorted(i for i in removed_ids if i in pbx)
+        check('2 project.pbxproj: removed file ids are gone everywhere (--pbx-remove)', removed_ids and not left, (sorted(removed_ids), left))
     builds = set(re.findall(r'CURRENT_PROJECT_VERSION = (\d+);', pbx))
     versions = set(re.findall(r'MARKETING_VERSION = ([0-9.]+);', pbx))
     check('2 project.pbxproj: one build number, one version', len(builds) == 1 and len(versions) == 1, (builds, versions))
