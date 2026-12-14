@@ -14,7 +14,10 @@
  8. [12/7] 改到的 .swift 宣告的型別／全域常數，同一個 target 裡別的檔案沒有同名的（private、fileprivate 不算）
  9. [12/7] 只在 iOS target 的檔案新增的行不准 import AppKit；只在 Mac target 的不准 import UIKit
 --pbx-files：這版有新增檔案，project.pbxproj 可以多「加檔案」那幾種行（PBXBuildFile、PBXFileReference、清單裡的一行），但不准刪別的行
---pbx-remove：這版有拿掉檔案（12/14 加），project.pbxproj 可以少同樣那幾種行；拿掉的那幾個編號在專案檔裡要完全不見（不留半套）
+--pbx-remove 檔名@target,檔名@target：這版有拿掉檔案（12/14 加），project.pbxproj 可以少同樣那幾種行；
+   要寫明拿掉哪個 target 的哪個檔（例：PhoneTownPage.swift@LifeGood,BrickTown.html@LifeGood），拿掉的跟寫的要一模一樣（不會拿錯 target）；
+   拿掉的編號在專案檔裡要完全不見（不留半套）；拿掉檔案參照的，檔案本身也要刪掉
+另外不管有沒有旗標都會查：刪掉的檔案專案檔裡不能還留著；刪掉的 .swift 宣告的型別，同一個 target 別的檔案不能還在用；版本號那幾行不能少
 --new-keys 鍵1,鍵2：這版刻意新增的 life_*_vN／lifegood_*_vN 鍵（只存這台、不同步的也要寫出來；12/10 加）。放在 --allow 前面
 """
 import os
@@ -60,6 +63,8 @@ PBX_ADD = [
     r'^\t\t[0-9A-F]{16,24} /\* [^*]+ \*/ = \{isa = PBXFileReference; lastKnownFileType = (sourcecode\.swift|text\.html); path = [^;]+; sourceTree = "<group>"; \};$',
     r'^\t{4}[0-9A-F]{16,24} /\* [^*]+ \*/,$',
 ]
+# [12/14] 只有型別（刪掉的檔案用：全域的 let／var 名字常跟區域變數同名，會誤報）
+TYPE_DECL = r'^(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|open|final|indirect|nonisolated)\s+)*(?:struct|class|enum|protocol|actor|typealias)\s+([A-Za-z_]\w*)'
 # 檔案最外層（行首）宣告的型別、全域常數；private／fileprivate 只在自己的檔案裡，不算
 DECL = r'^(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|open|final|indirect|nonisolated)\s+)*(?:struct|class|enum|protocol|actor|typealias|let|var)\s+([A-Za-z_]\w*)'
 
@@ -152,6 +157,24 @@ def pbx_targets(pbx):
     return out
 
 
+def pbx_build_owner(pbx):
+    """build file 編號 → target 名稱（它在哪個 target 的哪個 build phase 裡）"""
+    phase_files = {}
+    for m in re.finditer(r'\t\t([0-9A-F]+) /\* [^*]+ \*/ = \{\n\t\t\tisa = PBX\w+BuildPhase;.*?files = \((.*?)\);', pbx, flags=re.S):
+        phase_files[m.group(1)] = re.findall(r'([0-9A-F]{16,24}) /\*', m.group(2))
+    out = {}
+    for m in re.finditer(r'\t\t[0-9A-F]+ /\* [^*]+ \*/ = \{\n\t\t\tisa = PBXNativeTarget;(.*?)\n\t\t\};', pbx, flags=re.S):
+        body = m.group(1)
+        nm = re.search(r'\n\t\t\tname = "?([^";]+)"?;', body)
+        bp = re.search(r'buildPhases = \((.*?)\);', body, flags=re.S)
+        if not nm or not bp:
+            continue
+        for pid in re.findall(r'([0-9A-F]{16,24}) /\*', bp.group(1)):
+            for fid in phase_files.get(pid, []):
+                out[fid] = nm.group(1)
+    return out
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -159,8 +182,14 @@ def main():
         sys.exit(2)
     base = args[0]
     pbx_files = '--pbx-files' in args
-    pbx_remove = '--pbx-remove' in args
-    args = [a for a in args if a not in ('--pbx-files', '--pbx-remove')]
+    args = [a for a in args if a != '--pbx-files']
+    pbx_remove, remove_want = False, set()
+    if '--pbx-remove' in args:
+        i = args.index('--pbx-remove')
+        vals = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith('--') else ''
+        pbx_remove = True
+        remove_want = {v.strip() for v in vals.split(',') if v.strip()}
+        args = args[:i] + args[i + (2 if vals else 1):]
     new_keys_ok = set()
     if '--new-keys' in args:
         i = args.index('--new-keys')
@@ -180,7 +209,7 @@ def main():
     odd = [l for l in pdiff if not re.match(r'^[+-]\s*(CURRENT_PROJECT_VERSION|MARKETING_VERSION) = [0-9.]+;$', l)]
     if pbx_files:
         odd = [l for l in odd if not (l.startswith('+') and any(re.match(p, l[1:]) for p in PBX_ADD))]
-    removed_ids = set()
+    removed_ids, gone = set(), []
     if pbx_remove:
         gone = [l for l in odd if l.startswith('-') and any(re.match(p, l[1:]) for p in PBX_ADD)]
         removed_ids = {re.match(r'^-\s*([0-9A-F]{16,24}) ', l).group(1) for l in gone}
@@ -190,10 +219,38 @@ def main():
     else:
         check('2 project.pbxproj: only version lines changed', not odd, odd)
     pbx = open(f'{ROOT}/{PBX}', encoding='utf-8').read()
+    pbx_base = git('show', f'{base}:{PBX}')
+    deleted = [f for f in git('diff', '--name-only', '--diff-filter=D', base).splitlines() if f]
+    on_disk = set()
+    for dp, dn, fn in os.walk(ROOT):
+        dn[:] = [d for d in dn if d not in ('.git', 'node_modules', 'build', 'DerivedData')]
+        on_disk |= set(fn)
     if pbx_remove:
         # 拿掉的那幾行，行首的編號在新的專案檔裡一個都不能留（清單裡還指著、定義卻沒了＝Xcode 打不開）
         left = sorted(i for i in removed_ids if i in pbx)
         check('2 project.pbxproj: removed file ids are gone everywhere (--pbx-remove)', removed_ids and not left, (sorted(removed_ids), left))
+        # 拿掉的是哪個 target 的哪個檔：跟 --pbx-remove 後面寫的要一模一樣（12/14 審查：Mac 跟 iPhone 那兩行只差編號，拿錯也會過）
+        owner = pbx_build_owner(pbx_base)
+        got = set()
+        for l in gone:
+            m = re.match(r'^-\s*([0-9A-F]{16,24}) /\* (.+?) in (?:Sources|Resources) \*/ = \{isa = PBXBuildFile;', l)
+            if m:
+                got.add(f'{m.group(2)}@{owner.get(m.group(1), "?")}')
+        print('INFO removed from project: ' + (', '.join(sorted(got)) or '(none)'))
+        check('2 project.pbxproj: removed build files are exactly the --pbx-remove list (name@target)', bool(remove_want) and got == remove_want,
+              {'listed but not removed': sorted(remove_want - got), 'removed but not listed': sorted(got - remove_want)})
+        # 拿掉檔案參照的：那個檔案這一版也要刪掉（還在、還有人用卻從專案拿掉＝編不過）
+        del_names = {os.path.basename(f) for f in deleted}
+        refs = [re.search(r'path = "?([^";]+)"?;', l).group(1) for l in gone if 'isa = PBXFileReference;' in l]
+        kept = [r for r in refs if os.path.basename(r) not in del_names]
+        check('2 project.pbxproj: every removed file reference was also deleted from disk (--pbx-remove)', not kept, kept)
+    # 刪掉的檔案（不管有沒有旗標）：專案檔裡不能還留著（Sources 還列著＝Build input file cannot be found；檔案參照還在＝導覽列紅字）
+    stale = [f for f in deleted if os.path.basename(f) not in on_disk and
+             re.search(r'isa = PBXFileReference;[^}]*path = "?' + re.escape(os.path.basename(f)) + r'"?;', pbx)]
+    check('2 project.pbxproj: deleted files are not still in the project', not stale, stale)
+    # 版本號那幾行：數量跟上一版一樣（少一行＝Release／Archive 沒有 build 號）
+    vcount = lambda t: (t.count('CURRENT_PROJECT_VERSION = '), t.count('MARKETING_VERSION = '))
+    check('2 project.pbxproj: same number of version lines as the last release', vcount(pbx) == vcount(pbx_base), (vcount(pbx_base), '→', vcount(pbx)))
     builds = set(re.findall(r'CURRENT_PROJECT_VERSION = (\d+);', pbx))
     versions = set(re.findall(r'MARKETING_VERSION = ([0-9.]+);', pbx))
     check('2 project.pbxproj: one build number, one version', len(builds) == 1 and len(versions) == 1, (builds, versions))
@@ -326,6 +383,26 @@ def main():
                     if same:
                         dups.append((t, f, os.path.relpath(path, ROOT), sorted(same)[:3]))
     check('8 changed .swift files: no type / global declared twice in one target', not dups, dups[:5])
+    # 8b [12/14] 刪掉的 .swift 宣告的型別：同一個 target 剩下的檔案不能還在用（這裡沒有編譯器，用了就是編不過）
+    base_targets = pbx_targets(pbx_base)
+    strip_comments = lambda src: re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', src, flags=re.S))
+    still = []
+    for f in deleted:
+        if not f.endswith('.swift'):
+            continue
+        names = set(re.findall(TYPE_DECL, git('show', f'{base}:{f}'), flags=re.M))
+        if not names:
+            continue
+        pat = re.compile(r'\b(' + '|'.join(sorted(map(re.escape, names))) + r')\b')
+        for t, files in base_targets.items():
+            if os.path.basename(f) not in files:
+                continue
+            for other in targets.get(t, set()):
+                for path in where.get(other, []):
+                    hit = pat.search(strip_comments(open(path, encoding='utf-8').read()))
+                    if hit:
+                        still.append((t, os.path.relpath(path, ROOT), hit.group(1)))
+    check('8b deleted .swift files: their types are not used any more in the same target', not still, still[:5])
     ios_only = {n for n in targets.get('LifeGood', set()) if n not in targets.get('LifeGoodMac', set())}
     mac_only = {n for n in targets.get('LifeGoodMac', set()) if n not in targets.get('LifeGood', set())}
     plat = [(f, l.strip()) for f, l in added if f.endswith('.swift') and (
