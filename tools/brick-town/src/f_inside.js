@@ -348,6 +348,30 @@ function makeInThemes() { return {
       ib(P, hw - 0.3, 0, -hd + 1.0, 0.5, 1.1, 1.2, TL.metal, 0x3B6EA8, true);
       for (let k = 0; k < 3; k++) ib(P, hw - 0.56, 0.2 + k * 0.3, -hd + 1.0, 0.02, 0.04, 1.0, TL.white, 0xDDE3EA);
       for (const dz of [0, 0.7]) ib(P, -hw + 0.45, 0, -hd + 0.5 + dz, 0.6, 0.9, 0.6, TL.paint, 0x3B6EA8, true);
+      // [12/15] 補擺設：北牆、店名招牌左邊的工具板（面向鏡頭：扳手、槌子、起子、捲尺）；每台升降機前面兩個三角錐；櫃台右邊的工具推車
+      const pgx = -2.4;
+      ibw(P, 'N', pgx, 1.2, -hd + 0.05, 1.2, 0.9, 0.04, TL.plank, 0xC8A87A);
+      // 扳手三支（深灰、上面開口）、槌子、起子兩支、黃色捲尺（中間深色）
+      for (const [ox, oy, w, h, c] of [[-0.42, 1.5, 0.05, 0.4, 0x5D6D7E], [-0.3, 1.55, 0.05, 0.31, 0x5D6D7E], [-0.18, 1.6, 0.04, 0.24, 0x5D6D7E],
+        [0.02, 1.42, 0.04, 0.38, 0xB07A4A], [0.02, 1.8, 0.18, 0.07, 0x5D6D7E], [0.22, 1.45, 0.04, 0.22, 0x8A8F99], [0.22, 1.67, 0.06, 0.14, 0x3B82C4],
+        [0.36, 1.45, 0.04, 0.22, 0x8A8F99], [0.36, 1.67, 0.06, 0.14, 0xFFD166], [0.12, 1.28, 0.16, 0.12, 0xFFD166]]) ibw(P, 'N', pgx + ox, oy, -hd + 0.08, w, h, 0.02, TL.metal, c);
+      for (const [ox, top] of [[-0.42, 1.9], [-0.3, 1.86], [-0.18, 1.84]]) for (const s of [-1, 1]) ibw(P, 'N', pgx + ox + s * 0.035, top, -hd + 0.08, 0.035, 0.06, 0.02, TL.metal, 0x5D6D7E);
+      ibw(P, 'N', pgx + 0.12, 1.31, -hd + 0.0925, 0.06, 0.06, 0.005, TL.metal, 0x2B2B35);
+      for (const cx of R.size >= 2 ? [-x, x] : [-x]) for (const sx of [-1, 1]) {
+        const ox = cx + sx * 0.6, oz = 1.35;
+        ib(P, ox, 0, oz, 0.3, 0.04, 0.3, TL.paint, 0x2B2B35, true);
+        ib(P, ox, 0.04, oz, 0.2, 0.16, 0.2, TL.paint, 0xF28C28);
+        ib(P, ox, 0.2, oz, 0.15, 0.1, 0.15, TL.white, 0xFFFFFF);
+        ib(P, ox, 0.3, oz, 0.11, 0.14, 0.11, TL.paint, 0xF28C28);
+      }
+      // 推車離北牆 0.55 m（再往前會在後面圍出一條走不到、或剛好 0.75 m 的窄巷）；車身本身就是實心的（碰撞跟看到的同一塊）
+      const ctx2 = 2.15, ctz = -hd + 0.8;
+      for (const [wx, wz] of [[-0.28, -0.18], [0.28, -0.18], [-0.28, 0.18], [0.28, 0.18]]) ib(P, ctx2 + wx, 0, ctz + wz, 0.08, 0.1, 0.08, TL.paint, 0x2B2B35);
+      ib(P, ctx2, 0.1, ctz, 0.7, 0.6, 0.5, TL.metal, 0x3B6EA8, true);
+      for (let k = 0; k < 3; k++) ib(P, ctx2, 0.2 + k * 0.17, ctz + 0.255, 0.6, 0.02, 0.01, TL.white, 0xDDE3EA);
+      ib(P, ctx2 - 0.15, 0.7, ctz, 0.3, 0.04, 0.06, TL.metal, 0x8A8F99);
+      ib(P, ctx2 + 0.18, 0.7, ctz + 0.05, 0.16, 0.06, 0.16, TL.paint, 0xFFD166);
+      P.feats.add('garageProps');
       P.feats.add('carLift');
     } },
   stock: { floor: TL.slab, floorC: 0xE4EFE8, wallC: 0xF4FAF6, accent: 0x2FA36B, sign: '#2FA36B', counterC: 0xFFFFFF,
@@ -432,6 +456,35 @@ function makeInThemes() { return {
       if (R.size >= 2) { ib(P, 1.9, 0, 0.6, 1.4, 0.25, 1.1, TL.stone, 0xBFC6C9, true); ib(P, 1.9, 0.2, 0.6, 1.2, 0.06, 0.9, TL.water, 0x7EC8E3); }
       if (R.size >= 3) inPlant(P, -1.9, 1.2, true);
       ib(P, 1.6, 0, -hd + 1.0, 0.3, 0.3, 0.2, TL.metal, 0x7BC8A4); ib(P, 1.82, 0.22, -hd + 1.0, 0.18, 0.05, 0.05, TL.metal, 0x7BC8A4);
+      // [12/15] 補擺設（實心的跟旁邊的東西留 ≥ 0.75 m 或 ≤ 0.55 m 的縫，主角 0.70 m 寬才不會卡；有字的牌子面向鏡頭）
+      // 門口左邊的花桶架（貼南牆、實心）：木頭底座＋三個鐵桶，每桶一把花：桶口一圈葉子、短莖、三朵比桶子小的花（高低錯開，從上面看才像一把花、不像蓋子）
+      const bkx = -1.7, bkz = hd - 0.45;
+      ib(P, bkx, 0, bkz, 1.0, 0.25, 0.5, TL.plank, 0xB07A4A, true);
+      for (let k = 0; k < 3; k++) {
+        const bx = bkx - 0.32 + k * 0.32, c = flowers[(k * 2 + 1) % flowers.length];
+        ib(P, bx, 0.25, bkz, 0.22, 0.26, 0.22, TL.metal, 0xA9B0B8);
+        ib(P, bx, 0.51, bkz, 0.18, 0.05, 0.18, TL.leaf, 0x4FA35B);
+        ib(P, bx, 0.56, bkz, 0.04, 0.12, 0.04, TL.leaf, 0x3E8E4E);
+        for (const [dx, dz, y, sz] of [[-0.05, -0.035, 0.66, 0.1], [0.055, 0.025, 0.7, 0.1], [0, 0.065, 0.6, 0.09]]) ib(P, bx + dx, y, bkz + dz, sz, sz, sz, TL.paint, c);
+      }
+      // 門口右邊的包花檯（貼南牆、實心）：後面一卷牛皮紙、一束包好的花、一捲緞帶
+      const wkx = 1.6, wkz = hd - 0.45;
+      inTable(P, wkx, wkz, 1.0, 0.6, 0x8A6A45, 0.72);
+      ib(P, wkx, 0.8, wkz + 0.2, 0.86, 0.12, 0.12, TL.paint, 0xD9B98C);
+      ib(P, wkx - 0.2, 0.8, wkz - 0.06, 0.16, 0.1, 0.3, TL.paint, 0xD9B98C);
+      ib(P, wkx - 0.2, 0.9, wkz - 0.06, 0.2, 0.1, 0.1, TL.paint, 0x9B6BFF);
+      ib(P, wkx + 0.28, 0.8, wkz - 0.1, 0.1, 0.06, 0.1, TL.paint, 0x6FA8DC);
+      // 北牆、店名招牌左邊的小黑板（面向鏡頭）
+      P.signs.push({ side: 'N', text: '當季花束', bg: '#2F3B33', w: 1.3, h: 0.5, x: -2.4, y: 2.0, z: -hd + 0.04, ry: 0, role: 'board' });   // 1.3 寬：窄視窗字才看得清楚
+      // 兩邊花架上面各吊兩盆（鐵桿從天花板下來、花盆、上面一叢葉子、垂下來三條藤；比人高，不擋路）
+      for (const sx of [-1, 1]) for (const hz of [-0.3 - len / 4, -0.3 + len / 4]) {
+        const hx = sx * (hw - 0.5), hy = 2.1;
+        ib(P, hx, hy + 0.3, hz, 0.03, IN.H - hy - 0.3, 0.03, TL.metal, 0x4A4F5A);   // 桿子從葉子裡面開始（底面不跟葉子底面同一個高度）
+        ib(P, hx, hy, hz, 0.3, 0.25, 0.3, TL.crate, 0xB07A4A);
+        ib(P, hx, hy + 0.25, hz, 0.36, 0.1, 0.36, TL.leaf, 0x4FA35B);
+        for (const [ox, oz, ln] of [[-0.17, 0.05, 0.42], [0.17, -0.04, 0.3], [0.02, 0.17, 0.36]]) ib(P, hx + ox, hy + 0.2 - ln, hz + oz, 0.05, ln, 0.05, TL.leaf, 0x3E8E4E);
+      }
+      P.feats.add('flowerProps');
       P.feats.add('flowerShelves');
     } },
   entertainment: { floor: TL.paint, floorC: 0xE9DDF7, wallC: 0xF1EAFB, accent: 0x7E57C2, sign: '#7E57C2', counterC: 0x7E57C2,

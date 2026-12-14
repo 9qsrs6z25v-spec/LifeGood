@@ -6,7 +6,13 @@ const DIR = __dirname;
 const MAC = !!process.env.MAC;
 const PAGE = MAC ? path.join(DIR, 'mac_out', 'BrickTown.html') : path.join(DIR, 'town.html');
 const THREE_JS = path.join(DIR, 'node/node_modules/three/build/three.min.js');
+// [12/15] 頁面比 src/ 裡最新的檔還舊＝忘了重組（電腦版的檔現在是唯一出貨的，跑到舊的會以為新程式有問題、或把舊的放進 App）
+function checkFresh() {
+  const newest = Math.max(...fs.readdirSync(path.join(DIR, 'src')).map(f => fs.statSync(path.join(DIR, 'src', f)).mtimeMs));
+  if (fs.statSync(PAGE).mtimeMs + 1 < newest) throw new Error((MAC ? 'mac_out/BrickTown.html' : 'town.html') + ' is older than src/: run ' + (MAC ? 'python3 build_mac.py' : 'bash build.sh') + ' first');
+}
 function writeHarness() {
+  checkFresh();
   fs.writeFileSync(path.join(DIR, 'harness.html'), MAC ? fs.readFileSync(PAGE, 'utf8')
     : '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">' + fs.readFileSync(PAGE, 'utf8'));
 }

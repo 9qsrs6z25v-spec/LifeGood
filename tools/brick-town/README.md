@@ -27,6 +27,8 @@ node test/test_sound.js         # 小遊戲音效：預設關、每一種聲音�
 node test/test_ktv.js           # KTV 選歌：六首原創短曲、上下鍵／數字鍵／點一下、再唱一首停在下一首、伴奏、手機版面
 node test/test_target.js        # 撞球目標球的黃點（方向、長短、碰到別顆球或邊框就停、洞口那一點）、球碰球照剛好碰到那一刻算、打擊時手機提示變淡
 node test/test_cheer.js         # 撞球「白球可能會進洞」的提醒（直接進、邊框線再過去一點、碰邊框反彈一次再擦進去）、KTV 唱完的煙火（點一下跳過、面板變淡、不碰天花板、減少動態效果）
+node test/test_queue.js         # 叫號（稅務、醫療、理財小站）、店裡補的擺設：走路檢查（walkStats：走得到、不多繞、沒有圍起來的角落、沒有 0.55～0.75 m 的縫）、看得到的小東西、牌子真的看得到
+# test_lib.js：頁面比 src/ 舊就直接報錯——改了原始碼要先 bash build.sh（網頁）、python3 build_mac.py（電腦版），再跑測試
 node test/test_zfight.js        # 重疊閃爍檢查（店裡 17 種 × 3 種大小、小鎮每一種店 1～3 級）；修的時候用 test/zfight_report.js 看分類
 ```
 

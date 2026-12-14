@@ -13,6 +13,9 @@ struct ChangelogEntry: Identifiable {
 /// 慣例：**每次改版在最上面新增一筆**（新到舊）。
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "25.689", build: 1442, date: "2026/12/15", notes: [
+            "【新增】**電腦版的磚頭小鎮：花店和修車廠多了擺設**：花店門口有花桶架和包花檯，牆上掛「當季花束」小黑板，花架上方吊了盆栽；修車廠的升降機前面放了三角錐，還有工具板和工具推車。",
+        ]),
         ChangelogEntry(version: "25.688", build: 1441, date: "2026/12/15", notes: [
             "【調整】**電腦版的磚頭小鎮：保齡球、撞球、打擊練習的結算卡也防連點**：剛跳出來 0.4 秒內點畫面不算，最後一球還在連點時不會一下子把結算卡關掉或點到〔再一局〕（唱歌本來就有）。",
         ]),
