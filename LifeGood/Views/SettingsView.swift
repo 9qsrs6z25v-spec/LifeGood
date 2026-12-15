@@ -3187,6 +3187,18 @@ struct AdvancedSettingsView: View {
             } header: {
                 Text("部屬評分")
             }
+            // [v25.691] 機台詳情時間軸＋選單的項目（EquipmentLogViews.swift）。要退回這一件：刪這一個 Section
+            Section {
+                NavigationLink {
+                    EquipmentLogKindsView()
+                } label: {
+                    advancedRow(icon: "slider.horizontal.3", color: .teal,
+                                title: "機台時間軸項目",
+                                note: "機台詳情＋選單：新增、刪除項目，換圖案和顏色")
+                }
+            } header: {
+                Text("機台")
+            }
             Section {
                 NavigationLink {
                     InstSnapshotSettingsView()

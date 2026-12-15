@@ -87,6 +87,10 @@ class LifeStore: ObservableObject {
     @Published var equipmentPool: [ManagedEquipment] = [] { didSet { OrgMoveIndex.setEquipmentOwners(equipmentPool); if !isLoading { save() } } }
     /// [v25.643] 機台停用（EquipmentStatus，檔尾；鍵 life_equipment_status_v1）。要退回：刪這個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料、createTasksForNewAlarms 裡標 [v25.643] 的那幾行，以及檔尾那一段
     @Published var equipmentStatus: [EquipmentStatus] = [] { didSet { if !isLoading { save() } } }
+    /// [v25.691] 機台時間軸的自訂紀錄（Change 等；EquipmentLogs.swift，鍵 life_equipment_logs_v1）與項目設定（鍵 life_equipment_log_kinds_v1）。
+    /// 要退回：刪這兩個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料、deleteEquipment 裡標 [v25.691] 的那幾行
+    @Published var equipmentLogs: [EquipmentLog] = [] { didSet { if !isLoading { save() } } }
+    @Published var equipmentLogKinds: [EquipmentLogKind] = [] { didSet { if !isLoading { save() } } }
 
     /// [v25.553] 只放記憶體的遞增數字：workouts、workoutPrefs、healthProfile 一改就加一（不存檔、不發通知；
     /// 那三個本身是 @Published，畫面會重畫，重畫時讀到新的數字，.task(id:) 才重算一次）
@@ -133,6 +137,8 @@ class LifeStore: ObservableObject {
         "life_org_reorgs_v1",
         // [v25.643] 機台停用（EquipmentStatus.syncKey）
         EquipmentStatus.syncKey,
+        // [v25.691] 機台時間軸的自訂紀錄、項目設定（EquipmentLog.syncKey、EquipmentLogKind.syncKey）
+        EquipmentLog.syncKey, EquipmentLogKind.syncKey,
         // [v25.599] 職能雷達 v1a-1：職能項目設定、評分（CompetencySetupBook.syncKey、CompetencyRatingBook.syncKey）
         "life_competency_setup_v1", "life_competency_ratings_v1"
     ]
@@ -244,6 +250,11 @@ class LifeStore: ObservableObject {
         // [v25.643] 機台停用：照 id＋updatedAt 各取後改的（兩台各停用各的，兩筆都要留得住）
         let equipStatusKeyTouched = (note.userInfo?["keys"] as? [String])?.contains(EquipmentStatus.syncKey) ?? false
         let equipStatusBefore = equipmentStatus
+        // [v25.691] 機台時間軸的自訂紀錄、項目設定：照 id＋updatedAt 各取後改的（兩台各記各的，兩筆都要留得住；刪掉的墓碑比舊的那份新就贏）
+        let equipLogsKeyTouched = (note.userInfo?["keys"] as? [String])?.contains(EquipmentLog.syncKey) ?? false
+        let equipLogsBefore = equipmentLogs
+        let equipKindsKeyTouched = (note.userInfo?["keys"] as? [String])?.contains(EquipmentLogKind.syncKey) ?? false
+        let equipKindsBefore = equipmentLogKinds
         // [v25.593 轉組織 v2 驗證] 拉下來之後「誰是已轉出」變了（另一台套用、復原、回到我的部屬）就照在職的重排會議通知：
         // load()／合併都在 isLoading 裡，orgMoves 的 didSet 不會排（brief §1-11「iCloud 合併」那一條原本走不到）。
         // 要退回這一件：刪這一行與檔尾那個 if
@@ -326,6 +337,23 @@ class LifeStore: ObservableObject {
         let didGrades = autoRelinkMissingGradeTitles()   // [v25.594] 別台加回刪掉的職等：這台也接回去
         if didBackfill || didRepair || didMigrateEq || didSerial || didVault || didTransfers || didHandoffs || didMoves || didReorgs || didCompetency || didGrades { save() }
         if didEquipStatus { save() }   // [v25.643]（上一行不改：LifeStore 只准加行；兩個都成立時多存一次無害）
+        // [v25.691] 機台時間軸的自訂紀錄、項目設定：雲端那份併上本機剛才那份；合出來不一樣（本機有它沒有的）就存回去、推上去
+        var didEquipLogs = false
+        if equipLogsKeyTouched {
+            let merged = EquipmentLog.merged(equipmentLogs, equipLogsBefore)
+            if merged != equipmentLogs {
+                equipmentLogs = merged
+                didEquipLogs = true
+            }
+        }
+        if equipKindsKeyTouched {
+            let merged = EquipmentLogKind.merged(equipmentLogKinds, equipKindsBefore)
+            if merged != equipmentLogKinds {
+                equipmentLogKinds = merged
+                didEquipLogs = true
+            }
+        }
+        if didEquipLogs { save() }   // [v25.691]
         // [v25.593 轉組織 v2 驗證] 已轉出的人變了：會議通知照在職的重排（rebuildAll 裡再濾一次；通知字一個都沒加）
         if OrgMoveIndex.archived != archivedBefore { rebuildMeetingReminders() }
         // [v25.454] 比對拉取前後的旅遊規劃，把別台裝置新增的行程／景點／攜帶物品／
@@ -4639,6 +4667,8 @@ class LifeStore: ObservableObject {
                 subordinates[i].meetings[j].linkedEquipmentIds.removeAll { $0 == id }
             }
         }
+        // [v25.691] 這台的 Change 等自訂紀錄一起改成墓碑（另一台同步過來不會長回來；上面 isLoading 包著，最後存一次）
+        markEquipmentLogsDeleted(equipmentId: id)
     }
 
     // MARK: - [v25.384] 機台上下游
@@ -8934,6 +8964,7 @@ class LifeStore: ObservableObject {
             orgReorgs: orgReorgs,   // [v25.598] 轉組織 v5
             competencySetup: competencySetup,       // [v25.599] 職能雷達 v1a-1
             equipmentStatus: equipmentStatus,      // [v25.643] 機台停用
+            equipmentLogs: equipmentLogs, equipmentLogKinds: equipmentLogKinds,   // [v25.691] 機台時間軸的自訂紀錄、項目設定
             competencyRatings: competencyRatings    // [v25.599] 職能雷達 v1a-1
         )
         saveQueue.async {
@@ -8973,6 +9004,11 @@ class LifeStore: ObservableObject {
             // [v25.643] 機台停用：空的、而且這台從來沒有這個鍵就不寫——剛升級、還沒拉到別台的停用時，不推一個空陣列上去
             if !snap.equipmentStatus.isEmpty || ud.object(forKey: EquipmentStatus.syncKey) != nil,
                let d = try? encoder.encode(snap.equipmentStatus) { ud.set(d, forKey: EquipmentStatus.syncKey) }
+            // [v25.691] 機台時間軸的自訂紀錄、項目設定：同上，空的、而且這台從來沒有這個鍵就不寫
+            if !snap.equipmentLogs.isEmpty || ud.object(forKey: EquipmentLog.syncKey) != nil,
+               let d = try? encoder.encode(snap.equipmentLogs) { ud.set(d, forKey: EquipmentLog.syncKey) }
+            if !snap.equipmentLogKinds.isEmpty || ud.object(forKey: EquipmentLogKind.syncKey) != nil,
+               let d = try? encoder.encode(snap.equipmentLogKinds) { ud.set(d, forKey: EquipmentLogKind.syncKey) }
             CloudSyncManager.shared.pushAll()
         }
     }
@@ -9071,6 +9107,13 @@ class LifeStore: ObservableObject {
         if let es = lossyDecodeArray([EquipmentStatus].self, key: EquipmentStatus.syncKey, decoder: decoder) {
             equipmentStatus = es
         }
+        // [v25.691] 機台時間軸的自訂紀錄、項目設定（逐筆容錯：壞一筆只丟那筆）
+        if let el = lossyDecodeArray([EquipmentLog].self, key: EquipmentLog.syncKey, decoder: decoder) {
+            equipmentLogs = el
+        }
+        if let ek = lossyDecodeArray([EquipmentLogKind].self, key: EquipmentLogKind.syncKey, decoder: decoder) {
+            equipmentLogKinds = ek
+        }
         // [v25.669] 讀進來的就是存著的那份：之後整份變成 0 筆的存檔照這個數字擋
         persistedItemCount = majorItemCount
     }
@@ -9164,6 +9207,8 @@ class LifeStore: ObservableObject {
         competencySetup = CompetencySetupBook()     // [v25.599] 職能雷達 v1a-1
         competencyRatings = CompetencyRatingBook()  // [v25.599] 職能雷達 v1a-1
         equipmentStatus = []   // [v25.643] 機台停用
+        equipmentLogs = []        // [v25.691] 機台時間軸的自訂紀錄
+        equipmentLogKinds = []    // [v25.691] 機台時間軸的項目設定
         OrgMoveReminderLater.clearAll()  // [v25.596] 轉組織 v3：自動套用時沒動的提醒事項（只在這台）
         FriendSuggestMemory.clearAll()  // [v25.636] 朋友頁建議卡「不要再提」的名字（只在這台）
         companySites.removeAll()

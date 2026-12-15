@@ -159,6 +159,9 @@ struct UnifiedExport: Codable {
         var orgReorgs: OrgReorgBook?
         /// [v25.643] 機台停用（EquipmentStatus）。舊備份沒有，所以是 Optional；跟機台池一起走（完整備份、「職涯」）
         var equipmentStatus: [EquipmentStatus]?
+        /// [v25.691] 機台時間軸的自訂紀錄（Change 等）、項目設定。舊備份沒有，所以是 Optional；跟機台池一起走（完整備份、「職涯」）
+        var equipmentLogs: [EquipmentLog]?
+        var equipmentLogKinds: [EquipmentLogKind]?
         /// [v25.599] 職能雷達 v1a-1：職能項目設定、評分（CompetencySetupBook、CompetencyRatingBook）。舊備份沒有，所以是 Optional；
         /// 跟部屬一起走（完整備份、「職涯」）
         var competencySetup: CompetencySetupBook?
@@ -253,6 +256,9 @@ struct UnifiedExport: Codable {
                 orgReorgs: scope.carriesCareer ? life.orgReorgs : nil,
                 // [v25.643] 機台停用跟機台池一起走（完整備份、「職涯」）
                 equipmentStatus: scope.carriesCareer ? life.equipmentStatus : nil,
+                // [v25.691] 機台時間軸的自訂紀錄、項目設定跟機台池一起走（完整備份、「職涯」）
+                equipmentLogs: scope.carriesCareer ? life.equipmentLogs : nil,
+                equipmentLogKinds: scope.carriesCareer ? life.equipmentLogKinds : nil,
                 // [v25.599] 職能雷達 v1a-1：職能項目設定、評分跟部屬一起走（完整備份、「職涯」）
                 competencySetup: scope.carriesCareer ? life.competencySetup : nil,
                 competencyRatings: scope.carriesCareer ? life.competencyRatings : nil
@@ -1082,6 +1088,8 @@ enum UnifiedImporter {
                     if let people = payload.life.orgPeople { life.orgPeople = people }
                     if let pool = payload.life.equipmentPool { life.equipmentPool = pool }
                     if let es = payload.life.equipmentStatus { life.equipmentStatus = es }   // [v25.643] 舊備份沒有（nil）就不動本機的
+                    if let el = payload.life.equipmentLogs { life.equipmentLogs = el }       // [v25.691] 同上
+                    if let ek = payload.life.equipmentLogKinds { life.equipmentLogKinds = ek }   // [v25.691] 同上
                     // 舊格式備份的機台在各部屬身上——覆蓋匯入後立刻搬進機台池
                     life.migrateLegacyEquipmentsToPool()
                 }
@@ -1379,6 +1387,15 @@ enum UnifiedImporter {
                 if let es = payload.life.equipmentStatus {
                     let merged = EquipmentStatus.merged(life.equipmentStatus, es)
                     if merged != life.equipmentStatus { life.equipmentStatus = merged }
+                }
+                // [v25.691] 機台時間軸的自訂紀錄、項目設定：照 id＋updatedAt 合併（同 iCloud；刪掉的墓碑比舊的那份新就贏）
+                if let el = payload.life.equipmentLogs {
+                    let merged = EquipmentLog.merged(life.equipmentLogs, el)
+                    if merged != life.equipmentLogs { life.equipmentLogs = merged }
+                }
+                if let ek = payload.life.equipmentLogKinds {
+                    let merged = EquipmentLogKind.merged(life.equipmentLogKinds, ek)
+                    if merged != life.equipmentLogKinds { life.equipmentLogKinds = merged }
                 }
                 // 舊格式備份的機台上面 appendNewByID 進了部屬的 equipments——搬進機台池
                 life.migrateLegacyEquipmentsToPool()

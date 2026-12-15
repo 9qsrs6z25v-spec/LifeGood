@@ -1261,7 +1261,8 @@ struct DepartmentDetailView: View {
         }
         let all = sortedDept.filter { !retiredIds.contains($0.id) }
         let equipments = all.filter(passes)
-        let retiredShown = inDept.filter { retiredIds.contains($0.id) && passes($0) }
+        // [v25.691] 「已停用（N 台）」摺疊裡面也照選的方式排（以前一律照名稱）
+        let retiredShown = sortedDept.filter { retiredIds.contains($0.id) && passes($0) }
         let emptyText = all.isEmpty
             ? (retiredShown.isEmpty ? "尚無設備，按右側 + 新增機台" : "使用中的機台都沒了，停用的在下面")
             : "沒有符合篩選的機台"
@@ -1462,15 +1463,13 @@ struct DepartmentDetailView: View {
         // placed 同時擋住環，也擋住「同一台是兩台的下游」時被列兩次。
         var stack: [(eq: ManagedEquipment, depth: Int)] =
             equipmentRoots(equipments, within: ids).reversed().map { ($0, 0) }
-        // [v25.651] 名稱以外的排法：下游那一層也照清單的順序（名稱＝照原本接上的順序）
+        // [v25.651] 下游那一層也照清單的順序
+        // [v25.691] 照名稱排的時候也一樣（以前照原本接上的先後，展開「下游機台 N 台」看起來沒照名稱排）
         let rank: [UUID: Int] = Dictionary(equipments.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let sortChildren = (DeptEquipmentSort(rawValue: eqSortRaw) ?? .name) != .name
         while let node = stack.popLast() {
             guard placed.insert(node.eq.id).inserted else { continue }
             var children = node.eq.downstreamIds.compactMap { byId[$0] }
-            if sortChildren {
-                children.sort { a, b in (rank[a.id] ?? Int.max) < (rank[b.id] ?? Int.max) }
-            }
+            children.sort { a, b in (rank[a.id] ?? Int.max) < (rank[b.id] ?? Int.max) }
             out.append(EquipmentTreeRow(equipment: node.eq, depth: node.depth,
                                         childCount: children.count))
             guard expandedEquipment.contains(node.eq.id) else { continue }

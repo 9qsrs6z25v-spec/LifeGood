@@ -19,6 +19,10 @@
    拿掉的編號在專案檔裡要完全不見（不留半套）；拿掉檔案參照的，檔案本身也要刪掉
 另外不管有沒有旗標都會查：刪掉的檔案專案檔裡不能還留著；刪掉的 .swift 宣告的型別，同一個 target 別的檔案不能還在用；版本號那幾行不能少
 --new-keys 鍵1,鍵2：這版刻意新增的 life_*_vN／lifegood_*_vN 鍵（只存這台、不同步的也要寫出來；12/10 加）。放在 --allow 前面
+--new-sync-keys 鍵1,鍵2：這版刻意新增、要跟 iCloud 同步的 life_*_vN／lifegood_*_vN 鍵（12/15 加）。放在 --allow 前面。每一個都要：
+   在 CloudSyncManager 的 syncKeys 裡（直接寫字，或寫成 型別.syncKey、那個型別宣告 static let syncKey = "鍵"）、
+   在 LifeStore 的 ownedKeys 裡（同上；別台改了才會重讀）、型別有進 UnifiedExport.swift（完整備份、快照才帶得到）、
+   新增的行裡真的有它；不能同時列在 --new-keys
 """
 import os
 import re
@@ -197,6 +201,12 @@ def main():
         vals = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith('--') else ''
         new_keys_ok = {k.strip() for k in vals.split(',') if k.strip()}
         args = args[:i] + args[i + (2 if vals else 1):]
+    new_sync_ok = set()
+    if '--new-sync-keys' in args:
+        i = args.index('--new-sync-keys')
+        vals = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith('--') else ''
+        new_sync_ok = {k.strip() for k in vals.split(',') if k.strip()}
+        args = args[:i] + args[i + (2 if vals else 1):]
     extra = set(args[args.index('--allow') + 1:]) if '--allow' in args else set()
 
     # 1. 改到的檔案
@@ -330,7 +340,7 @@ def main():
     kin = [(f, w) for f, l in added for w in KIN if w in l]
     check('6 added lines: no kinship words', not kin, kin[:5])
     keys = sorted({(f, m) for f, l in added for m in re.findall(r'(?:lifegood|life)_[a-z0-9_]+_v\d+', l)})
-    new_keys = [(f, m) for f, m in keys if m not in new_keys_ok
+    new_keys = [(f, m) for f, m in keys if m not in new_keys_ok and m not in new_sync_ok
                 and subprocess.run(['git', 'grep', '-q', '-F', m, base, '--', '.'], cwd=ROOT).returncode != 0]
     check('6 added lines: no storage / sync keys the last release did not have', not new_keys, new_keys[:5])
     if new_keys_ok:
@@ -344,6 +354,57 @@ def main():
         check('6 --new-keys are local-only (not in syncKeys / scalarKeys / managedPrefixes)', not synced, synced)
         unused = sorted(new_keys_ok - {m for _, m in keys})
         check('6 --new-keys all appear in added lines', not unused, unused)
+    if new_sync_ok:
+        # [12/15] --new-sync-keys：要同步的新鍵一定要接好：同步清單、LifeStore 收到更新會重讀、完整備份帶得到
+        both = sorted(new_sync_ok & new_keys_ok)
+        check('6 --new-sync-keys are not also --new-keys', not both, both)
+
+        def read(rel):
+            pth = f'{ROOT}/{rel}'
+            return open(pth, encoding='utf-8').read() if os.path.exists(pth) else ''
+
+        def code_only(text):
+            # 註解裡寫到鍵、型別不算接好（只看程式）
+            return re.sub(r'//[^\n]*', '', text)
+
+        def owner_types(k):
+            # 宣告 static let syncKey = "k" 的型別（往上找最近的 struct／class／enum／extension）
+            out = set()
+            for rel in git('ls-files', '--cached', '--others', '--exclude-standard', 'LifeGood').splitlines():   # 新檔還沒 add 也要找得到
+                if not rel.endswith('.swift'):
+                    continue
+                lines = read(rel).splitlines()
+                for n, l in enumerate(lines):
+                    if re.search(r'static let syncKey\s*=\s*"' + re.escape(k) + '"', l):
+                        for back in range(n, -1, -1):
+                            m = re.match(r'^\s*(?:@\w+\s+)*(?:(?:public|internal|private|fileprivate|final)\s+)*(?:struct|class|enum|extension)\s+(\w+)', lines[back])
+                            if m:
+                                out.add(m.group(1))
+                                break
+            return out
+
+        def mentioned(text, k, types):
+            return f'"{k}"' in text or any(f'{t}.syncKey' in text for t in types)
+
+        cs_text = read('LifeGood/Models/CloudSyncManager.swift')
+        sync_list = code_only(' '.join(re.findall(r'static let syncKeys: \[String\] = \[(.*?)\n\s*\]', cs_text, re.S)))
+        ls_text = read('LifeGood/Models/LifeStore.swift')
+        owned = code_only(' '.join(re.findall(r'static let ownedKeys: Set<String> = \[(.*?)\n\s*\]', ls_text, re.S)))
+        ue_text = code_only(read('LifeGood/Models/UnifiedExport.swift'))
+        not_synced, not_owned, not_backed = [], [], []
+        for k in sorted(new_sync_ok):
+            types = owner_types(k)
+            if not mentioned(sync_list, k, types):
+                not_synced.append(k)
+            if not mentioned(owned, k, types):
+                not_owned.append(k)
+            if not (f'"{k}"' in ue_text or any(re.search(r'\b' + re.escape(t) + r'\b', ue_text) for t in types)):
+                not_backed.append(k)
+        check('6 --new-sync-keys are in CloudSyncManager.syncKeys', not not_synced, not_synced)
+        check('6 --new-sync-keys are in LifeStore.ownedKeys', not not_owned, not_owned)
+        check('6 --new-sync-keys types are carried by UnifiedExport (backups, snapshots)', not not_backed, not_backed)
+        unused_sync = sorted(new_sync_ok - {m for _, m in keys})
+        check('6 --new-sync-keys all appear in added lines', not unused_sync, unused_sync)
     suite = [(f, l.strip()[:80]) for f, l in added if f.endswith('.swift') and 'UserDefaults(suiteName' in l]
     check('6 added lines: no App Group UserDefaults', not suite, suite[:5])
 

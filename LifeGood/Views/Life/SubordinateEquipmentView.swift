@@ -516,18 +516,18 @@ struct SubordinateEquipmentTimelineSection: View {
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(.indigo)
                     Text("PM／警報時間軸").font(.subheadline.weight(.semibold))
                     Spacer()
-                    // 圖例
+                    // 圖例（[v25.691] 顏色照進階設定 → 機台時間軸項目）
                     HStack(spacing: 8) {
                         HStack(spacing: 3) {
-                            Circle().fill(Color.orange).frame(width: 7, height: 7)
+                            Circle().fill(lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.pmShutdown).color).frame(width: 7, height: 7)
                             Text("停機").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                         }
                         HStack(spacing: 3) {
-                            Circle().fill(Color.green).frame(width: 7, height: 7)
+                            Circle().fill(lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.pmRestored).color).frame(width: 7, height: 7)
                             Text("PM／復機").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                         }
                         HStack(spacing: 3) {
-                            Circle().fill(Color.red).frame(width: 7, height: 7)
+                            Circle().fill(lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.alarm).color).frame(width: 7, height: 7)
                             Text("警報").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                         }
                     }
@@ -562,10 +562,25 @@ struct SubordinateEquipmentTimelineSection: View {
         }
     }
 
+    /// [v25.691] 圖案、顏色照進階設定 → 機台時間軸項目（跟機台詳情同一套）；一般 PM 跟 PM 完成復機同色、扳手
+    private func builtinStyle(_ e: TimelineEntry) -> EquipmentLogStyle {
+        switch e.kind {
+        case .alarm:
+            return lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.alarm)
+        case .pm:
+            if e.phase == .shutdown { return lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.pmShutdown) }
+            let s: EquipmentLogStyle = lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.pmRestored)
+            if e.phase == .restored { return s }
+            return EquipmentLogStyle(name: "PM 保養", icon: "wrench.fill", colorKey: s.colorKey)
+        }
+    }
+
     @ViewBuilder
     private func timelineRow(_ e: TimelineEntry, isLast: Bool) -> some View {
         // [v25.303] PM 依階段配色：停機橘、復機/一般 PM 綠、警報紅
-        let color: Color = e.kind == .pm ? (e.phase == .shutdown ? .orange : .green) : .red
+        // [v25.691] 改成照進階設定（出廠一樣是這三個顏色）
+        let style: EquipmentLogStyle = builtinStyle(e)
+        let color: Color = style.color
         HStack(alignment: .top, spacing: 12) {
             // 左側：節點 + 連接線
             VStack(spacing: 0) {
@@ -575,9 +590,7 @@ struct SubordinateEquipmentTimelineSection: View {
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
                         .frame(width: 22, height: 22)
                     Circle().stroke(color.opacity(0.28), lineWidth: 0.75).frame(width: 22, height: 22)
-                    Image(systemName: e.kind == .pm
-                          ? (e.phase == .shutdown ? "pause.fill" : e.phase == .restored ? "checkmark" : "wrench.fill")
-                          : "bell.fill")
+                    Image(systemName: style.icon)
                         .font(.system(size: 9, weight: .bold)).foregroundStyle(color)
                 }
                 if !isLast {
@@ -1339,6 +1352,8 @@ struct EquipmentClaimPicker: View {
 
 private enum CardEntryKind {
     case pm, alarm, task, report, meeting
+    /// [v25.691] Change 等自訂紀錄（存在 LifeStore.equipmentLogs，EquipmentLogs.swift）
+    case log
 }
 
 /// 展開後的一行明細
@@ -1372,6 +1387,8 @@ private struct CardEntry: Identifiable {
     /// 摺疊展開後要顯示的內容；兩個都空就不畫展開鈕
     var details: [CardDetail] = []
     var subItems: [CardSubItem] = []
+    /// [v25.691] 自訂紀錄才有：那一種的名字、圖案、顏色（建 entries 時就照進階設定算好）
+    var logStyle: EquipmentLogStyle? = nil
 
     var hasExpandable: Bool { !details.isEmpty || !subItems.isEmpty }
 }
@@ -1494,6 +1511,13 @@ struct EquipmentDetailCard: View {
     @AppStorage("equipment.timelineOnlyThis") private var timelineOnlyThis = false
     /// [v25.656] 右上「…」▸〔匯出圖片…〕〔匯出文字…〕→ 選項頁（EquipmentExport.swift）
     @State private var exportRequest: SubExportRequest?
+    /// [v25.691] Change 等自訂紀錄：新增、改（EquipmentLogViews.swift 的 EquipmentLogEditorSheet）
+    @State private var logRequest: EquipmentLogRequest?
+    /// [v25.691] 刪一筆自訂紀錄前先問
+    @State private var pendingLogDelete: EquipmentLog?
+    @State private var showLogDelete = false
+    /// [v25.691] ＋選單最下面〔管理項目…〕：跟進階設定 → 機台時間軸項目同一頁
+    @State private var showKindSettings = false
 
     /// 明確寫出初始化：本型別有 private @State，且被 OrganizationView 跨檔案建立
     init(equipmentId: UUID) {
@@ -1597,7 +1621,54 @@ struct EquipmentDetailCard: View {
                                      makeLines: { eq in exportLines(eq) })
                     .appStores()
             }
+            // [v25.691] Change 等自訂紀錄：新增、改
+            .sheet(item: $logRequest) { req in
+                EquipmentLogEditorSheet(equipmentId: equipmentId, request: req)
+                    .appStores()
+            }
+            // [v25.691] ＋選單〔管理項目…〕
+            .sheet(isPresented: $showKindSettings) {
+                NavigationStack {
+                    EquipmentLogKindsView(showsDoneButton: true)
+                }
+                .appStores()
+            }
+            // [v25.691] 刪一筆自訂紀錄前先問
+            .alert("刪除這筆紀錄？", isPresented: $showLogDelete, presenting: pendingLogDelete) { lg in
+                Button("刪除", role: .destructive) { lifeStore.deleteEquipmentLog(id: lg.id) }
+                Button("取消", role: .cancel) {}
+            } message: { lg in
+                Text(Self.logDeleteMessage(lg, style: lifeStore.equipmentLogStyle(lg)))
+            }
         }
+    }
+
+    /// [v25.691] ＋選單點了哪一種：PM 停機、PM 完成復機、警報走原本的快速新增；Change 和自己加的走自訂紀錄
+    private func startQuickAdd(_ kindId: String) {
+        if let builtin = TimelineQuickAddKind(rawValue: kindId) {
+            quickAddKind = builtin
+        } else {
+            logRequest = EquipmentLogRequest(kindId: kindId, editing: nil)
+        }
+    }
+
+    /// [v25.691] 時間軸那一列〔…〕▸〔編輯〕
+    private func editLog(_ id: UUID) {
+        guard let lg = lifeStore.equipmentLogs.first(where: { $0.id == id && !$0.deleted }) else { return }
+        logRequest = EquipmentLogRequest(kindId: lg.kindId, editing: lg)
+    }
+
+    /// [v25.691] 時間軸那一列〔…〕▸〔刪除〕：先問
+    private func askDeleteLog(_ id: UUID) {
+        guard let lg = lifeStore.equipmentLogs.first(where: { $0.id == id && !$0.deleted }) else { return }
+        pendingLogDelete = lg
+        showLogDelete = true
+    }
+
+    /// [v25.691] 刪除提醒的字（在 ViewBuilder 外組好）
+    private static func logDeleteMessage(_ lg: EquipmentLog, style: EquipmentLogStyle) -> String {
+        let when: String = dateTimeFmt.string(from: lg.date)
+        return "「\(style.name)・\(when)」刪掉之後就不在時間軸上了，另一台同步之後也一樣。"
     }
 
     // MARK: [v25.656] 右上「…」
@@ -1764,6 +1835,12 @@ struct EquipmentDetailCard: View {
             out.append(CardEntry(id: al.id, kind: .alarm, date: al.date,
                                  text: al.content, daysSincePM: days))
         }
+        // [v25.691] Change 等自訂紀錄（存在 LifeStore.equipmentLogs、不在機台上；刪掉的不列）。只列這台自己的，上下游的不帶過來（跟 PM、警報一樣）
+        let kinds: [EquipmentLogKind] = lifeStore.equipmentLogKindsAll
+        for lg in lifeStore.equipmentLogs(for: eq.id) {
+            out.append(CardEntry(id: lg.id, kind: .log, date: lg.date, text: lg.note, daysSincePM: nil,
+                                 logStyle: lifeStore.equipmentLogStyle(lg, kinds: kinds)))
+        }
         out.append(contentsOf: linkedEntries(eq))
         return out.sorted { $0.date > $1.date }
     }
@@ -1909,6 +1986,12 @@ struct EquipmentDetailCard: View {
         let mine = full.filter { e in e.sourceName == nil }
         let neighborCount = full.count - mine.count
         let all = (timelineOnlyThis && neighborCount > 0) ? mine : full
+        // [v25.691] 圖例、＋選單照進階設定（機台時間軸項目）：內建三種的顏色、自己加的項目、順序、拿掉的不放
+        let shutdownColor: Color = lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.pmShutdown).color
+        let restoredColor: Color = lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.pmRestored).color
+        let alarmColor: Color = lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.alarm).color
+        let logLegend: [EquipmentLogStyle] = Self.logLegendStyles(all)
+        let menuKinds: [EquipmentLogKind] = lifeStore.equipmentLogKindsShown
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Capsule()
@@ -1921,36 +2004,51 @@ struct EquipmentDetailCard: View {
                 Spacer()
                 HStack(spacing: 8) {
                     HStack(spacing: 3) {
-                        Circle().fill(Color.orange).frame(width: 7, height: 7)
+                        Circle().fill(shutdownColor).frame(width: 7, height: 7)
                         Text("停機").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                     }
                     HStack(spacing: 3) {
-                        Circle().fill(Color.green).frame(width: 7, height: 7)
+                        Circle().fill(restoredColor).frame(width: 7, height: 7)
                         Text("PM／復機").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                     }
                     HStack(spacing: 3) {
-                        Circle().fill(Color.red).frame(width: 7, height: 7)
+                        Circle().fill(alarmColor).frame(width: 7, height: 7)
                         Text("警報").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                     }
                 }
                 // [v25.303] 免進編輯畫面的快速新增：PM 停機／PM 完成復機／警報
+                // [v25.691] 項目照進階設定 → 機台時間軸項目（Change 和自己加的也在這裡；順序、拿掉的照設定）；最下面〔管理項目…〕
                 Menu {
                     // [v25.614] 選單收起來那一輪先過，下一輪才開（照 StockLedgerCard.addLater）
-                    Button { DispatchQueue.main.async { quickAddKind = .pmShutdown } } label: {
-                        Label("PM 停機", systemImage: "pause.circle.fill")
+                    ForEach(menuKinds) { k in
+                        Button { DispatchQueue.main.async { startQuickAdd(k.id) } } label: {
+                            Label(k.name, systemImage: EquipmentLogDefaults.menuIcon(id: k.id, icon: k.icon))
+                        }
                     }
-                    Button { DispatchQueue.main.async { quickAddKind = .pmRestored } } label: {
-                        Label("PM 完成復機", systemImage: "checkmark.circle.fill")
-                    }
-                    Button { DispatchQueue.main.async { quickAddKind = .alarm } } label: {
-                        Label("警報", systemImage: "bell.badge.fill")
+                    Divider()
+                    Button { DispatchQueue.main.async { showKindSettings = true } } label: {
+                        Label("管理項目…", systemImage: "list.bullet")
                     }
                 } label: {
                     Image(systemName: "plus.circle.fill")
                         .font(.system(size: 17, weight: .semibold)).foregroundStyle(.indigo)
                 }
+                .accessibilityLabel("新增紀錄")
             }
             .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 10)
+
+            // [v25.691] 時間軸上有 Change 等自訂紀錄時，多一排圖例（只列這次畫出來的那幾種）
+            if !logLegend.isEmpty {
+                ChipFlowLayout(spacing: 8) {
+                    ForEach(logLegend, id: \.name) { s in
+                        HStack(spacing: 3) {
+                            Circle().fill(s.color).frame(width: 7, height: 7)
+                            Text(s.name).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14).padding(.bottom, 10)
+            }
 
             // [v25.650] 有上下游的紀錄才出現：〔全部｜只看這台〕
             if neighborCount > 0 {
@@ -1970,7 +2068,7 @@ struct EquipmentDetailCard: View {
                 HStack(spacing: 8) {
                     Image(systemName: "clock")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(.tertiary)
-                    Text("尚無記錄。按右上「＋」新增 PM／警報；在任務、報告、會議的編輯畫面選這台機台，也會出現在這裡")
+                    Text("尚無記錄。按右上「＋」新增 PM、警報或 Change；在任務、報告、會議的編輯畫面選這台機台，也會出現在這裡")
                         .font(.caption).foregroundStyle(.tertiary)
                 }
                 .padding(.horizontal, 14).padding(.bottom, 14)
@@ -1986,21 +2084,46 @@ struct EquipmentDetailCard: View {
         .padding(.horizontal)
     }
 
+    /// [v25.691] 時間軸上畫出來的自訂紀錄有哪幾種（同名只列一次，照畫出來的先後）
+    private static func logLegendStyles(_ list: [CardEntry]) -> [EquipmentLogStyle] {
+        var out: [EquipmentLogStyle] = []
+        var seen = Set<String>()
+        for e in list where e.kind == .log {
+            guard let s = e.logStyle, seen.insert(s.name).inserted else { continue }
+            out.append(s)
+        }
+        return out
+    }
+
     /// 時間軸每一種項目的顏色／圖示／標籤。
     /// [v25.303] PM 依階段配色：停機橘（機台停轉）、復機/一般 PM 綠、警報紅
     /// [v25.391] 關聯項目：任務青、報告紫、會議靛，與各自在部屬頁的識別色一致
+    /// [v25.691] PM、警報的圖案和顏色照進階設定 → 機台時間軸項目（名字不能改）；一般 PM 跟 PM 完成復機同色、扳手；
+    ///           Change 等自訂紀錄照那一種
     private func timelineStyle(_ e: CardEntry) -> (color: Color, icon: String, label: String) {
         switch e.kind {
         case .pm:
             switch e.phase {
-            case .shutdown: return (.orange, "pause.fill", "PM 停機")
-            case .restored: return (.green, "checkmark", "PM 完成復機")
-            default:        return (.green, "wrench.fill", "PM 保養")
+            case .shutdown:
+                let s: EquipmentLogStyle = lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.pmShutdown)
+                return (s.color, s.icon, "PM 停機")
+            case .restored:
+                let s: EquipmentLogStyle = lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.pmRestored)
+                return (s.color, s.icon, "PM 完成復機")
+            default:
+                let s: EquipmentLogStyle = lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.pmRestored)
+                return (s.color, "wrench.fill", "PM 保養")
             }
-        case .alarm:   return (.red, "bell.fill", "警報")
+        case .alarm:
+            let s: EquipmentLogStyle = lifeStore.equipmentBuiltinStyle(EquipmentLogDefaults.alarm)
+            return (s.color, s.icon, "警報")
         case .task:    return (.cyan, "checklist", "任務")
         case .report:  return (.purple, "doc.text.fill", "報告")
         case .meeting: return (.indigo, "person.3.fill", "會議")
+        case .log:
+            let s: EquipmentLogStyle = e.logStyle
+                ?? EquipmentLogStyle(name: "紀錄", icon: "square.and.pencil", colorKey: "blue")
+            return (s.color, s.icon, s.name)
         }
     }
 
@@ -2015,6 +2138,25 @@ struct EquipmentDetailCard: View {
         .background(color.opacity(0.12))
         .foregroundStyle(color)
         .clipShape(Capsule())
+    }
+
+    /// [v25.691] 自訂紀錄那一列右邊的〔…〕：〔編輯〕〔刪除〕（選單收起來那一輪先過，下一輪才開）
+    private func logRowMenu(_ id: UUID) -> some View {
+        Menu {
+            Button { DispatchQueue.main.async { editLog(id) } } label: {
+                Label("編輯", systemImage: "pencil")
+            }
+            Button(role: .destructive) { DispatchQueue.main.async { askDeleteLog(id) } } label: {
+                Label("刪除", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 20)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("這筆紀錄的動作")
     }
 
     private func cardTimelineRow(_ e: CardEntry, isLast: Bool) -> some View {
@@ -2061,6 +2203,10 @@ struct EquipmentDetailCard: View {
                          ? Self.dateFmt.string(from: e.date)
                          : Self.dateTimeFmt.string(from: e.date))
                         .font(.system(size: 10)).foregroundStyle(.tertiary)
+                    // [v25.691] Change 等自訂紀錄：右邊〔…〕▸〔編輯〕〔刪除〕（PM、警報照舊在右上〔編輯〕改）
+                    if e.kind == .log {
+                        logRowMenu(e.id)
+                    }
                 }
                 if !e.text.isEmpty {
                     // 檢視卡片以完整內容為主，不做行數截斷
@@ -2158,6 +2304,11 @@ struct EquipmentTimelineQuickAddSheet: View {
         return n.isEmpty ? "未命名設備" : n
     }
 
+    /// [v25.691] 顏色照進階設定 → 機台時間軸項目（rawValue 就是項目代號）
+    private var tint: Color {
+        lifeStore.equipmentBuiltinStyle(kind.rawValue).color
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -2171,7 +2322,7 @@ struct EquipmentTimelineQuickAddSheet: View {
                         Text(kind.title)
                             .font(.system(size: 10, weight: .bold))
                             .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(kind.tint.opacity(0.12)).foregroundStyle(kind.tint)
+                            .background(tint.opacity(0.12)).foregroundStyle(tint)
                             .clipShape(Capsule())
                     }
                     DatePicker(kind == .alarm ? "發生時間" : "時間",
@@ -3217,7 +3368,7 @@ struct EquipmentMultiPicker: View {
 
 /// 匯出用的一列時間軸（只有原始值）
 struct EqXLine {
-    enum Kind { case pm, alarm, task, report, meeting }
+    enum Kind { case pm, alarm, task, report, meeting, log }   // [v25.691] log＝Change 等自訂紀錄
     /// PM／警報／任務／報告／會議自己的 id（匯出那邊用來回查原始資料）
     let id: UUID
     let kind: Kind
@@ -3235,6 +3386,8 @@ struct EqXLine {
     /// 掛在直接上下游機台上的才有：那台的名字與方向
     let sourceName: String?
     let sourceDirection: EquipmentLinkDirection?
+    /// [v25.691] 自訂紀錄才有：那一種的名字、圖案、顏色（跟畫面同一份）
+    var logStyle: EquipmentLogStyle? = nil
 }
 
 extension EquipmentDetailCard {
@@ -3248,10 +3401,12 @@ extension EquipmentDetailCard {
             case .task: k = .task
             case .report: k = .report
             case .meeting: k = .meeting
+            case .log: k = .log   // [v25.691]
             }
             return EqXLine(id: e.id, kind: k, date: e.date, text: e.text, daysSincePM: e.daysSincePM,
                            phase: e.phase, owner: e.owner, isDone: e.isDone,
-                           sourceName: e.sourceName, sourceDirection: e.sourceDirection)
+                           sourceName: e.sourceName, sourceDirection: e.sourceDirection,
+                           logStyle: e.logStyle)
         }
     }
 }

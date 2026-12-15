@@ -484,6 +484,10 @@ private struct EqXSource {
     let ownerName: String?
     /// 提醒點名用：部屬＋組織人員＋名片
     let knownNames: [String]
+    /// [v25.691] PM 停機、PM 完成復機、警報的圖案和顏色（照進階設定 → 機台時間軸項目，跟畫面同一套）
+    let pmShutdownStyle: EquipmentLogStyle
+    let pmRestoredStyle: EquipmentLogStyle
+    let alarmStyle: EquipmentLogStyle
 
     @MainActor
     static func make(store: LifeStore, equipment eq: ManagedEquipment, lines: [EqXLine]) -> EqXSource {
@@ -562,7 +566,10 @@ private struct EqXSource {
         return EqXSource(equipment: eq, lines: lines, tasks: tasks, reports: reports, meetings: meetings,
                          alarmTasks: alarmTasks, related: sortedRelated, relations: relations,
                          isRetired: store.isEquipmentRetired(eq.id), retiredAt: store.equipmentRetiredAt(eq.id),
-                         departmentName: deptName, ownerName: ownerName, knownNames: known)
+                         departmentName: deptName, ownerName: ownerName, knownNames: known,
+                         pmShutdownStyle: store.equipmentBuiltinStyle(EquipmentLogDefaults.pmShutdown),
+                         pmRestoredStyle: store.equipmentBuiltinStyle(EquipmentLogDefaults.pmRestored),
+                         alarmStyle: store.equipmentBuiltinStyle(EquipmentLogDefaults.alarm))
     }
 
     /// 「已停用・系統・部門・PM n・警報 n」（數字是全部紀錄）。
@@ -636,6 +643,8 @@ private struct EqXRow {
     var agenda: [EqXAgenda] = []
     /// 寫了任務、報告、會議（含議程）的備註
     var hasNote: Bool = false
+    /// [v25.691] PM、警報、自訂紀錄的圖案和顏色（自訂紀錄的名字也在這裡；照進階設定，跟畫面同一套）
+    var style: EquipmentLogStyle? = nil
 }
 
 /// 關聯任務的一列（每列一行：標題＋負責人＋「截止 M/d」或「完成 M/d」）
@@ -770,6 +779,8 @@ private struct EquipmentExportSnapshot {
     let relations: [EqXRelation]
     let tasks: [EqXTaskRow]
     let knownNames: [String]
+    /// [v25.691] 時間軸圖例：停機、PM・復機、警報（顏色照進階設定）、任務、報告、會議，再加這份寫出來的自訂紀錄那幾種
+    let legend: [EqXLegendItem]
 
     func has(_ s: EqXSection) -> Bool { options.sections.contains(s) }
 
@@ -880,7 +891,26 @@ private enum EquipmentExportComposer {
                                        board: board, note: SubExportComposer.trim(s.equipment.note),
                                        rows: rows, allCount: built.rows.count, mineCount: mine.count,
                                        responseCount: built.responseCount, relations: s.relations,
-                                       tasks: tasks, knownNames: s.knownNames)
+                                       tasks: tasks, knownNames: s.knownNames,
+                                       legend: legendItems(s, rows: rows))
+    }
+
+    /// [v25.691] 圖例：出廠六格（前三格的顏色照進階設定）＋這份寫出來的自訂紀錄（同名只列一次、照寫出來的先後）
+    static func legendItems(_ s: EqXSource, rows: [EqXRow]) -> [EqXLegendItem] {
+        var out: [EqXLegendItem] = []
+        out.append(EqXLegendItem(id: "停機", color: s.pmShutdownStyle.color))
+        out.append(EqXLegendItem(id: "PM・復機", color: s.pmRestoredStyle.color))
+        out.append(EqXLegendItem(id: "警報", color: s.alarmStyle.color))
+        out.append(EqXLegendItem(id: "任務", color: Color.cyan))
+        out.append(EqXLegendItem(id: "報告", color: Color.purple))
+        out.append(EqXLegendItem(id: "會議", color: Color.indigo))
+        var seen = Set<String>()
+        for item in out { seen.insert(item.id) }
+        for r in rows where r.kind == .log {
+            guard let st = r.style, seen.insert(st.name).inserted else { continue }
+            out.append(EqXLegendItem(id: st.name, color: st.color))
+        }
+        return out
     }
 
     /// 時間軸：畫面那一份 → 期間、缺失、一對一、名字、明細、去重。
@@ -900,9 +930,11 @@ private enum EquipmentExportComposer {
             var row: EqXRow? = nil
             switch line.kind {
             case .pm:
-                row = pmRow(line, order: i, p)
+                row = pmRow(line, order: i, s, p)
             case .alarm:
                 row = alarmRow(line, order: i, s, o, p)
+            case .log:   // [v25.691] Change 等自訂紀錄
+                row = logRow(line, order: i, p)
             case .task:
                 if !skip.contains(line.id) { row = taskRow(line, order: i, s, o, p) }
             case .report:
@@ -921,7 +953,7 @@ private enum EquipmentExportComposer {
         return (out, responseCount)
     }
 
-    static func pmRow(_ line: EqXLine, order: Int, _ p: EqXPeriod) -> EqXRow? {
+    static func pmRow(_ line: EqXLine, order: Int, _ s: EqXSource, _ p: EqXPeriod) -> EqXRow? {
         guard p.keeps(line.date) else { return nil }
         let txt: String = SubExportComposer.trim(line.text)
         let label: String = pmLabel(line.phase)
@@ -929,6 +961,24 @@ private enum EquipmentExportComposer {
         var r = EqXRow(id: line.id, kind: .pm, date: line.date, showsTime: line.phase != nil,
                        title: txt.isEmpty ? label : txt, hasText: !txt.isEmpty, order: order)
         r.phase = line.phase
+        // [v25.691] 圖案、顏色照進階設定（畫面在 SubordinateEquipmentView.swift timelineStyle，改一邊要改另一邊）：
+        // 一般 PM 跟 PM 完成復機同色、扳手
+        switch line.phase {
+        case .shutdown: r.style = s.pmShutdownStyle
+        case .restored: r.style = s.pmRestoredStyle
+        default: r.style = EquipmentLogStyle(name: label, icon: "wrench.fill", colorKey: s.pmRestoredStyle.colorKey)
+        }
+        return r
+    }
+
+    /// [v25.691] Change 等自訂紀錄：照 PM 的期間規則（還沒到的照列）；一律寫時分；內容空的用那一種的名字當標題
+    static func logRow(_ line: EqXLine, order: Int, _ p: EqXPeriod) -> EqXRow? {
+        guard p.keeps(line.date) else { return nil }
+        let txt: String = SubExportComposer.trim(line.text)
+        let name: String = line.logStyle?.name ?? "紀錄"
+        var r = EqXRow(id: line.id, kind: .log, date: line.date, showsTime: true,
+                       title: txt.isEmpty ? name : txt, hasText: !txt.isEmpty, order: order)
+        r.style = line.logStyle ?? EquipmentLogStyle(name: name, icon: "square.and.pencil", colorKey: "blue")
         return r
     }
 
@@ -940,6 +990,7 @@ private enum EquipmentExportComposer {
                        title: txt.isEmpty ? "警報" : txt, hasText: !txt.isEmpty, order: order)
         // 「PM 後 N 天」：EqXLine 帶過來的，跟畫面同一個算法（精確時間差；畫面在 SubordinateEquipmentView.swift:1759）
         r.daysSincePM = line.daysSincePM
+        r.style = s.alarmStyle   // [v25.691] 圖案、顏色照進階設定
         // 處理任務被改成缺失：警報照樣出（那是機台的事件），處理回報整塊不出
         if o.sections.contains(.response), let linked = s.alarmTasks[line.id], !linked.task.isDereliction {
             r.response = makeResponse(linked, masks: o.masksNames)
@@ -1084,13 +1135,24 @@ private enum EquipmentExportComposer {
     static func kindLook(_ r: EqXRow) -> EqXLook {
         switch r.kind {
         case .pm:
+            // [v25.691] 圖案、顏色照進階設定（名字不變）
+            if let st = r.style {
+                return EqXLook(label: pmLabel(r.phase), icon: st.icon, color: st.color, emoji: "🔧")
+            }
             switch r.phase {
             case .shutdown: return EqXLook(label: "PM 停機", icon: "pause.fill", color: Color.orange, emoji: "🔧")
             case .restored: return EqXLook(label: "PM 完成復機", icon: "checkmark", color: Color.green, emoji: "🔧")
             default: return EqXLook(label: "PM 保養", icon: "wrench.fill", color: Color.green, emoji: "🔧")
             }
         case .alarm:
+            if let st = r.style {   // [v25.691]
+                return EqXLook(label: "警報", icon: st.icon, color: st.color, emoji: "🚨")
+            }
             return EqXLook(label: "警報", icon: "bell.fill", color: Color.red, emoji: "🚨")
+        case .log:
+            // [v25.691] Change 等自訂紀錄：名字、圖案、顏色照那一種；文字版開頭 📝
+            let st: EquipmentLogStyle = r.style ?? EquipmentLogStyle(name: "紀錄", icon: "square.and.pencil", colorKey: "blue")
+            return EqXLook(label: st.name, icon: st.icon, color: st.color, emoji: "📝")
         case .task:
             return EqXLook(label: "任務", icon: "checklist", color: Color.cyan, emoji: r.isDone ? "✅" : "📋")
         case .report:
@@ -1316,6 +1378,8 @@ private enum EquipmentExportComposer {
         case .alarm:
             if r.hasText { row += "｜" + r.title }
             if let n = r.daysSincePM { row += "｜PM 後 \(n) 天" }
+        case .log:   // [v25.691]
+            if r.hasText { row += "｜" + r.title }
         case .task, .report, .meeting:
             row += "｜" + r.title
             if let o = r.owner { row += "｜" + o }
@@ -1395,7 +1459,7 @@ private enum EquipmentExportComposer {
                               blockedText: nil, countText: nil, isOn: m.has(.board)))
         out.append(EqXPickRow(section: .note, title: "備註", caption: "這台機台的備註全文；沒寫就不放",
                               blockedText: nil, countText: noteCount, isOn: m.has(.note)))
-        out.append(EqXPickRow(section: .timeline, title: "機台時間軸", caption: "PM、警報、任務、報告、會議",
+        out.append(EqXPickRow(section: .timeline, title: "機台時間軸", caption: "PM、警報、Change 等自訂紀錄、任務、報告、會議",
                               blockedText: nil, countText: countText(m.rows.count, unit: "筆"),
                               isOn: m.has(.timeline)))
         out.append(EqXPickRow(section: .response, title: "警報處理回報",
@@ -1464,6 +1528,7 @@ private enum EquipmentExportComposer {
         var hasTask = false
         var hasReport = false
         var hasMeeting = false
+        var logNames: [String] = []   // [v25.691] 寫出來的自訂紀錄那幾種（Change…；同名只列一次）
         if m.timelineWritten {
             for r in m.rows {
                 switch r.kind {
@@ -1474,6 +1539,9 @@ private enum EquipmentExportComposer {
                 case .task: hasTask = true
                 case .report: hasReport = true
                 case .meeting: hasMeeting = true
+                case .log:
+                    let n: String = r.style?.name ?? "紀錄"
+                    if !logNames.contains(n) { logNames.append(n) }
                 }
             }
         }
@@ -1483,6 +1551,7 @@ private enum EquipmentExportComposer {
         if m.noteWritten { parts.append("備註") }
         if hasPM { parts.append("PM") }
         if hasAlarm { parts.append("警報") }
+        parts.append(contentsOf: logNames)   // [v25.691]
         if hasResponse { parts.append("處理回報") }
         if hasTask { parts.append("任務") }
         if hasReport { parts.append("報告") }
@@ -1519,7 +1588,7 @@ private enum EquipmentExportImage {
         }
         if m.timelineWritten {
             // 標題和六色圖例放在同一個 header View（換頁時一起重複）
-            out.append(.sectionHeader(AnyView(EqXTimelineHeader(count: m.rows.count))))
+            out.append(.sectionHeader(AnyView(EqXTimelineHeader(count: m.rows.count, items: m.legend))))   // [v25.691] 圖例照設定
             for r in m.rows {
                 out.append(.row(timelineRowView(r, m)))
                 for a in r.agenda {
@@ -1765,8 +1834,10 @@ private struct EqXLegendDot: View {
 }
 
 /// 時間軸那一區的標題＋六色圖例（同一個 header View：換頁時一起重複）
+/// [v25.691] 圖例改吃 snapshot 算好的那一份（前三格的顏色照進階設定，後面加這份寫出來的自訂紀錄）
 private struct EqXTimelineHeader: View {
     let count: Int
+    let items: [EqXLegendItem]
 
     private var badge: String { "\(count) 筆" }
 
@@ -1774,7 +1845,7 @@ private struct EqXTimelineHeader: View {
         VStack(alignment: .leading, spacing: 6) {
             SubExportSectionTitle(title: "機台時間軸", icon: "chart.xyaxis.line", color: Color.indigo, badge: badge)
             ChipFlowLayout(spacing: 10) {
-                ForEach(EqXLegendItem.all) { item in
+                ForEach(items) { item in
                     EqXLegendDot(item: item)
                 }
             }
