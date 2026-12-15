@@ -623,6 +623,10 @@ struct SubExportSnapshot {
     var compSessions: [CompetencySession] = []
     var compGrades = CompetencyGradeContext.empty
     var compArchived = false
+    /// [v25.691] PM 停機、PM 完成復機、警報的顏色（進階設定 → 機台時間軸項目；跟執掌分頁的時間軸同一套）。make 照抄，組字不碰 store
+    var pmShutdownColor = "orange"
+    var pmRestoredColor = "green"
+    var alarmColor = "red"
 
     /// 抽一次快照。mentioned 由卡片算好傳進來（`mentionedItemsCache`；很貴，不在選項頁重掃，design §6.4-8）。
     @MainActor
@@ -706,6 +710,10 @@ struct SubExportSnapshot {
             snap.equipmentNames[eq.id] = eq.name.isEmpty ? "未命名設備" : eq.name
             snap.equipmentSystems[eq.id] = eq.system
         }
+        // [v25.691] 時間軸的顏色照進階設定（出廠一樣是橘、綠、紅）
+        snap.pmShutdownColor = store.equipmentBuiltinStyle(EquipmentLogDefaults.pmShutdown).colorKey
+        snap.pmRestoredColor = store.equipmentBuiltinStyle(EquipmentLogDefaults.pmRestored).colorKey
+        snap.alarmColor = store.equipmentBuiltinStyle(EquipmentLogDefaults.alarm).colorKey
         let deptNames = Dictionary(store.departments.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let mine = store.equipmentPool
             .filter { $0.ownerId == subordinateId }
@@ -951,6 +959,8 @@ struct SubExportModel {
         /// PM＝保養內容；警報＝警報內容
         let text: String
         let daysAfterPM: Int?
+        /// [v25.691] 停機、完成復機、警報的顏色（EquipmentLogPalette 代碼，照進階設定）；nil＝匯出圖自己的顏色（保養）
+        var colorKey: String? = nil
     }
 
     struct ShiftRun: Identifiable {
@@ -1631,20 +1641,24 @@ enum SubExportComposer {
             let pmDays = e.pmRecords.map { cal.startOfDay(for: $0.date) }.sorted()
             for p in pmIn {
                 let phase: String
+                // [v25.691] 停機、完成復機的顏色照進階設定；保養照匯出圖自己的（藍綠）
+                let colorKey: String?
                 switch p.phase {
-                case .some(.shutdown): phase = "停機"
-                case .some(.restored): phase = "完成復機"
-                case .none: phase = "保養"
+                case .some(.shutdown): phase = "停機"; colorKey = s.pmShutdownColor
+                case .some(.restored): phase = "完成復機"; colorKey = s.pmRestoredColor
+                case .none: phase = "保養"; colorKey = nil
                 }
                 tl.append(SubExportModel.TimelineLine(id: p.id, date: p.date, isAlarm: false, machine: e.name,
-                                                      phase: phase, text: trim(p.note), daysAfterPM: nil))
+                                                      phase: phase, text: trim(p.note), daysAfterPM: nil,
+                                                      colorKey: colorKey))
             }
             for a in alIn {
                 let aDay = cal.startOfDay(for: a.date)
                 let prior = pmDays.last(where: { $0 <= aDay })
                 let after: Int? = prior.map { dayDiff(from: $0, to: aDay, cal: cal) }
                 tl.append(SubExportModel.TimelineLine(id: a.id, date: a.date, isAlarm: true, machine: e.name,
-                                                      phase: "", text: trim(a.content), daysAfterPM: after))
+                                                      phase: "", text: trim(a.content), daysAfterPM: after,
+                                                      colorKey: s.alarmColor))   // [v25.691]
             }
         }
         m.equipment = eqRows

@@ -88,7 +88,8 @@ class LifeStore: ObservableObject {
     /// [v25.643] 機台停用（EquipmentStatus，檔尾；鍵 life_equipment_status_v1）。要退回：刪這個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料、createTasksForNewAlarms 裡標 [v25.643] 的那幾行，以及檔尾那一段
     @Published var equipmentStatus: [EquipmentStatus] = [] { didSet { if !isLoading { save() } } }
     /// [v25.691] 機台時間軸的自訂紀錄（Change 等；EquipmentLogs.swift，鍵 life_equipment_logs_v1）與項目設定（鍵 life_equipment_log_kinds_v1）。
-    /// 要退回：刪這兩個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料、deleteEquipment 裡標 [v25.691] 的那幾行
+    /// 要退回：刪這兩個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料裡標 [v25.691] 的那幾行。
+    /// 刪機台時不動這裡（同機台停用：機台不在了那幾筆就看不到；用快照、備份救回機台時跟著回來）
     @Published var equipmentLogs: [EquipmentLog] = [] { didSet { if !isLoading { save() } } }
     @Published var equipmentLogKinds: [EquipmentLogKind] = [] { didSet { if !isLoading { save() } } }
 
@@ -4667,8 +4668,6 @@ class LifeStore: ObservableObject {
                 subordinates[i].meetings[j].linkedEquipmentIds.removeAll { $0 == id }
             }
         }
-        // [v25.691] 這台的 Change 等自訂紀錄一起改成墓碑（另一台同步過來不會長回來；上面 isLoading 包著，最後存一次）
-        markEquipmentLogsDeleted(equipmentId: id)
     }
 
     // MARK: - [v25.384] 機台上下游

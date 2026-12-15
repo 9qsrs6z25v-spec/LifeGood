@@ -73,6 +73,51 @@ TYPE_DECL = r'^(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|open|final|indi
 DECL = r'^(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|open|final|indirect|nonisolated)\s+)*(?:struct|class|enum|protocol|actor|typealias|let|var)\s+([A-Za-z_]\w*)'
 
 
+# [12/15] 同步鍵相關的小工具（--new-keys、--new-sync-keys 共用）
+def read_rel(rel):
+    pth = f'{ROOT}/{rel}'
+    return open(pth, encoding='utf-8').read() if os.path.exists(pth) else ''
+
+
+def code_only(text):
+    """註解裡寫到鍵、型別不算接好（只看程式）"""
+    return re.sub(r'//[^\n]*', '', text)
+
+
+def key_owner_types(k):
+    """宣告 static let syncKey = "k" 的型別（往上找最近的 struct／class／enum／extension）；新檔還沒 add 也找得到"""
+    out = set()
+    for rel in git('ls-files', '--cached', '--others', '--exclude-standard', 'LifeGood').splitlines():
+        if not rel.endswith('.swift'):
+            continue
+        lines = read_rel(rel).splitlines()
+        for n, l in enumerate(lines):
+            if re.search(r'static let syncKey\s*=\s*"' + re.escape(k) + '"', l):
+                for back in range(n, -1, -1):
+                    m = re.match(r'^\s*(?:@\w+\s+)*(?:(?:public|internal|private|fileprivate|final)\s+)*(?:struct|class|enum|extension)\s+(\w+)', lines[back])
+                    if m:
+                        out.add(m.group(1))
+                        break
+    return out
+
+
+def key_mentioned(text, k, types):
+    """text 裡有 "k"，或有 型別.syncKey（整個字比對：Status.syncKey 不會算到 EquipmentStatus.syncKey 頭上）"""
+    if f'"{k}"' in text:
+        return True
+    return any(re.search(r'(?<![A-Za-z0-9_])' + re.escape(t) + r'\.syncKey\b', text) for t in types)
+
+
+def func_body(text, name):
+    """LifeStore 裡某一支函式的內容（從宣告那一行到下一個同層的 func／@objc／MARK；只拿來找字）"""
+    m = re.search(r'\n    (?:@objc )?(?:private |fileprivate )?func ' + re.escape(name) + r'\(', text)
+    if not m:
+        return ''
+    rest = text[m.end():]
+    e = re.search(r'\n    (?:@objc |private |fileprivate |static |override |@discardableResult )*func |\n    // MARK', rest)
+    return rest[:e.start()] if e else rest
+
+
 def swift_brackets(src):
     """括號平衡：略過註解（含巢狀 /* */）、字串、多行字串、#"raw"#；字串插值 \\( ) 裡面照程式算"""
     pairs = {'(': ')', '[': ']', '{': '}'}
@@ -350,59 +395,46 @@ def main():
         lists = ' '.join(re.findall(r'static let (?:syncKeys|scalarKeys): \[String\] = \[(.*?)\n\s*\]', cs, re.S))
         pm = re.search(r'static let managedPrefixes = \[(.*?)\]', cs)
         prefixes = tuple(re.findall(r'"([^"]+)"', pm.group(1))) if pm else ()
-        synced = sorted(k for k in new_keys_ok if f'"{k}"' in lists or (prefixes and k.startswith(prefixes)))
+        # [12/15] 寫成 型別.syncKey 放進清單的也算有同步（以前只認直接寫字的）
+        lists = code_only(lists)
+        synced = sorted(k for k in new_keys_ok
+                        if key_mentioned(lists, k, key_owner_types(k)) or (prefixes and k.startswith(prefixes)))
         check('6 --new-keys are local-only (not in syncKeys / scalarKeys / managedPrefixes)', not synced, synced)
         unused = sorted(new_keys_ok - {m for _, m in keys})
         check('6 --new-keys all appear in added lines', not unused, unused)
     if new_sync_ok:
-        # [12/15] --new-sync-keys：要同步的新鍵一定要接好：同步清單、LifeStore 收到更新會重讀、完整備份帶得到
+        # [12/15] --new-sync-keys：要同步的新鍵一定要接好：同步清單、LifeStore 存、讀、收到 iCloud 更新時合併、完整備份帶得到
         both = sorted(new_sync_ok & new_keys_ok)
         check('6 --new-sync-keys are not also --new-keys', not both, both)
-
-        def read(rel):
-            pth = f'{ROOT}/{rel}'
-            return open(pth, encoding='utf-8').read() if os.path.exists(pth) else ''
-
-        def code_only(text):
-            # 註解裡寫到鍵、型別不算接好（只看程式）
-            return re.sub(r'//[^\n]*', '', text)
-
-        def owner_types(k):
-            # 宣告 static let syncKey = "k" 的型別（往上找最近的 struct／class／enum／extension）
-            out = set()
-            for rel in git('ls-files', '--cached', '--others', '--exclude-standard', 'LifeGood').splitlines():   # 新檔還沒 add 也要找得到
-                if not rel.endswith('.swift'):
-                    continue
-                lines = read(rel).splitlines()
-                for n, l in enumerate(lines):
-                    if re.search(r'static let syncKey\s*=\s*"' + re.escape(k) + '"', l):
-                        for back in range(n, -1, -1):
-                            m = re.match(r'^\s*(?:@\w+\s+)*(?:(?:public|internal|private|fileprivate|final)\s+)*(?:struct|class|enum|extension)\s+(\w+)', lines[back])
-                            if m:
-                                out.add(m.group(1))
-                                break
-            return out
-
-        def mentioned(text, k, types):
-            return f'"{k}"' in text or any(f'{t}.syncKey' in text for t in types)
-
-        cs_text = read('LifeGood/Models/CloudSyncManager.swift')
+        cs_text = read_rel('LifeGood/Models/CloudSyncManager.swift')
         sync_list = code_only(' '.join(re.findall(r'static let syncKeys: \[String\] = \[(.*?)\n\s*\]', cs_text, re.S)))
-        ls_text = read('LifeGood/Models/LifeStore.swift')
-        owned = code_only(' '.join(re.findall(r'static let ownedKeys: Set<String> = \[(.*?)\n\s*\]', ls_text, re.S)))
-        ue_text = code_only(read('LifeGood/Models/UnifiedExport.swift'))
-        not_synced, not_owned, not_backed = [], [], []
+        ls_text = code_only(read_rel('LifeGood/Models/LifeStore.swift'))
+        owned = ' '.join(re.findall(r'static let ownedKeys: Set<String> = \[(.*?)\n\s*\]', ls_text, re.S))
+        bodies = {n: func_body(ls_text, n) for n in ('save', 'load', 'reloadFromCloud')}
+        ue_text = code_only(read_rel('LifeGood/Models/UnifiedExport.swift'))
+        bundle = re.search(r'struct LifeBundle: Codable \{(.*?)\n    \}', ue_text, re.S)
+        bundle_text = bundle.group(1) if bundle else ''
+        not_synced, not_owned, not_stored, not_backed = [], [], [], []
         for k in sorted(new_sync_ok):
-            types = owner_types(k)
-            if not mentioned(sync_list, k, types):
+            types = key_owner_types(k)
+            if not key_mentioned(sync_list, k, types):
                 not_synced.append(k)
-            if not mentioned(owned, k, types):
+            if not key_mentioned(owned, k, types):
                 not_owned.append(k)
-            if not (f'"{k}"' in ue_text or any(re.search(r'\b' + re.escape(t) + r'\b', ue_text) for t in types)):
+            missing = [n for n, b in bodies.items() if not key_mentioned(b, k, types)]
+            if missing:
+                not_stored.append((k, missing))
+            # 完整備份：LifeBundle 有一個欄位是這個型別，build 有帶（欄位: ...），取代匯入、合併匯入都有讀（payload.life.欄位 兩次以上）
+            props = [m.group(1) for t in types
+                     for m in re.finditer(r'var (\w+): \[?' + re.escape(t) + r'\]?\?', bundle_text)]
+            ok = any(re.search(r'(?<!var )\b' + re.escape(pr) + r':\s', ue_text)   # build 那一行（宣告那一行不算）
+                     and len(re.findall(r'payload\.life\.' + re.escape(pr) + r'\b', ue_text)) >= 2 for pr in props)
+            if not ok:
                 not_backed.append(k)
         check('6 --new-sync-keys are in CloudSyncManager.syncKeys', not not_synced, not_synced)
         check('6 --new-sync-keys are in LifeStore.ownedKeys', not not_owned, not_owned)
-        check('6 --new-sync-keys types are carried by UnifiedExport (backups, snapshots)', not not_backed, not_backed)
+        check('6 --new-sync-keys are saved, loaded and merged in LifeStore (save / load / reloadFromCloud)', not not_stored, not_stored)
+        check('6 --new-sync-keys go into full backups (LifeBundle field, build, replace and merge import)', not not_backed, not_backed)
         unused_sync = sorted(new_sync_ok - {m for _, m in keys})
         check('6 --new-sync-keys all appear in added lines', not unused_sync, unused_sync)
     suite = [(f, l.strip()[:80]) for f, l in added if f.endswith('.swift') and 'UserDefaults(suiteName' in l]

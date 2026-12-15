@@ -1261,8 +1261,7 @@ struct DepartmentDetailView: View {
         }
         let all = sortedDept.filter { !retiredIds.contains($0.id) }
         let equipments = all.filter(passes)
-        // [v25.691] 「已停用（N 台）」摺疊裡面也照選的方式排（以前一律照名稱）
-        let retiredShown = sortedDept.filter { retiredIds.contains($0.id) && passes($0) }
+        let retiredShown = inDept.filter { retiredIds.contains($0.id) && passes($0) }
         let emptyText = all.isEmpty
             ? (retiredShown.isEmpty ? "尚無設備，按右側 + 新增機台" : "使用中的機台都沒了，停用的在下面")
             : "沒有符合篩選的機台"

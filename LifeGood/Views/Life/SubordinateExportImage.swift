@@ -584,10 +584,12 @@ enum SubExportImage {
     }
 
     private static func timelineLook(_ x: SubExportModel.TimelineLine) -> (icon: String, color: Color) {
-        if x.isAlarm { return ("exclamationmark.triangle.fill", .red) }
+        // [v25.691] 停機、完成復機、警報的顏色照進階設定（跟執掌分頁同一套）；圖案維持匯出圖自己的這一套
+        let custom: Color? = x.colorKey.map { EquipmentLogPalette.color($0) }
+        if x.isAlarm { return ("exclamationmark.triangle.fill", custom ?? .red) }
         switch x.phase {
-        case "停機": return ("pause.circle.fill", .orange)
-        case "完成復機": return ("play.circle.fill", .green)
+        case "停機": return ("pause.circle.fill", custom ?? .orange)
+        case "完成復機": return ("play.circle.fill", custom ?? .green)
         default: return ("wrench.fill", .teal)
         }
     }

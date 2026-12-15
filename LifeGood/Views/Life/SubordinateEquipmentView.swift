@@ -1179,9 +1179,10 @@ struct EquipmentEditorSheet: View {
     }
 
     private static func deleteMessage(retired: Bool) -> String {
+        // [v25.691] 多寫「自訂項目的紀錄」（Change 等；機台刪掉就看不到了）
         retired
-            ? "PM、警報紀錄會一起刪掉，不能復原。"
-            : "PM、警報紀錄會一起刪掉，不能復原。只是不用了的話，可以改成停用：紀錄都留著，按〔儲存〕就生效，隨時可以重新啟用。"
+            ? "PM、警報和自訂項目的紀錄會一起刪掉，不能復原。"
+            : "PM、警報和自訂項目的紀錄會一起刪掉，不能復原。只是不用了的話，可以改成停用：紀錄都留著，按〔儲存〕就生效，隨時可以重新啟用。"
     }
 
     /// [v25.390] 複製模式：把來源機台的上下游關係也複製一份到新機台上。
@@ -2068,7 +2069,7 @@ struct EquipmentDetailCard: View {
                 HStack(spacing: 8) {
                     Image(systemName: "clock")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(.tertiary)
-                    Text("尚無記錄。按右上「＋」新增 PM、警報或 Change；在任務、報告、會議的編輯畫面選這台機台，也會出現在這裡")
+                    Text(Self.emptyHint(menuKinds))   // [v25.691] ＋選單裡現在有哪幾種就寫哪幾種
                         .font(.caption).foregroundStyle(.tertiary)
                 }
                 .padding(.horizontal, 14).padding(.bottom, 14)
@@ -2082,6 +2083,14 @@ struct EquipmentDetailCard: View {
         .background(Color(.systemBackground))
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .padding(.horizontal)
+    }
+
+    /// [v25.691] 空的時間軸提示：＋選單裡現在有哪幾種就寫哪幾種（改名、拿掉之後也對得上；太多只寫前四種）
+    private static func emptyHint(_ kinds: [EquipmentLogKind]) -> String {
+        let names: [String] = kinds.map { $0.name }
+        var list: String = names.isEmpty ? "紀錄" : names.prefix(4).joined(separator: "、")
+        if names.count > 4 { list += " 等" }
+        return "尚無記錄。按右上「＋」新增" + list + "；在任務、報告、會議的編輯畫面選這台機台，也會出現在這裡"
     }
 
     /// [v25.691] 時間軸上畫出來的自訂紀錄有哪幾種（同名只列一次，照畫出來的先後）
@@ -2150,11 +2159,13 @@ struct EquipmentDetailCard: View {
                 Label("刪除", systemImage: "trash")
             }
         } label: {
+            // 點得到的範圍 40×36，排版只佔 20 高（上下負 padding）：列不會變高
             Image(systemName: "ellipsis")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(.secondary)
-                .frame(width: 26, height: 20)
+                .frame(width: 40, height: 36)
                 .contentShape(Rectangle())
+                .padding(.vertical, -8)
         }
         .accessibilityLabel("這筆紀錄的動作")
     }

@@ -54,13 +54,15 @@ struct EquipmentLogEditorSheet: View {
     }
 
     /// 可以選的項目：沒拿掉的 Change 和自己加的（PM、警報存在機台上，不在這裡換）。
-    /// 改舊的那一筆時，它原本那一種就算拿掉、刪掉了也照列，存一次不會被換掉
+    /// 改舊的那一筆時，它原本那一種就算拿掉、刪掉了也照列（選了別種之後也還選得回來），存一次不會被換掉；
+    /// 新增時從＋選單點的那一種也一定在（剛好在另一台被拿掉也一樣）
     private var choices: [EquipmentLogKind] {
         var list: [EquipmentLogKind] = lifeStore.equipmentLogKindsShown.filter { !EquipmentLogDefaults.isBuiltin($0.id) }
-        if !list.contains(where: { $0.id == kindId }) {
-            if let k = lifeStore.equipmentLogKind(kindId) {
+        let original: String = request.editing?.kindId ?? request.kindId
+        for id in [original, kindId] where !id.isEmpty && !list.contains(where: { $0.id == id }) {
+            if let k = lifeStore.equipmentLogKind(id) {
                 list.append(k)
-            } else if let lg = request.editing, lg.kindId == kindId {
+            } else if let lg = request.editing, lg.kindId == id {
                 let s: EquipmentLogStyle = lifeStore.equipmentLogStyle(lg)
                 list.append(EquipmentLogKind(id: lg.kindId, name: s.name, icon: s.icon, color: s.colorKey,
                                              order: Int.max, removed: true))
@@ -240,20 +242,17 @@ struct EquipmentLogKindsView: View {
         }
     }
 
+    /// 〔編輯〕一律在右上（說明寫的就是右上）；從機台詳情用 sheet 打開時左上多一顆〔關閉〕（跟機台詳情同一個字，
+    /// 不用「完成」：拖曳時〔編輯〕會變成〔完成〕，兩顆同名會按錯）
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if showsDoneButton {
             ToolbarItem(placement: .topBarLeading) {
-                EditButton()
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("完成") { dismiss() }
+                Button("關閉") { dismiss() }
             }
         }
-        if !showsDoneButton {
-            ToolbarItem(placement: .topBarTrailing) {
-                EditButton()
-            }
+        ToolbarItem(placement: .topBarTrailing) {
+            EditButton()
         }
     }
 
@@ -338,18 +337,37 @@ struct EquipmentLogKindsView: View {
     }
 
     private func hiddenRow(_ k: EquipmentLogKind) -> some View {
-        HStack(spacing: 12) {
+        // 已經有同名的項目在＋選單裡：先不給加回來（兩個同名的選單分不出來），說明要先改掉那一個的名字
+        let clash: Bool = Self.nameClash(k, in: lifeStore.equipmentLogKindsShown)
+        return HStack(spacing: 12) {
             EquipmentLogKindDisc(style: EquipmentLogStyle(k))
                 .opacity(0.5)
-            Text(k.name)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(k.name)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if clash {
+                    Text("＋選單已經有同名的項目，先把那一個改名才能加回來")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            }
             Spacer(minLength: 8)
             Button("加回來") {
                 lifeStore.restoreEquipmentLogKind(id: k.id)
             }
             .buttonStyle(.borderless)
             .font(.subheadline.weight(.semibold))
+            .disabled(clash)
+        }
+    }
+
+    /// 這一種的名字跟 list 裡別的那一種一樣（不分大小寫、去頭尾空白）
+    static func nameClash(_ k: EquipmentLogKind, in list: [EquipmentLogKind]) -> Bool {
+        let n: String = k.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !n.isEmpty else { return false }
+        return list.contains { o in
+            o.id != k.id && o.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == n
         }
     }
 
@@ -421,12 +439,14 @@ struct EquipmentLogKindEditor: View {
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// 跟別的（沒拿掉的）項目同名
+    /// 跟別的項目同名：＋選單裡的，加上拿掉的出廠項目（之後加回來會撞名）；自己加、已經刪掉的不算
     private var duplicateName: Bool {
         let n: String = trimmedName.lowercased()
         guard !n.isEmpty else { return false }
-        return lifeStore.equipmentLogKindsShown.contains { k in
-            k.id != kindId && k.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == n
+        return lifeStore.equipmentLogKindsAll.contains { k in
+            k.id != kindId
+                && (!k.removed || EquipmentLogDefaults.isDefault(k.id))
+                && k.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == n
         }
     }
 
@@ -502,7 +522,7 @@ struct EquipmentLogKindEditor: View {
                 Text(name)
                     .foregroundStyle(.secondary)
             } else {
-                TextField("例：Change、軟體更新、校正", text: $name)
+                TextField("例：軟體更新、校正、換料", text: $name)
             }
         } header: {
             Text("名字")
@@ -515,7 +535,7 @@ struct EquipmentLogKindEditor: View {
         if isBuiltin {
             return "內建項目的名字不能改：PM 停機、PM 完成復機會切出保養中的區間，警報會自動掛任務給機台負責人。"
         }
-        if duplicateName { return "已經有同名的項目了，換一個名字。" }
+        if duplicateName { return "已經有同名的項目了（拿掉的也算），換一個名字。" }
         if tooLong { return "名字最多 16 個字。" }
         return "＋選單和時間軸上會寫這個名字。"
     }

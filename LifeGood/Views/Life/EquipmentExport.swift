@@ -1459,7 +1459,7 @@ private enum EquipmentExportComposer {
                               blockedText: nil, countText: nil, isOn: m.has(.board)))
         out.append(EqXPickRow(section: .note, title: "備註", caption: "這台機台的備註全文；沒寫就不放",
                               blockedText: nil, countText: noteCount, isOn: m.has(.note)))
-        out.append(EqXPickRow(section: .timeline, title: "機台時間軸", caption: "PM、警報、Change 等自訂紀錄、任務、報告、會議",
+        out.append(EqXPickRow(section: .timeline, title: "機台時間軸", caption: "PM、警報、自訂項目的紀錄、任務、報告、會議",
                               blockedText: nil, countText: countText(m.rows.count, unit: "筆"),
                               isOn: m.has(.timeline)))
         out.append(EqXPickRow(section: .response, title: "警報處理回報",

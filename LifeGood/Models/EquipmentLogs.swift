@@ -37,13 +37,18 @@ struct EquipmentLogKind: Codable, Equatable, Identifiable {
     var order: Int
     /// 拿掉了：出廠的＝不放在＋選單（設定頁可以加回來）；自己加的＝刪掉（墓碑，不再列）。已經記的紀錄都照留
     var removed: Bool
-    /// 寫入一律填；讀到 nil 當 distantPast
+    /// 名字、圖案、顏色上次改的時間（distantPast＝沒改過；讀到 nil 也當 distantPast）
     var updatedAt: Date?
+    /// 順序上次改的時間（nil＝跟 updatedAt 一樣）
+    var orderAt: Date?
+    /// 拿掉、加回來上次改的時間（nil＝跟 updatedAt 一樣）
+    var removedAt: Date?
     /// 以後的版本多加的欄位原樣留著、原樣寫回（這台存一次不會洗掉）
     var extra: [String: JSONValue]?
 
     init(id: String, name: String, icon: String, color: String, order: Int,
-         removed: Bool = false, updatedAt: Date? = nil, extra: [String: JSONValue]? = nil) {
+         removed: Bool = false, updatedAt: Date? = nil, orderAt: Date? = nil, removedAt: Date? = nil,
+         extra: [String: JSONValue]? = nil) {
         self.id = id
         self.name = name
         self.icon = icon
@@ -51,13 +56,20 @@ struct EquipmentLogKind: Codable, Equatable, Identifiable {
         self.order = order
         self.removed = removed
         self.updatedAt = updatedAt
+        self.orderAt = orderAt
+        self.removedAt = removedAt
         self.extra = extra
     }
+
+    /// 三組各自的時間（合併時各取後改的）
+    var styleStamp: Date { updatedAt ?? .distantPast }
+    var orderStamp: Date { orderAt ?? updatedAt ?? .distantPast }
+    var removedStamp: Date { removedAt ?? updatedAt ?? .distantPast }
 }
 
 extension EquipmentLogKind {
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, name, icon, color, order, removed, updatedAt
+        case id, name, icon, color, order, removed, updatedAt, orderAt, removedAt
     }
     static let knownKeys: Set<String> = Set(CodingKeys.allCases.map { $0.rawValue })
 
@@ -70,6 +82,8 @@ extension EquipmentLogKind {
         order = (try? c.decodeIfPresent(Int.self, forKey: .order)) ?? 0
         removed = (try? c.decodeIfPresent(Bool.self, forKey: .removed)) ?? false
         updatedAt = try? c.decodeIfPresent(Date.self, forKey: .updatedAt)
+        orderAt = try? c.decodeIfPresent(Date.self, forKey: .orderAt)
+        removedAt = try? c.decodeIfPresent(Date.self, forKey: .removedAt)
         extra = CompetencyCoding.readExtra(decoder, known: Self.knownKeys)
     }
 
@@ -83,11 +97,51 @@ extension EquipmentLogKind {
         try c.encode(order, forKey: .order)
         try c.encode(removed, forKey: .removed)
         try c.encodeIfPresent(updatedAt, forKey: .updatedAt)
+        try c.encodeIfPresent(orderAt, forKey: .orderAt)
+        try c.encodeIfPresent(removedAt, forKey: .removedAt)
     }
 
-    /// 照 id 合併：同一種取 updatedAt 新的（一樣新留 mine）；只有一邊有就留著（iCloud 增量、備份合併匯入共用）
+    /// 照 id 合併（iCloud 增量、備份合併匯入共用）；只有一邊有就留著。
+    /// 同一種分三組各取後改的：名字圖案顏色看 updatedAt、順序看 orderAt、拿掉加回來看 removedAt（一樣新留 mine）——
+    /// 一台拖曳換順序、另一台同時換顏色，兩邊改的都留得住；刪掉的墓碑不會被另一台換顏色長回來
     static func merged(_ mine: [EquipmentLogKind], _ other: [EquipmentLogKind]) -> [EquipmentLogKind] {
-        CompetencyCoding.mergeList(mine, other, key: { $0.id }, stamp: { $0.updatedAt ?? .distantPast }) ?? []
+        var out: [EquipmentLogKind] = mine
+        var index: [String: Int] = [:]
+        for (i, k) in out.enumerated() { index[k.id] = i }
+        for o in other {
+            if let i = index[o.id] {
+                out[i] = combined(out[i], o)
+            } else {
+                index[o.id] = out.count
+                out.append(o)
+            }
+        }
+        return out
+    }
+
+    /// 同一種的兩份合成一份（a＝mine，一樣新留 a）
+    static func combined(_ a: EquipmentLogKind, _ b: EquipmentLogKind) -> EquipmentLogKind {
+        var r: EquipmentLogKind = a
+        if b.styleStamp > a.styleStamp {
+            r.name = b.name
+            r.icon = b.icon
+            r.color = b.color
+            r.updatedAt = b.updatedAt
+            r.extra = b.extra
+        }
+        if b.orderStamp > a.orderStamp {
+            r.order = b.order
+            r.orderAt = b.orderStamp
+        } else {
+            r.orderAt = a.orderStamp
+        }
+        if b.removedStamp > a.removedStamp {
+            r.removed = b.removed
+            r.removedAt = b.removedStamp
+        } else {
+            r.removedAt = a.removedStamp
+        }
+        return r
     }
 }
 
@@ -395,12 +449,17 @@ extension LifeStore {
             .sorted { $0.date > $1.date }
     }
 
-    /// 這一種一共記了幾筆（刪掉的不算；設定頁刪除前的提醒）
+    /// 這一種一共記了幾筆（刪掉的不算；機台已經刪掉的也不算：那幾筆看不到了。設定頁刪除前的提醒）
     func equipmentLogCount(kindId: String) -> Int {
-        equipmentLogs.filter { $0.kindId == kindId && !$0.deleted }.count
+        let alive = Set(equipmentPool.map { $0.id })
+        return equipmentLogs.filter { $0.kindId == kindId && !$0.deleted && alive.contains($0.equipmentId) }.count
     }
 
     // MARK: 紀錄
+    //
+    // 刪機台時不動這裡的紀錄（v25.643 機台停用也一樣）：機台不在了，那幾筆就看不到（畫面、匯出都照機台篩）；
+    // 用快照、備份把機台救回來時，那幾筆跟著回來。要是刪機台時一起標成刪掉，那個比較新的墓碑會在救回來之後
+    // 從另一台同步回來，把 Change 又蓋掉（審查 12/15）。
 
     /// 新增一筆（機台詳情＋選單）。一次存檔
     func addEquipmentLog(equipmentId: UUID, kindId: String, date: Date, note: String, now: Date = Date()) {
@@ -443,26 +502,52 @@ extension LifeStore {
         equipmentLogs = list
     }
 
-    /// 刪機台時這台的紀錄一起改成墓碑（LifeStore.deleteEquipment 叫；那邊包在 isLoading 裡，最後一次存檔）
-    func markEquipmentLogsDeleted(equipmentId: UUID, now: Date = Date()) {
-        guard equipmentLogs.contains(where: { $0.equipmentId == equipmentId && !$0.deleted }) else { return }
-        var list: [EquipmentLog] = equipmentLogs
-        for i in list.indices where list[i].equipmentId == equipmentId && !list[i].deleted {
-            list[i].deleted = true
-            list[i].updatedAt = now
+    // MARK: 項目設定
+    //
+    // 一種分三組各記時間（名字圖案顏色 updatedAt、順序 orderAt、拿掉加回來 removedAt），合併時各取後改的（EquipmentLogKind.merged）。
+    // 所以每個動作只動自己那一組的時間、另外兩組照存著的那一份：拖曳換順序不會把另一台剛換的顏色蓋回去。
+
+    /// 在 list 裡改一種：從存著的那一份出發（沒存過＝畫面上的出廠那一份，三組時間都當沒改過），改完放回去。找不到＝nil
+    private func kindList(_ list: [EquipmentLogKind], changing id: String,
+                          _ change: (inout EquipmentLogKind) -> Void) -> [EquipmentLogKind]? {
+        var k: EquipmentLogKind
+        if let stored = list.last(where: { $0.id == id }) {
+            k = stored
+            k.orderAt = stored.orderStamp
+            k.removedAt = stored.removedStamp
+        } else if let shown = equipmentLogKind(id) {
+            k = shown
+            k.updatedAt = .distantPast
+            k.orderAt = .distantPast
+            k.removedAt = .distantPast
+        } else {
+            return nil
         }
-        equipmentLogs = list
+        change(&k)
+        if EquipmentLogDefaults.isBuiltin(k.id), let d = EquipmentLogDefaults.defaultKind(k.id) { k.name = d.name }
+        var out: [EquipmentLogKind] = list.filter { $0.id != id }
+        out.append(k)
+        return out
     }
 
-    // MARK: 項目設定
-
-    /// 新增或改一種（設定頁〔儲存〕）。內建三種的名字不寫進去（一律用出廠的）
+    /// 新增一種（自己加的）或改一種的名字、圖案、顏色（設定頁〔新增〕〔儲存〕）。內建三種的名字不寫進去（一律用出廠的）
     func saveEquipmentLogKind(_ kind: EquipmentLogKind, now: Date = Date()) {
-        var k = kind
-        if EquipmentLogDefaults.isBuiltin(k.id), let d = EquipmentLogDefaults.defaultKind(k.id) { k.name = d.name }
-        k.updatedAt = now
-        var list: [EquipmentLogKind] = equipmentLogKinds.filter { $0.id != k.id }
-        list.append(k)
+        if equipmentLogKind(kind.id) == nil {
+            var k: EquipmentLogKind = kind
+            k.updatedAt = now
+            k.orderAt = now
+            k.removedAt = now
+            var list: [EquipmentLogKind] = equipmentLogKinds
+            list.append(k)
+            equipmentLogKinds = list
+            return
+        }
+        guard let list = kindList(equipmentLogKinds, changing: kind.id, { x in
+            x.name = kind.name
+            x.icon = kind.icon
+            x.color = kind.color
+            x.updatedAt = now
+        }) else { return }
         equipmentLogKinds = list
     }
 
@@ -473,42 +558,39 @@ extension LifeStore {
 
     /// 拿掉一種：出廠的＝不放在＋選單；自己加的＝刪掉（墓碑）。已經記的紀錄都照留
     func removeEquipmentLogKind(id: String, now: Date = Date()) {
-        guard var k = equipmentLogKind(id), !k.removed else { return }
-        k.removed = true
-        saveEquipmentLogKind(k, now: now)
+        guard let cur = equipmentLogKind(id), !cur.removed,
+              let list = kindList(equipmentLogKinds, changing: id, { x in
+                  x.removed = true
+                  x.removedAt = now
+              }) else { return }
+        equipmentLogKinds = list
     }
 
     /// 拿掉的出廠項目加回來（放回原本的順序）
     func restoreEquipmentLogKind(id: String, now: Date = Date()) {
-        guard EquipmentLogDefaults.isDefault(id), var k = equipmentLogKind(id), k.removed else { return }
-        k.removed = false
-        saveEquipmentLogKind(k, now: now)
+        guard EquipmentLogDefaults.isDefault(id), let cur = equipmentLogKind(id), cur.removed,
+              let list = kindList(equipmentLogKinds, changing: id, { x in
+                  x.removed = false
+                  x.removedAt = now
+              }) else { return }
+        equipmentLogKinds = list
     }
 
-    /// 換順序（設定頁拖曳）：照傳進來的順序重新編號，有變的那幾種才寫
+    /// 換順序（設定頁拖曳）：照傳進來的順序重新編號，有變的那幾種才寫、只動順序那一組
     func reorderEquipmentLogKinds(_ orderedIds: [String], now: Date = Date()) {
         let all: [EquipmentLogKind] = equipmentLogKindsAll
+        // 拿掉的出廠項目（不在拖曳清單裡）排到最後面，加回來的時候不會跟別人撞號（自己加、已經刪掉的不再列，不用動）
+        let hidden: [String] = all.filter { !orderedIds.contains($0.id) && EquipmentLogDefaults.isDefault($0.id) }.map { $0.id }
+        let wanted: [String] = orderedIds + hidden
         var list: [EquipmentLogKind] = equipmentLogKinds
         var changed = false
-        for (i, id) in orderedIds.enumerated() {
-            guard var k = all.first(where: { $0.id == id }), k.order != i else { continue }
-            k.order = i
-            if EquipmentLogDefaults.isBuiltin(k.id), let d = EquipmentLogDefaults.defaultKind(k.id) { k.name = d.name }
-            k.updatedAt = now
-            list.removeAll { $0.id == id }
-            list.append(k)
-            changed = true
-        }
-        // 拿掉的出廠項目（不在拖曳清單裡）排到最後面，加回來的時候不會跟別人撞號（自己加、已經刪掉的不再列，不用動）
-        let tail: Int = orderedIds.count
-        let hidden: [EquipmentLogKind] = all.filter { !orderedIds.contains($0.id) && EquipmentLogDefaults.isDefault($0.id) }
-        for (j, k0) in hidden.enumerated() where k0.order != tail + j {
-            var k = k0
-            k.order = tail + j
-            if EquipmentLogDefaults.isBuiltin(k.id), let d = EquipmentLogDefaults.defaultKind(k.id) { k.name = d.name }
-            k.updatedAt = now
-            list.removeAll { $0.id == k.id }
-            list.append(k)
+        for (i, id) in wanted.enumerated() {
+            guard let cur = all.first(where: { $0.id == id }), cur.order != i,
+                  let next = kindList(list, changing: id, { x in
+                      x.order = i
+                      x.orderAt = now
+                  }) else { continue }
+            list = next
             changed = true
         }
         if changed { equipmentLogKinds = list }
