@@ -270,8 +270,10 @@
 		A01B000001001650 /* CompetencyMilestoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001650 /* CompetencyMilestoneView.swift */; };
 		A01B000001001651 /* CompetencyOneOnOneSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001651 /* CompetencyOneOnOneSheet.swift */; };
 		A01B000001001652 /* WalletAutoRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001652 /* WalletAutoRecord.swift */; };
+		A01B000001001901 /* HomeHubSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001901 /* HomeHubSync.swift */; };
 		A01B000001001653 /* WalletRecordIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001653 /* WalletRecordIntent.swift */; };
 		A01B000001001654 /* WalletAutoRecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001654 /* WalletAutoRecordView.swift */; };
+		A01B000001001902 /* HomeHubSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001902 /* HomeHubSettingsView.swift */; };
 		A01B000001001655 /* FixedAmountUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001655 /* FixedAmountUpdate.swift */; };
 		A01B000001001656 /* StockEditorSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001656 /* StockEditorSeed.swift */; };
 		A01B000001001657 /* HorizontalSwipeGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001657 /* HorizontalSwipeGesture.swift */; };
@@ -772,8 +774,10 @@
 		A01A000001001650 /* CompetencyMilestoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompetencyMilestoneView.swift; sourceTree = "<group>"; };
 		A01A000001001651 /* CompetencyOneOnOneSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompetencyOneOnOneSheet.swift; sourceTree = "<group>"; };
 		A01A000001001652 /* WalletAutoRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletAutoRecord.swift; sourceTree = "<group>"; };
+		A01A000001001901 /* HomeHubSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeHubSync.swift; sourceTree = "<group>"; };
 		A01A000001001653 /* WalletRecordIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletRecordIntent.swift; sourceTree = "<group>"; };
 		A01A000001001654 /* WalletAutoRecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletAutoRecordView.swift; sourceTree = "<group>"; };
+		A01A000001001902 /* HomeHubSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeHubSettingsView.swift; sourceTree = "<group>"; };
 		A01A000001001655 /* FixedAmountUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixedAmountUpdate.swift; sourceTree = "<group>"; };
 		A01A000001001656 /* StockEditorSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockEditorSeed.swift; sourceTree = "<group>"; };
 		A01A000001001657 /* HorizontalSwipeGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HorizontalSwipeGesture.swift; sourceTree = "<group>"; };
@@ -1281,6 +1285,7 @@
 				A01A000001001544 /* WidgetMoneyExtras.swift */,
 				A01A000001001545 /* AIExpenseCommitter.swift */,
 				A01A000001001652 /* WalletAutoRecord.swift */,
+				A01A000001001901 /* HomeHubSync.swift */,
 				A01A000001001653 /* WalletRecordIntent.swift */,
 				A01A000001001655 /* FixedAmountUpdate.swift */,
 				A01A000001001656 /* StockEditorSeed.swift */,
@@ -1338,6 +1343,7 @@
 				A01A00000100003D /* PaywallView.swift */,
 				A01A000001000043 /* EInvoiceSetupView.swift */,
 				A01A000001001654 /* WalletAutoRecordView.swift */,
+				A01A000001001902 /* HomeHubSettingsView.swift */,
 				A01A000001000103 /* MultiPhotoGallery.swift */,
 				A01A000001000207 /* MapAlbumSheet.swift */,
 				A01A000001001507 /* PhotoSlideshowView.swift */,
@@ -2065,8 +2071,10 @@
 				A01B000001001650 /* CompetencyMilestoneView.swift in Sources */,
 				A01B000001001651 /* CompetencyOneOnOneSheet.swift in Sources */,
 				A01B000001001652 /* WalletAutoRecord.swift in Sources */,
+				A01B000001001901 /* HomeHubSync.swift in Sources */,
 				A01B000001001653 /* WalletRecordIntent.swift in Sources */,
 				A01B000001001654 /* WalletAutoRecordView.swift in Sources */,
+				A01B000001001902 /* HomeHubSettingsView.swift in Sources */,
 				A01B000001001655 /* FixedAmountUpdate.swift in Sources */,
 				A01B000001001656 /* StockEditorSeed.swift in Sources */,
 				A01B000001001657 /* HorizontalSwipeGesture.swift in Sources */,
@@ -2571,7 +2579,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1442;
+				CURRENT_PROJECT_VERSION = 1443;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -2592,7 +2600,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.689;
+				MARKETING_VERSION = 25.690;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -2636,7 +2644,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1442;
+				CURRENT_PROJECT_VERSION = 1443;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -2651,7 +2659,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.689;
+				MARKETING_VERSION = 25.690;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;

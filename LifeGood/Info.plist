@@ -39,6 +39,21 @@
 		<string>remote-notification</string>
 		<string>audio</string>
 	</array>
+	<!-- [v25.690] 家庭中樞（HomeHubSync）：家裡 Mac mini 的內網網址（….ts.net）沒有 https 憑證，
+	     但 Tailscale 那條線本身就加密，所以只開這一個網域可以用 http；別的網站照舊一定要 https。 -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>ts.net</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>會議提醒選擇「鬧鐘」時，LifeGood 會替你排一個真正會響的鬧鐘，開會前叫你。</string>
 	<!-- [v25.552] 使用者把 LifeGood 的「精確位置」關掉時，開始運動畫面請系統「這一次給精確位置」

@@ -217,6 +217,8 @@ struct LifeGoodApp: App {
                     // [財富 v7] 給網頁版的財富數字（life_wealth_facts_v1：合計、暱稱、後 4 碼、存摺上、要繳、交割、定存到期日；
                     // 沒有完整號碼、有效期限）：掛好監聽（防抖 5 秒）、馬上寫一次；跟上次一樣就不寫。第二次呼叫什麼都不做
                     WealthWebFactsWriter.shared.start(expense: expenseStore, finance: financeStore, life: lifeStore)
+                    // [v25.690] 家庭中樞：沒在設定頁連結過就什麼都不送；第二次呼叫什麼都不做
+                    HomeHubSync.shared.start(expense: expenseStore, finance: financeStore, life: lifeStore)
                     // [v25.552] 找上次跑到一半被關掉、還沒存的那幾趟（讀檔在背景，很快）。
                     // 放在其他 await 前面：開場謝幕（約 2 秒）之前就找好，LaunchGate 謝幕後問一次
                     await RunRecoveryCenter.shared.scan()
@@ -271,6 +273,8 @@ struct LifeGoodApp: App {
                         WidgetSnapshotWriter.shared.writeNow()
                         // [財富 v7] 網頁版那一包也寫一次（force：平常 App 在背景時寫手不寫，這裡是你剛離開，以這台為準）
                         WealthWebFactsWriter.shared.writeNow(force: true)
+                        // [v25.690] 家庭中樞：離開那一刻送最新的（沒連結、內容沒變就不送）
+                        HomeHubSync.shared.sendOnBackground()
                     } else if phase == .active {
                         // [v25.669] 回前景第一件事：鎖著時建出來的資料重讀（下面收待入帳、排提醒、寫小工具都要用真的資料）
                         DataGuard.reloadStoresIfNeeded()
@@ -293,6 +297,8 @@ struct LifeGoodApp: App {
                         WealthReminderCenter.shared.rebuildSoon()
                         // [v25.625 水電 v6] 待發的水電通知：那一期在別台刪了、換了種類、房子刪了或賣了就拿掉（不排新的）
                         UtilityHighNoticeCenter.shared.appBecameActive()
+                        // [v25.690] 家庭中樞：上次在外面沒連上的補送
+                        HomeHubSync.shared.appBecameActive()
                         Task {
                             await subscription.refreshStatus()
                             // [手錶 v7a] 回前景：訂閱、AI 設定可能改了，手錶包的「說一句能不能用」跟著對；

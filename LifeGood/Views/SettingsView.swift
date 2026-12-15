@@ -285,6 +285,8 @@ struct SettingsView: View {
     @State private var rateRowsRefreshToken = 0
     @State private var iCloudExpanded = false
     @State private var aiExpanded = false
+    /// [v25.690] 家庭中樞（HomeHubSettingsView.swift）
+    @State private var homeHubExpanded = false
     /// [v25.377] 靈動島今日行程
     @State private var dayTimelineExpanded = false
     /// [v2 小工具] 桌面小工具（隱藏金額）
@@ -415,7 +417,7 @@ struct SettingsView: View {
                                 Text("進階設定")
                                     .font(.subheadline.weight(.semibold))
                                 // 搬進去的四塊在主清單上已經看不到了，這一行是它們唯一的指路牌
-                                Text("電子發票・語音 AI・資料匯出匯入・卡片與圖表樣式")
+                                Text("電子發票・語音 AI・資料匯出匯入・家庭中樞・卡片與圖表樣式")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -724,6 +726,11 @@ struct SettingsView: View {
         disclosureBlock("資料匯出 / 匯入", icon: "tray.and.arrow.up.fill",
                         color: .green, isExpanded: $dataManagementExpanded) {
             dataManagementSection
+        }
+        // [v25.690] 自動送到自己架的家庭中樞（HomeHubSync）
+        disclosureBlock("家庭中樞", icon: "house.and.flag.fill",
+                        color: .cyan, isExpanded: $homeHubExpanded) {
+            HomeHubSettingsSection()
         }
         // 危險區在這一頁裡維持外露不收合：進到這一頁就是刻意要找它，
         // 再收一層只會變成找不到。難找的那一層已經由「要先點進進階設定」承擔。
