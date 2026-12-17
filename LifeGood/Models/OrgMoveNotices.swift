@@ -341,9 +341,12 @@ final class OrgMoveNoticeRouter: ObservableObject {
 /// 部屬總覽收「打開這張交接單」的兩個時機：冷啟動時通知比這一頁先到（onAppear）、已經停在部屬總覽時再點一次（onChange）
 private struct OrgMoveNoticeReceiver: ViewModifier {
     @ObservedObject private var router = OrgMoveNoticeRouter.shared
+    /// [v25.693] 不成立就不取（留給另一個也在等的頁：我的行事曆開著部屬總覽 sheet 時，讓總覽自己開）
+    let when: () -> Bool
     let action: (UUID) -> Void
 
-    init(action: @escaping (UUID) -> Void) {
+    init(when: @escaping () -> Bool, action: @escaping (UUID) -> Void) {
+        self.when = when
         self.action = action
     }
 
@@ -354,7 +357,7 @@ private struct OrgMoveNoticeReceiver: ViewModifier {
     }
 
     private func fire() {
-        guard router.token != nil else { return }
+        guard router.token != nil, when() else { return }
         if let id = router.take() { action(id) }
     }
 }
@@ -362,7 +365,12 @@ private struct OrgMoveNoticeReceiver: ViewModifier {
 extension View {
     /// [v25.596 轉組織 v3] 部屬總覽：點了交接提醒、而且只有一張時呼叫 action（那張交接單的 id；呼叫端自己確認還在）
     func onOrgMoveNotice(_ action: @escaping (UUID) -> Void) -> some View {
-        modifier(OrgMoveNoticeReceiver(action: action))
+        modifier(OrgMoveNoticeReceiver(when: { true }, action: action))
+    }
+
+    /// [v25.693] 同上，when 不成立時不取（我的行事曆：部屬總覽 sheet 開著時讓總覽自己開）
+    func onOrgMoveNotice(when: @escaping () -> Bool, _ action: @escaping (UUID) -> Void) -> some View {
+        modifier(OrgMoveNoticeReceiver(when: when, action: action))
     }
 }
 

@@ -342,6 +342,17 @@ struct MyCalendarView: View {
     /// 現在軸上選中的那一筆會跟著網址進來，直接開它的卡片。
     /// 認不出來（系統行事曆的事件，或那一筆已經被刪了）就只停在這一頁，不要彈空卡片。
     private func openPendingTimelineStop() {
+        // [v25.693] 部屬那幾張（部屬總覽、生日名單、我的績效互評、交接單）開著：先收起來、等收好再開這一張
+        //（同一頁同時只能開一張；收好要等一下，同 MainTabWidgetRoutes 等 0.6 秒）。
+        // 以前部屬總覽是另一頁，點部屬會議提醒、靈動島切到這一頁時本來就會整頁收掉（審查 12/17）
+        if deepLink.pendingTimelineStopId != nil && teamSheetOpen {
+            showTeamOverview = false
+            showBirthdaySheet = false
+            showPerformanceSheet = false
+            orgMoveSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { openPendingTimelineStop() }
+            return
+        }
         guard let stopId = deepLink.takeTimelineStop(),
               let target = DayTimelineLink.resolve(stopId: stopId, store: lifeStore) else { return }
         switch target {
@@ -440,16 +451,12 @@ struct MyCalendarView: View {
         if DeepLinkRouter.shared.takeBirthdays() { showBirthdaySheet = true }
     }
 
-    /// 點交接提醒（只有一張）：那張還在才開（同部屬總覽 openNoticeMove）。部屬總覽（sheet）開著：先關掉、等收好再開；
-    /// 別的 sheet 開著就不開（SwiftUI 一次一張）；已經開著別張交接單：先關、下一輪再開；開著同一張就不動
+    /// 點交接提醒（只有一張）：那張還在才開（同部屬總覽 openNoticeMove）。
+    /// 部屬總覽（sheet）開著時這一頁不收（CalendarTeamSheets 的 onOrgMoveNotice(when:)）：讓總覽自己開，總覽上填到一半的表單不會被收掉。
+    /// 別的 sheet、確認框開著就不開（SwiftUI 一次一張）；已經開著別張交接單：先關、下一輪再開；開著同一張就不動
     private func openNoticeMove(_ id: UUID) {
         guard let m = lifeStore.orgMoves.move(id), m.deletedAt == nil else { return }
         let req = OrgMoveSheetRequest(moveId: m.id)
-        if showTeamOverview {
-            showTeamOverview = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { orgMoveSheet = req }
-            return
-        }
         guard !otherCalendarSheetOpen else { return }
         if let cur = orgMoveSheet {
             guard cur.moveId != m.id else { return }
@@ -460,11 +467,16 @@ struct MyCalendarView: View {
         }
     }
 
-    /// 這一頁除了交接單以外的 sheet、確認框有沒有開著（點交接提醒時用）
+    /// 這一頁除了交接單以外的 sheet、確認框有沒有開著（點交接提醒時用；搜尋結果匯出的「每頁項目數」確認框也算）
     private var otherCalendarSheetOpen: Bool {
         if addPersonalKind != nil || subAddKind != nil || previewCalendarItem != nil { return true }
         if searchSharePayload != nil || sessionEdit != nil || openTarget != nil || lateRequest != nil { return true }
-        return showBirthdaySheet || showPerformanceSheet
+        return showTeamOverview || showBirthdaySheet || showPerformanceSheet || askExportPageSize
+    }
+
+    /// 部屬那幾張（部屬總覽、生日名單、我的績效互評、交接單）有沒有開著（點部屬會議提醒、靈動島時先收起來）
+    private var teamSheetOpen: Bool {
+        showTeamOverview || showBirthdaySheet || showPerformanceSheet || orgMoveSheet != nil
     }
 
     /// 顯示 Apple 行事曆狀態 banner：未授權／拒絕時顯示，已授權則隱藏
@@ -2150,7 +2162,8 @@ private struct CalendarTeamSheets: ViewModifier {
                     .appStores()
             }
             .onDeepLinkTeam(openTask: openTask, openBirthdays: openBirthdays)
-            .onOrgMoveNotice { id in openNotice(id) }
+            // 部屬總覽（sheet）開著時不收交接提醒：讓總覽自己開（它會看自己有沒有別的表單開著，不會被收掉）
+            .onOrgMoveNotice(when: { !showTeamOverview }) { id in openNotice(id) }
     }
 }
 
