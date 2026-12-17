@@ -13,6 +13,9 @@ struct ChangelogEntry: Identifiable {
 /// 慣例：**每次改版在最上面新增一筆**（新到舊）。
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "25.692", build: 1445, date: "2026/12/17", notes: [
+            "【新增】**我的行事曆可以幫部屬請假**：右上「＋」多了〔幫部屬請假〕，選好部屬就打開原本的請假面板，日期先帶行事曆選著的那一天。",
+        ]),
         ChangelogEntry(version: "25.691", build: 1444, date: "2026/12/15", notes: [
             "【新增】**機台詳情可以記 Change**：時間軸右上＋多了「Change」，把改了哪個參數、換了什麼硬體記下來，跟 PM、警報排在同一條時間軸，匯出圖片和文字也會帶。",
             "【新增】**設定 → 進階設定 → 機台時間軸項目**：＋選單的項目可以自己新增、刪除、換順序，也能換圖案和顏色（PM 停機、PM 完成復機、警報的名字不變）。",

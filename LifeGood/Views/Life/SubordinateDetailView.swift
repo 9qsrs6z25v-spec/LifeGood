@@ -3060,12 +3060,15 @@ struct RecordEditorSheet: View {
 /// 可從行事曆 / 部屬總覽的「＋」新增的部屬項目類型
 enum SubAddKind: String, Identifiable, CaseIterable {
     case task, meeting, report
+    /// [v25.692] 幫部屬請假（我的行事曆右上「＋」；選好人之後開既有的請假面板 RecordEditorSheet）
+    case leave
     var id: String { rawValue }
     var title: String {
         switch self {
         case .task: return "部屬任務"
         case .meeting: return "部屬會議"
         case .report: return "部屬報告"
+        case .leave: return "部屬請假"
         }
     }
     var icon: String {
@@ -3073,14 +3076,17 @@ enum SubAddKind: String, Identifiable, CaseIterable {
         case .task: return "checklist"
         case .meeting: return "person.3.fill"
         case .report: return "doc.text.fill"
+        case .leave: return "calendar.badge.clock"   // 跟請假面板「請假資訊」那一節同一個圖示
         }
     }
     /// 對齊全檔案「任務＝cyan／會議＝indigo／報告＝purple」識別色慣例（見 CompletedEntry.Kind.color）
+    /// [v25.692] 請假＝teal（跟請假面板 RecordEditorSheet.accent 同色）
     var color: Color {
         switch self {
         case .task: return .cyan
         case .meeting: return .indigo
         case .report: return .purple
+        case .leave: return .teal
         }
     }
 }
@@ -3090,6 +3096,8 @@ struct AddSubItemSheet: View {
     @EnvironmentObject var lifeStore: LifeStore
     @Environment(\.dismiss) private var dismiss
     let kind: SubAddKind
+    /// [v25.692] 請假的預設日期（我的行事曆選著的那一天；nil＝今天）。任務、會議、報告用不到
+    var initialDate: Date? = nil
     @State private var pickedSubId: UUID?
     @State private var emptyIconPulse = false
     @State private var emptyPulseTask: Task<Void, Never>?
@@ -3102,6 +3110,8 @@ struct AddSubItemSheet: View {
             case .task:    TaskEditorSheet(subordinateId: subId, editing: nil)
             case .meeting: MeetingEditorSheet(subordinateId: subId, editing: nil)
             case .report:  WeeklyReportEditorSheet(subordinateId: subId, editing: nil)
+            // [v25.692] 既有的請假面板（部屬卡片、班表格子按請假開的同一張）；日期先帶行事曆選著的那一天、08:30–17:30
+            case .leave:   RecordEditorSheet(subordinateId: subId, type: .leave, editing: nil, initialDate: initialDate)
             }
         } else {
             NavigationStack {

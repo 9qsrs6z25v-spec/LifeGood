@@ -247,7 +247,8 @@ struct MyCalendarView: View {
                     .appStores()
             }
             .sheet(item: $subAddKind) { kind in
-                AddSubItemSheet(kind: kind)
+                // [v25.692] 幫部屬請假：日期先帶行事曆選著的那一天
+                AddSubItemSheet(kind: kind, initialDate: selectedDate)
                     .appStores()
             }
             .sheet(item: $previewCalendarItem) { item in
@@ -342,6 +343,8 @@ struct MyCalendarView: View {
                 Button { DispatchQueue.main.async { subAddKind = .task } } label: { Label("新增部屬任務", systemImage: "checklist") }
                 Button { DispatchQueue.main.async { subAddKind = .meeting } } label: { Label("新增部屬會議", systemImage: "person.3.fill") }
                 Button { DispatchQueue.main.async { subAddKind = .report } } label: { Label("新增部屬報告", systemImage: "doc.text.fill") }
+                // [v25.692] 先選部屬，再開既有的請假面板
+                Button { DispatchQueue.main.async { subAddKind = .leave } } label: { Label("幫部屬請假", systemImage: "calendar.badge.clock") }
             }
         } label: {
             Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(.green)

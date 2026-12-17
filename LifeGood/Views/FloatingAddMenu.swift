@@ -307,6 +307,8 @@ enum FabPalette {
         case .task: return [Color(red: 0.10, green: 0.66, blue: 0.80), Color(red: 0.04, green: 0.46, blue: 0.62)]
         case .meeting: return [Color(red: 0.40, green: 0.44, blue: 0.95), Color(red: 0.24, green: 0.27, blue: 0.78)]
         case .report: return [Color(red: 0.66, green: 0.42, blue: 0.94), Color(red: 0.48, green: 0.24, blue: 0.78)]
+        // [v25.692] 請假＝藍綠（浮動按鈕的選單目前沒有放請假；switch 要每一種都寫）
+        case .leave: return [Color(red: 0.12, green: 0.64, blue: 0.62), Color(red: 0.05, green: 0.45, blue: 0.44)]
         }
     }
 }
