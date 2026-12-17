@@ -458,11 +458,12 @@ enum AppNavigation {
     }
 
     /// [v5] 部屬今天、今天（大）的部屬那幾行 → 人生 › 職涯 › 部屬總覽（鍵名照 goToMyCalendar）
+    /// [v25.693] 部屬總覽收起來了：改到我的行事曆（點任務、點生日、交接提醒都由我的行事曆接：onDeepLinkTeam、onOrgMoveNotice）
     static func goToSubordinateOverview() {
         let d = UserDefaults.standard
         d.set(AppMode.life.rawValue, forKey: "appMode")
         d.set(LifeFeature.career.rawValue, forKey: "life_feature")
-        d.set(ManagementFeature.overview.rawValue, forKey: "management_feature")
+        d.set(ManagementFeature.calendar.rawValue, forKey: "management_feature")
     }
 
     /// [財富 v4] 理財「存款」明信片、小工具卡費／交割列、財富提醒通知 → 人生 › 財富（鍵名照 goToHealth）

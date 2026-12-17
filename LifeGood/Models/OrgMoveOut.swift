@@ -199,7 +199,7 @@ extension OrgMovePlan {
     /// 〔交出去…〕挑人頁：第一列「我」，再來是不在部屬名單、沒離職的組織人員——新部門的管理人員排前面（黃冠宇），再來新部門的人，其他照名字
     static func handOutCandidates(personId: UUID, toDeptId: UUID?, world: OrgMoveWorld) -> [OrgMoveHandOutCandidate] {
         var out: [OrgMoveHandOutCandidate] = [
-            OrgMoveHandOutCandidate(id: meId, name: "我", sub: "我先接：放在部屬總覽「我接的」，不算任何人的分數", isMe: true)
+            OrgMoveHandOutCandidate(id: meId, name: "我", sub: "我先接：放在我的行事曆「我接的」，不算任何人的分數", isMe: true)
         ]
         let activeIds = Set(world.activeSubordinates.map(\.id))
         let selfOrg: UUID? = world.orgPerson(linkedTo: personId)?.id
@@ -374,7 +374,7 @@ extension OrgMovePlan {
         }
         if !mine.isEmpty {
             out.append(OrgMovePreviewBlock(id: "mine", title: "我先接 \(mine.count) 項：\(mine.joined(separator: "、"))",
-                                           lines: ["放在部屬總覽「我接的」，做完自己打勾收掉；不算任何人的分數"]))
+                                           lines: ["放在我的行事曆「我接的」，做完自己打勾收掉；不算任何人的分數"]))
         }
         return out
     }

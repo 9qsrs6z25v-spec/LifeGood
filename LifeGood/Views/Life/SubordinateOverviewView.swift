@@ -57,6 +57,9 @@ import UIKit
 
 struct SubordinateOverviewView: View {
     @EnvironmentObject var lifeStore: LifeStore
+    /// [v25.693] 部屬總覽收起來了：從我的行事曆右上〔部屬〕選單用 sheet 打開時，左上多一顆〔關閉〕
+    var showsCloseButton = false
+    @Environment(\.dismiss) private var dismiss
     @State private var selectedDate = Date()
     @State private var heroAppeared = false
     /// 看板蛋糕鈕開啟的生日名單視窗
@@ -295,6 +298,12 @@ struct SubordinateOverviewView: View {
                     .appStores()
             }
             .toolbar {
+                // [v25.693] 從我的行事曆用 sheet 打開：左上〔關閉〕
+                if showsCloseButton {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("關閉") { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 14) {
                         exportMenu
@@ -1772,7 +1781,8 @@ struct BirthdayOverviewSheet: View {
 /// 放在「待分派」卡下面；沒有還沒收掉的就整張不出現、不佔位。左邊圓圈打勾＝收掉（不用訂閱：把開始了的交接做完）；
 /// 點標題開那張交接單（onOpenMove）。字照 OrgMovePlan.mineRows（「從王小明・10/28・原訂 11/5」）。
 /// 這裡的字只在 App 內頁；通知、小工具、手錶一個字都沒加。要退回這一件：刪這兩個 struct 與總覽 body 那兩行
-private struct OrgMoveMineCard: View {
+/// [v25.693] 拿掉 private：部屬總覽收起來之後，我的行事曆最上面也放這一張（MyCalendarView.orgMoveCards）
+struct OrgMoveMineCard: View {
     /// 點一列的標題：打開那一張交接單（moveId）
     let onOpenMove: (UUID) -> Void
 

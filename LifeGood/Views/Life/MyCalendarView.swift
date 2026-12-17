@@ -111,6 +111,12 @@ struct MyCalendarView: View {
     /// 匯出前的每頁項目數選擇（PagedImageExporter 模組）
     @State private var askExportPageSize = false
     @State private var pendingExportQuery = ""
+    /// [v25.693] 部屬總覽收起來了（使用者 12/17：跟這一頁重複性高）：右上〔部屬〕選單打開的那幾張
+    @State private var showTeamOverview = false
+    @State private var showBirthdaySheet = false
+    @State private var showPerformanceSheet = false
+    /// [v25.693] 交接那四張卡點標題、點交接提醒：打開那一張交接單（原本在部屬總覽）
+    @State private var orgMoveSheet: OrgMoveSheetRequest?
 
     /// 從搜尋結果 / 已完成卡片點擊要開啟的編輯目標
     enum CalendarOpenTarget: Identifiable {
@@ -199,6 +205,8 @@ struct MyCalendarView: View {
                             }
                         }
                         .onDisappear { heroCardAppeared = false }
+                    // [v25.693] 交接那四張卡（今天生效、回來了、待分派、我接的）：原本在部屬總覽最上面。沒有就整張不出現、不佔位
+                    orgMoveCards
                     MacaronDatePicker(selectedDate: $selectedDate)
                     appleCalendarBanner
                     AnyView(todayEventsSection(events: weekEventsMap[startOfSelectedDay] ?? []))
@@ -238,7 +246,13 @@ struct MyCalendarView: View {
                         prompt: "搜尋報告/會議/任務/里程碑/事件（標題或內容）")
             .navigationTitle("我的行事曆")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { addMenu }
+                // [v25.693] 〔部屬〕選單（部屬總覽、生日名單、我的績效互評）放在「＋」左邊
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 14) {
+                        teamMenu
+                        addMenu
+                    }
+                }
             })
             // [v25.535] 每個 sheet 都掛 .appStores()：Mac 上從右上角「＋」選「新增部屬任務」，
             // 「選擇部屬」拿不到 LifeStore 直接閃退（見 AppStores.swift）
@@ -266,6 +280,14 @@ struct MyCalendarView: View {
                 openTargetSheet(target)
                     .appStores()
             }
+            // [v25.693] 部屬總覽收進這一頁：右上〔部屬〕選單、交接卡片、小工具、交接提醒（拆出去：這一長串修飾器只多一個）
+            .modifier(CalendarTeamSheets(showTeamOverview: $showTeamOverview,
+                                         showBirthdaySheet: $showBirthdaySheet,
+                                         showPerformanceSheet: $showPerformanceSheet,
+                                         orgMoveSheet: $orgMoveSheet,
+                                         openTask: { openPendingTeamTask() },
+                                         openBirthdays: { openPendingBirthdays() },
+                                         openNotice: { id in openNoticeMove(id) }))
             .task {
                 if appleCal.authorizationStatus == .notDetermined {
                     await appleCal.requestAccess()
@@ -349,6 +371,100 @@ struct MyCalendarView: View {
         } label: {
             Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(.green)
         }
+    }
+
+    // MARK: - [v25.693] 部屬總覽收進這一頁
+
+    /// 右上〔部屬〕選單：部屬總覽收起來之後，只有它有的東西從這裡開——部屬總覽（右上 ⤴ 匯出日報圖片、文字）、生日名單、我的績效互評。
+    /// 今天或明天有人生日：圖示換成粉紅蛋糕（同部屬總覽看板的蛋糕鈕）
+    private var teamMenu: some View {
+        let birthdaySoon: Bool = hasBirthdaySoon
+        return Menu {
+            // [v25.614] 選單收起來那一輪先過，下一輪才開（照 StockLedgerCard.addLater）
+            Button { DispatchQueue.main.async { showTeamOverview = true } } label: {
+                Label("部屬總覽・匯出日報", systemImage: "person.3.sequence.fill")
+            }
+            Button { DispatchQueue.main.async { showBirthdaySheet = true } } label: {
+                Label(birthdaySoon ? "生日名單（今明兩天有人生日）" : "生日名單", systemImage: "birthday.cake.fill")
+            }
+            Button { DispatchQueue.main.async { showPerformanceSheet = true } } label: {
+                Label("我的績效互評", systemImage: "trophy.fill")
+            }
+        } label: {
+            Image(systemName: birthdaySoon ? "birthday.cake.fill" : "person.3.sequence.fill")
+                .foregroundStyle(birthdaySoon ? Color.pink : Color.accentColor)
+        }
+        .accessibilityLabel(birthdaySoon ? "部屬，今明兩天有人生日" : "部屬")
+    }
+
+    /// 今天或明天有人生日（部屬＋公司組織人員；同部屬總覽蛋糕鈕亮燈的判斷 SubordinateOverviewView.hasBirthdaySoon）
+    private var hasBirthdaySoon: Bool {
+        let cal = Calendar.current
+        let today = Date()
+        guard let tomorrow = cal.date(byAdding: .day, value: 1, to: today) else { return false }
+        let keys = [cal.dateComponents([.month, .day], from: today),
+                    cal.dateComponents([.month, .day], from: tomorrow)]
+        return BirthdayOverviewSheet.birthdayPeople(in: lifeStore).contains { p in
+            let c = cal.dateComponents([.month, .day], from: p.birthday)
+            return keys.contains { $0.month == c.month && $0.day == c.day }
+        }
+    }
+
+    /// 交接那四張卡（今天生效、回來了、待分派、我接的；照部屬總覽同一個順序）：沒有就整張不出現、不佔位；點標題開那一張交接單
+    @ViewBuilder
+    private var orgMoveCards: some View {
+        OrgMoveDueCard { id in orgMoveSheet = OrgMoveSheetRequest(moveId: id) }
+            .padding(.horizontal)
+        OrgMoveReturnCard { id in orgMoveSheet = OrgMoveSheetRequest(moveId: id) }
+            .padding(.horizontal)
+        OrgMovePendingCard { id in orgMoveSheet = OrgMoveSheetRequest(moveId: id) }
+            .padding(.horizontal)
+        OrgMoveMineCard { id in orgMoveSheet = OrgMoveSheetRequest(moveId: id) }
+            .padding(.horizontal)
+    }
+
+    /// 小工具「部屬今天」點任務：開那件任務的預覽卡片（同部屬總覽 openPendingTask：任務已經交給別人就開真正持有人身上那件；
+    /// 找不到就停在這一頁）。部屬總覽（sheet）開著時不取，讓總覽自己開（這一頁同時只能開一張）
+    private func openPendingTeamTask() {
+        guard !showTeamOverview else { return }
+        guard let ref = DeepLinkRouter.shared.takeSubordinateTask(),
+              let holderId = lifeStore.taskHolderId(ref.taskId, preferring: ref.subId),
+              let sub = lifeStore.subordinates.first(where: { $0.id == holderId }),
+              let task = sub.tasks.first(where: { $0.id == ref.taskId }) else { return }
+        openTarget = .task(subId: sub.id, task: task)
+    }
+
+    /// 小工具點生日：生日名單（同部屬總覽的蛋糕鈕）。部屬總覽開著時讓總覽自己開
+    private func openPendingBirthdays() {
+        guard !showTeamOverview else { return }
+        if DeepLinkRouter.shared.takeBirthdays() { showBirthdaySheet = true }
+    }
+
+    /// 點交接提醒（只有一張）：那張還在才開（同部屬總覽 openNoticeMove）。部屬總覽（sheet）開著：先關掉、等收好再開；
+    /// 別的 sheet 開著就不開（SwiftUI 一次一張）；已經開著別張交接單：先關、下一輪再開；開著同一張就不動
+    private func openNoticeMove(_ id: UUID) {
+        guard let m = lifeStore.orgMoves.move(id), m.deletedAt == nil else { return }
+        let req = OrgMoveSheetRequest(moveId: m.id)
+        if showTeamOverview {
+            showTeamOverview = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { orgMoveSheet = req }
+            return
+        }
+        guard !otherCalendarSheetOpen else { return }
+        if let cur = orgMoveSheet {
+            guard cur.moveId != m.id else { return }
+            orgMoveSheet = nil
+            DispatchQueue.main.async { orgMoveSheet = req }
+        } else {
+            orgMoveSheet = req
+        }
+    }
+
+    /// 這一頁除了交接單以外的 sheet、確認框有沒有開著（點交接提醒時用）
+    private var otherCalendarSheetOpen: Bool {
+        if addPersonalKind != nil || subAddKind != nil || previewCalendarItem != nil { return true }
+        if searchSharePayload != nil || sessionEdit != nil || openTarget != nil || lateRequest != nil { return true }
+        return showBirthdaySheet || showPerformanceSheet
     }
 
     /// 顯示 Apple 行事曆狀態 banner：未授權／拒絕時顯示，已授權則隱藏
@@ -1999,6 +2115,44 @@ struct MyCalendarView: View {
 //     完全未變動。全 App 同型待辦清單（v25.96 OrganizationView 紀錄）已剩 LifeFinanceView／
 //     ResumeView／ChildDetailView，下次可依序比照補齊。
 //   （下次美化本檔案時，可轉往其他仍留有待辦的畫面）
+
+// MARK: - [v25.693] 部屬總覽收進我的行事曆：那幾張 sheet、小工具與交接提醒的接收
+
+/// 拆成一個修飾器：MyCalendarView 那一長串修飾器只多一個（型別檢查少一段）。
+/// 小工具「部屬今天」點任務、點生日，交接提醒，以前都到部屬總覽；總覽收起來之後由這一頁接
+///（AppNavigation.goToSubordinateOverview 改成切到我的行事曆）。要退回這一件：刪這個 struct 與 MyCalendarView 標 [v25.693] 的地方
+private struct CalendarTeamSheets: ViewModifier {
+    @Binding var showTeamOverview: Bool
+    @Binding var showBirthdaySheet: Bool
+    @Binding var showPerformanceSheet: Bool
+    @Binding var orgMoveSheet: OrgMoveSheetRequest?
+    let openTask: () -> Void
+    let openBirthdays: () -> Void
+    let openNotice: (UUID) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            // 部屬總覽（右上 ⤴ 匯出日報圖片、文字都在裡面；左上〔關閉〕）
+            .sheet(isPresented: $showTeamOverview) {
+                SubordinateOverviewView(showsCloseButton: true)
+                    .appStores()
+            }
+            .sheet(isPresented: $showBirthdaySheet) {
+                BirthdayOverviewSheet()
+                    .appStores()
+            }
+            .sheet(isPresented: $showPerformanceSheet) {
+                PerformanceBallotView(raterId: PerformanceBallot.selfRaterId)
+                    .appStores()
+            }
+            .sheet(item: $orgMoveSheet) { req in
+                OrgMoveSheetView(moveId: req.moveId)
+                    .appStores()
+            }
+            .onDeepLinkTeam(openTask: openTask, openBirthdays: openBirthdays)
+            .onOrgMoveNotice { id in openNotice(id) }
+    }
+}
 
 struct PersonalEventEditor: View {
     @EnvironmentObject var lifeStore: LifeStore

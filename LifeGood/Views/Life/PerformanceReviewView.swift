@@ -1029,7 +1029,7 @@ struct PerformanceSummaryView: View {
                 .font(.system(size: 34)).foregroundStyle(.tertiary)
             Text("\(String(year)) 年還沒有已送出的評分票")
                 .font(.subheadline.weight(.semibold))
-            Text("在部屬總覽的獎盃按鈕填自己的評分，或在部屬卡片右上角的獎盃按鈕代填該同仁的評分；送出後這裡就會出現總排名。")
+            Text("在我的行事曆右上〔部屬〕選單的〔我的績效互評〕填自己的評分，或在部屬卡片右上角的獎盃按鈕代填該同仁的評分；送出後這裡就會出現總排名。")
                 .font(.caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).padding(.horizontal, 24)
         }

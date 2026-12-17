@@ -372,7 +372,9 @@ struct MainTabView: View {
     }
 
     private var managementFeature: ManagementFeature? {
-        ManagementFeature(rawValue: managementFeatureRaw)
+        // [v25.693] 部屬總覽收起來了：存著 overview 的（舊版存的、還沒更新的小工具、交接提醒）一律當成我的行事曆
+        let m = ManagementFeature(rawValue: managementFeatureRaw)
+        return m == .overview ? .calendar : m
     }
 
     private var currentFeatureTitle: String {
@@ -457,7 +459,10 @@ struct MainTabView: View {
     private var availableManagementFeatures: [ManagementFeature] {
         var list: [ManagementFeature] = []
         if isCurrentlyManagerial {
-            list.append(contentsOf: [.calendar, .overview, .subordinates,
+            // [v25.693] 部屬總覽收起來（使用者 12/17：跟我的行事曆重複性高）：不放膠囊。只有它有的東西搬到我的行事曆
+            //（交接那四張卡、小工具、交接提醒），匯出日報、生日名單、我的績效互評在我的行事曆右上〔部屬〕選單。
+            // 要退回這一件：把 .overview 加回這一行，managementFeature、膠囊的 isSelected、AppNavigation.goToSubordinateOverview 改回去
+            list.append(contentsOf: [.calendar, .subordinates,
                                      .businessCard, .organization, .gradeTitle])
         }
         if hasAnySideRoleWorkspace { list.append(.sideRole) }
@@ -940,7 +945,7 @@ struct MainTabView: View {
             }
             ForEach(availableManagementFeatures) { m in
                 subFeaturePill(m.title, icon: m.icon,
-                               isSelected: managementFeatureRaw == m.rawValue,
+                               isSelected: managementFeature == m,   // [v25.693] 存著舊的 overview 時亮〔我的行事曆〕
                                tint: .orange,
                                locked: !FeatureGate.isFree(m) && !subscription.isPremium) {
                     lifeFeatureRaw = LifeFeature.career.rawValue
