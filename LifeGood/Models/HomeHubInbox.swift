@@ -7,13 +7,15 @@ import Foundation
 //
 // • 拿信：GET /api/lifegood/outbox/pending?app=&build=（只給等待中的、舊的在前、一次最多 100 筆）
 // • 回報：POST /api/lifegood/outbox/results，每一封回 done 已寫入／already 本來就是這樣／gone 找不到那一筆、那一趟／rejected 不收
-// • 只收四種：task.add 加家庭待辦、task.done 待辦設成完成或未完成、pack.add 加一件行李、pack.done 行李設成打勾或沒打勾。
+// • 只收六種：task.add 加家庭待辦、task.done 待辦設成完成或未完成、pack.add 加一件行李、pack.done 行李設成打勾或沒打勾，
+//   [v25.695 G19] shift.set 部屬某一天設成哪一班（或清掉）、leave.add 部屬加一筆請假。
 //   內容一律是「設成什麼」，沒有「切換」：同一封重送、兩支手機都收到，結果都一樣
 // • 新增的兩種直接拿信的編號當新資料的編號：已經有這個編號＝寫過了（already），不會變兩筆
 // • 這台處理過的信記在 homehub_inbox_records（只在這台；不同步、不進備份）：又拿到同一封只回報、不再寫一次
 //  （寫完之後在手機上又改了、刪了，重送的信不會把它改回去）
 // • 什麼時候拿、要不要等 iCloud 拉完、回報、送整份回中樞，都在 HomeHubSync；這裡只有信的格式、判斷規則和寫入
-// • 不收：卡號帳號、保險、股票買賣、薪資、部屬與公司組織、健康資料，也不改、不刪已經有的帳（中樞那邊也擋）
+// • 不收：卡號帳號、保險、股票買賣、薪資、部屬與公司組織、健康資料，也不改、不刪已經有的帳（中樞那邊也擋）。
+//   例外：部屬的班別、請假（25.695 起，峰哥 2026-12-19 決定）；已轉出的同仁一律不動（回 gone）
 
 /// 回報給中樞的結果（代碼照介面文件，不要改）
 enum HomeHubWriteResult: String, Codable {
@@ -73,6 +75,9 @@ struct HomeHubMail: Decodable {
         case taskDone(TaskDone)
         case packAdd(PackAdd)
         case packDone(PackDone)
+        /// [v25.695 G19] 部屬某一天的班別、加一筆請假
+        case shiftSet(ShiftSet)
+        case leaveAdd(LeaveAdd)
         /// 這一版還不會處理的種類
         case unknown
         /// 種類認得、內容看不懂
@@ -108,6 +113,10 @@ struct HomeHubMail: Decodable {
             body = (try? c.decode(PackAdd.self, forKey: .data)).map { Body.packAdd($0) } ?? .unreadable
         case "pack.done":
             body = (try? c.decode(PackDone.self, forKey: .data)).map { Body.packDone($0) } ?? .unreadable
+        case "shift.set":
+            body = (try? c.decode(ShiftSet.self, forKey: .data)).map { Body.shiftSet($0) } ?? .unreadable
+        case "leave.add":
+            body = (try? c.decode(LeaveAdd.self, forKey: .data)).map { Body.leaveAdd($0) } ?? .unreadable
         default:
             body = .unknown
         }
@@ -205,6 +214,59 @@ struct HomeHubMail: Decodable {
             done = try c.decode(Bool.self, forKey: .done)
         }
     }
+
+    /// [v25.695 G19] shift.set 部屬那一天設成哪一班（type 是 null＝清掉那天的班別）。
+    /// was＝HUD 送出時看到的原本班別（null＝那天沒排班）：手機上已經改過、跟 was 不一樣，就以手機為準
+    struct ShiftSet: Decodable {
+        var subId: UUID
+        /// 那一天的 0 點（這支手機的時區）
+        var day: Date
+        var type: ShiftType?
+        var was: ShiftType?
+
+        private enum CodingKeys: String, CodingKey {
+            case day, type, was
+            case subId = "sub_id"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            subId = try HomeHubInbox.uuid(c, .subId)
+            day = try HomeHubInbox.day(c, .day)
+            type = try HomeHubInbox.shift(c, .type)
+            was = try HomeHubInbox.shift(c, .was)
+        }
+    }
+
+    /// [v25.695 G19] leave.add 部屬那一天加一筆請假。hours 是 null＝整個班（照那天的班別和這支手機的班別時間算）
+    struct LeaveAdd: Decodable {
+        var subId: UUID
+        var day: Date
+        var leaveType: LeaveType
+        var hours: Double?
+        var content: String
+        var note: String
+
+        private enum CodingKeys: String, CodingKey {
+            case day, hours, content, note
+            case subId = "sub_id"
+            case leaveType = "leave_type"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            subId = try HomeHubInbox.uuid(c, .subId)
+            day = try HomeHubInbox.day(c, .day)
+            let raw = try c.decode(String.self, forKey: .leaveType)
+            guard let t = LeaveType(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(forKey: .leaveType, in: c, debugDescription: "假別看不懂")
+            }
+            leaveType = t
+            hours = try c.decodeIfPresent(Double.self, forKey: .hours)
+            content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+            note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        }
+    }
 }
 
 // MARK: 回報、記錄
@@ -274,6 +336,32 @@ enum HomeHubInbox {
         return id
     }
 
+    /// [v25.695] 日子欄位「2026-12-22」→ 這支手機時區那一天的 0 點。
+    /// 用西元曆解析（手機設成民國曆也不會差 1911 年），startOfDay 照 App 其他地方用 Calendar.current
+    static func day<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) throws -> Date {
+        let text = try c.decode(String.self, forKey: key)
+        let parts = text.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
+        var greg = Calendar(identifier: .gregorian)
+        greg.timeZone = TimeZone.current
+        guard text.count == 10, parts.count == 3, let y = parts[0], let m = parts[1], let d = parts[2] else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "日子看不懂")
+        }
+        let comps = DateComponents(calendar: greg, timeZone: greg.timeZone, year: y, month: m, day: d)
+        guard comps.isValidDate(in: greg), let date = greg.date(from: comps) else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "沒有這一天")
+        }
+        return Calendar.current.startOfDay(for: date)
+    }
+
+    /// [v25.695] 班別欄位：null（或沒有這個欄位）＝沒有班；有寫就要是 ShiftType 認得的字，不然整封不收
+    static func shift<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) throws -> ShiftType? {
+        guard let raw = try c.decodeIfPresent(String.self, forKey: key) else { return nil }
+        guard let t = ShiftType(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "班別看不懂")
+        }
+        return t
+    }
+
     /// 行李同名比對：不分大小寫、全形半形、前後空白（介面文件 pack.add）
     static func sameNameKey(_ name: String) -> String {
         let half = name.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? name
@@ -292,6 +380,8 @@ enum HomeHubInbox {
         case "task.done": return "待辦打勾"
         case "pack.add":  return "加行李"
         case "pack.done": return "行李打勾"
+        case "shift.set": return "改班別"
+        case "leave.add": return "加請假"
         default:          return clip(kind, 20)
         }
     }
@@ -320,6 +410,10 @@ enum HomeHubInbox {
             return addPack(p, mail: mail, life: life)
         case .packDone(let p):
             return setPack(p, life: life)
+        case .shiftSet(let s):
+            return setShift(s, life: life)
+        case .leaveAdd(let l):
+            return addLeave(l, mail: mail, life: life)
         case .unknown:
             return HomeHubWriteOutcome(result: .rejected, note: "這一版 LifeGood 還不會處理",
                                        summary: "還不會處理的種類（\(kindLabel(mail.kind))）")
@@ -419,6 +513,140 @@ enum HomeHubInbox {
         }
         item.isDone = p.done
         life.updateTripChecklistItem(planId: trip.id, kind: .packing, item)
+        return HomeHubWriteOutcome(result: .done, note: "", summary: summary)
+    }
+
+    // MARK: [v25.695 G19] 部屬的班別、請假
+
+    private static func personName(_ sub: Subordinate) -> String {
+        let n = clip(sub.name, 12)
+        return n.isEmpty ? "未命名" : n
+    }
+
+    /// 「12/22（二）」
+    static func dayLabel(_ day: Date) -> String {
+        var greg = Calendar(identifier: .gregorian)
+        greg.timeZone = TimeZone.current
+        let c = greg.dateComponents([.month, .day, .weekday], from: day)
+        let names = ["日", "一", "二", "三", "四", "五", "六"]
+        let wd = ((c.weekday ?? 1) - 1 + 7) % 7
+        return "\(c.month ?? 0)/\(c.day ?? 0)（\(names[wd])）"
+    }
+
+    /// 「4 小時」「2.5 小時」
+    static func hoursText(_ h: Double) -> String {
+        h == h.rounded() ? "\(Int(h)) 小時" : String(format: "%.1f 小時", h)
+    }
+
+    /// shift.set：那一天的班別是「那一天的第一筆排班」（跟 TeamDay、班表格子一樣）。
+    /// 已經是要設的那一班＝already；手機上的跟 HUD 看到的（was）不一樣＝手機上改過了，以手機為準
+    @MainActor
+    private static func setShift(_ s: HomeHubMail.ShiftSet, life: LifeStore) -> HomeHubWriteOutcome {
+        let want = s.type.map { "→ " + $0.shortLabel } ?? "清掉班別"
+        guard let sub = life.subordinates.first(where: { $0.id == s.subId }) else {
+            return HomeHubWriteOutcome(result: .gone, note: "這位同仁在 App 裡不在了", summary: "改班別：\(dayLabel(s.day)) \(want)")
+        }
+        let summary = "改班別：\(personName(sub)) \(dayLabel(s.day)) \(want)"
+        if life.isArchived(sub.id) {
+            return HomeHubWriteOutcome(result: .gone, note: "這位同仁已經轉出，不排班", summary: summary)
+        }
+        let cal = Calendar.current
+        let current = sub.shifts.first(where: { cal.isDate($0.date, inSameDayAs: s.day) })?.type
+        if current == s.type {
+            return HomeHubWriteOutcome(result: .already, note: current.map { "本來就是\($0.shortLabel)" } ?? "本來就沒排班", summary: summary)
+        }
+        if current != s.was {
+            return HomeHubWriteOutcome(result: .already, note: "手機上已經是\(current?.shortLabel ?? "沒排班")，以手機為準", summary: summary)
+        }
+        life.setShift(subordinateId: sub.id, date: s.day, type: s.type)
+        return HomeHubWriteOutcome(result: .done, note: "", summary: summary)
+    }
+
+    /// 請假的起訖時間和時數。有效班別跟請假編輯頁（RecordEditorSheet.effectiveShiftType）同一套：
+    /// 那天有排、而且是有上班時間的班就用它；排休、時差假＝沒有；沒排班的平日當日值班、週末沒有。
+    /// • 整個班（hours 是 nil）：從那一班的上班時間請到下班（跨夜的延到隔天），時數＝上班時段−休息時段；那天沒有要上班的班回 nil
+    /// • 幾小時：從那一班的上班時間開始（沒有班就 08:30，跟編輯頁的預設一樣），碰到休息時段往後延，時數就是選的時數
+    static func leaveSpan(sub: Subordinate, day: Date, hours: Double?, schedule: ShiftSchedule,
+                          cal: Calendar = .current) -> (start: Date, end: Date, hours: Double)? {
+        let wd = cal.component(.weekday, from: day)
+        let holiday = (wd == 1 || wd == 7)
+        var shift: ShiftType? = holiday ? nil : .dayDuty
+        if let assigned = sub.shifts.first(where: { cal.isDate($0.date, inSameDayAs: day) })?.type {
+            shift = assigned.hasWorkTime ? assigned : nil
+        }
+        func window(_ r: ShiftTimeRange?, crossIfEqual: Bool) -> (start: Date, end: Date)? {
+            guard let r = r, let s = cal.date(byAdding: .minute, value: r.startMinutes, to: day) else { return nil }
+            let cross = crossIfEqual ? r.endMinutes <= r.startMinutes : r.endMinutes < r.startMinutes
+            guard let e = cal.date(byAdding: .minute, value: r.endMinutes + (cross ? 1440 : 0), to: day), e > s else { return nil }
+            return (s, e)
+        }
+        let work = shift.flatMap { window(schedule.range(for: $0, isHoliday: holiday), crossIfEqual: true) }
+        let rest = shift.flatMap { window(schedule.restRange(for: $0), crossIfEqual: false) }
+        func restHours(_ from: Date, _ to: Date) -> Double {
+            guard let r = rest else { return 0 }
+            return max(0, min(r.end, to).timeIntervalSince(max(r.start, from))) / 3600
+        }
+        guard let h = hours else {
+            guard let w = work else { return nil }
+            return (w.start, w.end, max(0, w.end.timeIntervalSince(w.start) / 3600 - restHours(w.start, w.end)))
+        }
+        let start = work?.start ?? cal.date(bySettingHour: 8, minute: 30, second: 0, of: day) ?? day
+        var end = start.addingTimeInterval(h * 3600)
+        for _ in 0..<3 {   // 休息時段只有一段：最多延兩次就停
+            let next = start.addingTimeInterval((h + restHours(start, end)) * 3600)
+            if abs(next.timeIntervalSince(end)) < 1 { break }
+            end = next
+        }
+        return (start, end, h)
+    }
+
+    /// leave.add：拿信的編號當請假紀錄的編號（寫過了＝already）；那天已經有同一種假的請假也不加。
+    /// 事由沒寫就用假別當事由（App 的請假一定有事由）；備註沒寫就記「從家庭中樞排（誰）」
+    @MainActor
+    private static func addLeave(_ l: HomeHubMail.LeaveAdd, mail: HomeHubMail, life: LifeStore) -> HomeHubWriteOutcome {
+        let what = "\(l.leaveType.rawValue) \(l.hours.map { hoursText($0) } ?? "整個班")"
+        guard var sub = life.subordinates.first(where: { $0.id == l.subId }) else {
+            return HomeHubWriteOutcome(result: .gone, note: "這位同仁在 App 裡不在了", summary: "加請假：\(dayLabel(l.day)) \(what)")
+        }
+        let summary = "加請假：\(personName(sub)) \(dayLabel(l.day)) \(what)"
+        if life.isArchived(sub.id) {
+            return HomeHubWriteOutcome(result: .gone, note: "這位同仁已經轉出，不加請假", summary: summary)
+        }
+        let content = l.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = l.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        var hoursOK = true   // 幾小時：0.5～24、以半小時為單位（中樞也擋）
+        if let h = l.hours {
+            hoursOK = h >= 0.5 && h <= 24 && (h * 2).rounded() == h * 2
+        }
+        guard content.count <= 100, note.count <= 200, hoursOK else {
+            return HomeHubWriteOutcome(result: .rejected, note: "內容格式不對", summary: summary)
+        }
+        if sub.records.contains(where: { $0.id == mail.id }) {
+            return HomeHubWriteOutcome(result: .already, note: "這筆請假已經在了", summary: summary)
+        }
+        let cal = Calendar.current
+        // 那天（請假的開始到結束那幾天，含頭尾）已經有同一種假：跟 TeamDay 的請假判斷一樣
+        let same = sub.records.contains { r in
+            guard r.type == .leave, r.leaveType == l.leaveType else { return false }
+            let first = cal.startOfDay(for: r.date)
+            let last = cal.startOfDay(for: r.endDate ?? r.date)
+            return first <= l.day && l.day <= last
+        }
+        if same {
+            return HomeHubWriteOutcome(result: .already, note: "那天已經有一筆\(l.leaveType.rawValue)", summary: summary)
+        }
+        guard let span = leaveSpan(sub: sub, day: l.day, hours: l.hours, schedule: ShiftScheduleStore.shared.schedule, cal: cal) else {
+            return HomeHubWriteOutcome(result: .rejected, note: "那天沒有要上班的班（週末沒排班、排休或時差假），整個班算不出時數，請選幾小時",
+                                       summary: summary)
+        }
+        let who = mail.who.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rec = SubordinateRecord(id: mail.id, type: .leave,
+                                    content: content.isEmpty ? l.leaveType.rawValue : content,
+                                    date: span.start, endDate: span.end,
+                                    note: note.isEmpty ? (who.isEmpty ? "從家庭中樞排" : "從家庭中樞排（\(clip(who, 10))）") : note,
+                                    severity: nil, leaveType: l.leaveType, leaveHours: span.hours)
+        sub.records.append(rec)
+        life.update(sub)
         return HomeHubWriteOutcome(result: .done, note: "", summary: summary)
     }
 
