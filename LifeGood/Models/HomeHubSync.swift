@@ -531,7 +531,7 @@ final class HomeHubSync: ObservableObject {
 
     /// 拿信 → 寫入 → 等存檔 → 記下 → 回報 → 有寫入就送整份回中樞
     private func receive(manual: Bool) async {
-        guard isEnabled, writeBack, !isReceiving, let life = lifeStore else { return }
+        guard isEnabled, writeBack, !isReceiving, let life = lifeStore, let expense = expenseStore else { return }
         if !manual, !waitingPull, Date().timeIntervalSince(lastReceiveTry ?? .distantPast) < Self.receiveGap { return }
         isReceiving = true
         defer { isReceiving = false }
@@ -580,7 +580,7 @@ final class HomeHubSync: ObservableObject {
                     let now = Date()
                     var made: [HomeHubInboxRecord] = []
                     for mail in fresh {
-                        let o = HomeHubInbox.apply(mail, life: life, now: now)
+                        let o = HomeHubInbox.apply(mail, life: life, expense: expense, now: now)
                         if o.result == .done { wrote = true }
                         made.append(HomeHubInboxRecord(id: mail.key, kind: mail.kind, who: mail.who, result: o.result,
                                                        note: o.note, summary: o.summary, at: now, reported: false))

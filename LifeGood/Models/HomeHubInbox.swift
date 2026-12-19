@@ -7,8 +7,9 @@ import Foundation
 //
 // • 拿信：GET /api/lifegood/outbox/pending?app=&build=（只給等待中的、舊的在前、一次最多 100 筆）
 // • 回報：POST /api/lifegood/outbox/results，每一封回 done 已寫入／already 本來就是這樣／gone 找不到那一筆、那一趟／rejected 不收
-// • 只收六種：task.add 加家庭待辦、task.done 待辦設成完成或未完成、pack.add 加一件行李、pack.done 行李設成打勾或沒打勾，
-//   [v25.695 G19] shift.set 部屬某一天設成哪一班（或清掉）、leave.add 部屬加一筆請假。
+// • 只收八種：task.add 加家庭待辦、task.done 待辦設成完成或未完成、pack.add 加一件行李、pack.done 行李設成打勾或沒打勾，
+//   [v25.695 G19] shift.set 部屬某一天設成哪一班（或清掉）、leave.add 部屬加一筆請假，
+//   [v25.696 H13、H14] expense.add 記一筆變動支出、income.add 記一筆單次收入（台幣；不連股票、房地產、汽車，不收薪水、獎金）。
 //   內容一律是「設成什麼」，沒有「切換」：同一封重送、兩支手機都收到，結果都一樣
 // • 新增的兩種直接拿信的編號當新資料的編號：已經有這個編號＝寫過了（already），不會變兩筆
 // • 這台處理過的信記在 homehub_inbox_records（只在這台；不同步、不進備份）：又拿到同一封只回報、不再寫一次
@@ -78,6 +79,9 @@ struct HomeHubMail: Decodable {
         /// [v25.695 G19] 部屬某一天的班別、加一筆請假
         case shiftSet(ShiftSet)
         case leaveAdd(LeaveAdd)
+        /// [v25.696 H13、H14] 記一筆變動支出、單次收入
+        case expenseAdd(ExpenseAdd)
+        case incomeAdd(IncomeAdd)
         /// 這一版還不會處理的種類
         case unknown
         /// 種類認得、內容看不懂
@@ -117,6 +121,10 @@ struct HomeHubMail: Decodable {
             body = (try? c.decode(ShiftSet.self, forKey: .data)).map { Body.shiftSet($0) } ?? .unreadable
         case "leave.add":
             body = (try? c.decode(LeaveAdd.self, forKey: .data)).map { Body.leaveAdd($0) } ?? .unreadable
+        case "expense.add":
+            body = (try? c.decode(ExpenseAdd.self, forKey: .data)).map { Body.expenseAdd($0) } ?? .unreadable
+        case "income.add":
+            body = (try? c.decode(IncomeAdd.self, forKey: .data)).map { Body.incomeAdd($0) } ?? .unreadable
         default:
             body = .unknown
         }
@@ -267,6 +275,54 @@ struct HomeHubMail: Decodable {
             note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
         }
     }
+
+    /// [v25.696 H13] expense.add 記一筆變動支出（台幣）。分類只收不用連別的資料的那幾種（HomeHubInbox.expenseCategories）
+    struct ExpenseAdd: Decodable {
+        var title: String
+        var amount: Double
+        var category: VariableCategory
+        var day: Date
+        var note: String
+
+        private enum CodingKeys: String, CodingKey { case title, amount, category, day, note }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decode(String.self, forKey: .title)
+            amount = try c.decode(Double.self, forKey: .amount)
+            let raw = try c.decode(String.self, forKey: .category)
+            guard let cat = VariableCategory(rawValue: raw), HomeHubInbox.expenseCategories.contains(cat) else {
+                throw DecodingError.dataCorruptedError(forKey: .category, in: c, debugDescription: "分類不收")
+            }
+            category = cat
+            day = try HomeHubInbox.day(c, .day)
+            note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        }
+    }
+
+    /// [v25.696 H14] income.add 記一筆單次收入（台幣）：禮金、確幸、投資
+    struct IncomeAdd: Decodable {
+        var title: String
+        var amount: Double
+        var category: IncomeCategory
+        var day: Date
+        var note: String
+
+        private enum CodingKeys: String, CodingKey { case title, amount, category, day, note }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decode(String.self, forKey: .title)
+            amount = try c.decode(Double.self, forKey: .amount)
+            let raw = try c.decode(String.self, forKey: .category)
+            guard let cat = IncomeCategory(rawValue: raw), HomeHubInbox.incomeCategories.contains(cat) else {
+                throw DecodingError.dataCorruptedError(forKey: .category, in: c, debugDescription: "分類不收")
+            }
+            category = cat
+            day = try HomeHubInbox.day(c, .day)
+            note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        }
+    }
 }
 
 // MARK: 回報、記錄
@@ -313,6 +369,12 @@ struct HomeHubInboxRecord: Codable, Identifiable {
 enum HomeHubInbox {
     /// 介面版本（介面文件第 1 版）；中樞給的不是這一版就整包不收
     static let version = 1
+    /// [v25.696] 從中樞記帳能用的分類：股票、房地產、汽車、節稅要連到別的資料，不收；收入只收單次的禮金、確幸、投資（薪水、獎金不從中樞寫）
+    static let expenseCategories: Set<VariableCategory> = [.food, .transportation, .entertainment, .shopping, .dailyNecessities,
+                                                           .medical, .education, .social, .tax, .other]
+    static let incomeCategories: Set<IncomeCategory> = [.gift, .luck, .investment]
+    /// 一筆最多記多少（中樞也擋）
+    static let maxAmount: Double = 10_000_000
     /// 這台處理過的信（只在這台；不同步、不進備份）
     static let recordsKey = "homehub_inbox_records"
     /// 最多記幾筆、記多久（中樞只會重給還沒收到回報的，這樣綽綽有餘）
@@ -382,6 +444,8 @@ enum HomeHubInbox {
         case "pack.done": return "行李打勾"
         case "shift.set": return "改班別"
         case "leave.add": return "加請假"
+        case "expense.add": return "記支出"
+        case "income.add": return "記收入"
         default:          return clip(kind, 20)
         }
     }
@@ -400,7 +464,7 @@ enum HomeHubInbox {
 
     /// 套用一封信。只在主執行緒叫；三份資料是解鎖後讀的、這一輪 iCloud 拉完了，HomeHubSync 先看過
     @MainActor
-    static func apply(_ mail: HomeHubMail, life: LifeStore, now: Date = Date()) -> HomeHubWriteOutcome {
+    static func apply(_ mail: HomeHubMail, life: LifeStore, expense: ExpenseStore, now: Date = Date()) -> HomeHubWriteOutcome {
         switch mail.body {
         case .taskAdd(let a):
             return addTask(a, mail: mail, life: life, now: now)
@@ -414,6 +478,10 @@ enum HomeHubInbox {
             return setShift(s, life: life)
         case .leaveAdd(let l):
             return addLeave(l, mail: mail, life: life)
+        case .expenseAdd(let e):
+            return addExpense(e, mail: mail, expense: expense, now: now)
+        case .incomeAdd(let i):
+            return addIncome(i, mail: mail, expense: expense, now: now)
         case .unknown:
             return HomeHubWriteOutcome(result: .rejected, note: "這一版 LifeGood 還不會處理",
                                        summary: "還不會處理的種類（\(kindLabel(mail.kind))）")
@@ -647,6 +715,85 @@ enum HomeHubInbox {
                                     severity: nil, leaveType: l.leaveType, leaveHours: span.hours)
         sub.records.append(rec)
         life.update(sub)
+        return HomeHubWriteOutcome(result: .done, note: "", summary: summary)
+    }
+
+    // MARK: [v25.696 H13、H14] 記帳
+
+    /// 「NT$1,234」（小數最多兩位）
+    static func moneyText(_ v: Double) -> String {
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 2
+        return "NT$" + (f.string(from: NSNumber(value: v)) ?? String(v))
+    }
+
+    /// 記帳的時間：今天記的用現在，前幾天的記在那天中午（HUD 只選日子）
+    static func entryTime(_ day: Date, now: Date, cal: Calendar = .current) -> Date {
+        if cal.isDate(day, inSameDayAs: now) { return now }
+        return cal.date(bySettingHour: 12, minute: 0, second: 0, of: day) ?? day
+    }
+
+    /// 金額、名稱、備註、日子都在範圍內（中樞也擋；日子不能是明天以後）
+    private static func ledgerOK(title: String, note: String, amount: Double, day: Date, now: Date) -> Bool {
+        guard !title.isEmpty, title.count <= 60, note.count <= 200 else { return false }
+        guard amount.isFinite, amount > 0, amount <= maxAmount else { return false }
+        return day <= Calendar.current.startOfDay(for: now)
+    }
+
+    /// expense.add：拿信的編號當這筆支出的編號（寫過了＝already）；那天已經有一筆名稱、金額都一樣的變動支出也不記
+    ///（多半是手機上記過了；真的有兩筆請在 App 裡記）
+    @MainActor
+    private static func addExpense(_ e: HomeHubMail.ExpenseAdd, mail: HomeHubMail, expense: ExpenseStore, now: Date) -> HomeHubWriteOutcome {
+        let title = e.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = e.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = "記支出：\(clip(title, 20)) \(moneyText(e.amount))（\(e.category.rawValue)，\(dayLabel(e.day))）"
+        guard ledgerOK(title: title, note: note, amount: e.amount, day: e.day, now: now) else {
+            return HomeHubWriteOutcome(result: .rejected, note: "內容格式不對", summary: summary)
+        }
+        if expense.expenses.contains(where: { $0.id == mail.id }) {
+            return HomeHubWriteOutcome(result: .already, note: "這筆支出已經在了", summary: summary)
+        }
+        let cal = Calendar.current
+        let key = sameNameKey(title)
+        let twin = expense.expenses.contains { x in
+            guard x.expenseType == .variable, cal.isDate(x.date, inSameDayAs: e.day) else { return false }
+            return abs(x.amount - e.amount) < 0.005 && sameNameKey(x.title) == key
+        }
+        if twin {
+            return HomeHubWriteOutcome(result: .already, note: "那天已經有一筆名稱、金額都一樣的支出，沒有再記", summary: summary)
+        }
+        let item = Expense(id: mail.id, title: title, amount: e.amount, date: entryTime(e.day, now: now, cal: cal),
+                           expenseType: .variable, variableCategory: e.category, note: note)
+        expense.add(item)
+        return HomeHubWriteOutcome(result: .done, note: "", summary: summary)
+    }
+
+    /// income.add：單次收入；規則跟 expense.add 一樣（信的編號、同一天名稱金額一樣的不再記）
+    @MainActor
+    private static func addIncome(_ i: HomeHubMail.IncomeAdd, mail: HomeHubMail, expense: ExpenseStore, now: Date) -> HomeHubWriteOutcome {
+        let title = i.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = i.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = "記收入：\(clip(title, 20)) \(moneyText(i.amount))（\(i.category.rawValue)，\(dayLabel(i.day))）"
+        guard ledgerOK(title: title, note: note, amount: i.amount, day: i.day, now: now) else {
+            return HomeHubWriteOutcome(result: .rejected, note: "內容格式不對", summary: summary)
+        }
+        if expense.incomes.contains(where: { $0.id == mail.id }) {
+            return HomeHubWriteOutcome(result: .already, note: "這筆收入已經在了", summary: summary)
+        }
+        let cal = Calendar.current
+        let key = sameNameKey(title)
+        let twin = expense.incomes.contains { x in
+            guard x.period == .once, cal.isDate(x.date, inSameDayAs: i.day) else { return false }
+            return abs(x.amount - i.amount) < 0.005 && sameNameKey(x.title) == key
+        }
+        if twin {
+            return HomeHubWriteOutcome(result: .already, note: "那天已經有一筆名稱、金額都一樣的收入，沒有再記", summary: summary)
+        }
+        let item = Income(id: mail.id, title: title, amount: i.amount, date: entryTime(i.day, now: now, cal: cal),
+                          category: i.category, period: .once, isFixedSalary: false, note: note)
+        expense.add(item)
         return HomeHubWriteOutcome(result: .done, note: "", summary: summary)
     }
 
