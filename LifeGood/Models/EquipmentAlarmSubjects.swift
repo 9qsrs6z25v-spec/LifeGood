@@ -12,7 +12,10 @@ import Foundation
 // 清掉主旨不拿掉那一筆，改成空字串＋新的 updatedAt：另一台還沒同步的舊那份才不會把它長回來。
 // 刪警報、刪機台不動這裡（同 v25.691）：警報不在了，那一筆就用不到；用快照、備份救回來時跟著回來。
 // 每一筆的 extra 收以後版本多加的欄位，這台存一次不會洗掉。
-// 隱私：主旨只在 App 內頁、機台匯出、部屬匯出和自動掛的處理任務；通知、小工具、手錶、鎖定畫面、靈動島、App Group 一個字都沒加。
+// 隱私：主旨在 App 內頁、機台匯出、部屬匯出、完整備份（含家庭中樞那一份），和自動掛的處理任務的內容。
+// 任務標題不寫主旨：標題會抄進 App Group、畫在桌面的團隊小工具上。任務內容跟以前的警報內容一樣：開著〔提醒事項同步〕時
+// 會變成 Apple 提醒事項那一筆的標題（以前就是這樣，這一版沒有多出新的地方）。
+// 通知、這個 App 的小工具、手錶、鎖定畫面、靈動島、App Group 一個字都沒加。
 //
 // 要退回這一件：刪這個檔案（pbx 也要拿掉），以及 LifeStore、CloudSyncManager、UnifiedExport、SubordinateEquipmentView、
 // EquipmentExport、SubordinateExport 裡標 [v25.697] 的那幾行。
@@ -160,7 +163,7 @@ extension LifeStore {
     }
 
     /// 寫主旨（一次可以寫好幾則：機台編輯表單存檔）。跟存著的一樣就跳過；全部都沒變就不存檔、不推同步。
-    /// 一定要在 createTasksForNewAlarms 之前寫：掛任務時照這裡的主旨寫任務標題
+    /// 一定要在 createTasksForNewAlarms 之前寫：掛任務時照這裡的主旨寫任務內容
     func setAlarmSubjects(_ items: [(alarmId: UUID, equipmentId: UUID, subject: String)], now: Date = Date()) {
         var list: [EquipmentAlarmSubject] = equipmentAlarmSubjects
         var changed = false
@@ -181,12 +184,18 @@ extension LifeStore {
         if changed { equipmentAlarmSubjects = list }
     }
 
-    /// 自動掛的處理任務：標題、內容（主旨寫進標題，同一台的幾張任務才分得出來）
+    /// 自動掛的處理任務：標題、內容。
+    /// 標題照舊只有機台名：任務標題會抄進 App Group、畫在桌面的團隊小工具上（WidgetLifeExtras.taskRow），主旨不能跟著出去（審查 12/21）。
+    /// 主旨寫在內容：「主旨：內容」（只有一邊就寫那一邊；都沒有照舊「警報（未填內容）」）。
+    /// 內容不是只留在 App 裡：開著〔提醒事項同步〕時會變成 Apple 提醒事項的標題（LifeStore.syncReminderForSubordinateTask），
+    /// 以前的警報內容就是這樣出去的，主旨跟它同一類；要再收緊就改那邊，不要改回標題
     func alarmTaskText(_ al: EquipmentAlarm, equipmentName name: String) -> (topic: String, content: String) {
+        let topic: String = "機台警報處理：\(name)"
         let subject: String = alarmSubject(al.id)
+        if subject.isEmpty {
+            return (topic, al.content.isEmpty ? "警報（未填內容）" : al.content)   // 沒有主旨：跟以前一模一樣
+        }
         let content: String = al.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        let topic: String = subject.isEmpty ? "機台警報處理：\(name)" : "機台警報處理：\(name)・\(subject)"
-        if !content.isEmpty { return (topic, al.content) }
-        return (topic, subject.isEmpty ? "警報（未填內容）" : subject)
+        return (topic, EquipmentAlarmText.joined(subject: subject, content: content))
     }
 }

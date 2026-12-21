@@ -1168,7 +1168,7 @@ struct EquipmentEditorSheet: View {
         if editing != nil, Self.retireChanged(opened: openedRetired, openedAt: openedRetiredAt, now: retired, at: retiredAt) {
             lifeStore.setEquipmentRetired(id: id, retired: retired, at: retiredAt)
         }
-        // [v25.697] 警報主旨：跟打開那一刻不一樣的才寫（一定要在掛任務之前：任務標題照主旨寫）。
+        // [v25.697] 警報主旨：跟打開那一刻不一樣的才寫（一定要在掛任務之前：任務內容照主旨寫）。
         // 這次刪掉的警報不用管（主旨那一筆留著無害：警報不在了就用不到）
         var subjectEdits: [(alarmId: UUID, equipmentId: UUID, subject: String)] = []
         for al in alarms {
@@ -2488,7 +2488,7 @@ struct EquipmentTimelineQuickAddSheet: View {
             let alarm = EquipmentAlarm(date: date, content: trimmed)
             eq.alarms.append(alarm)
             lifeStore.upsertEquipment(eq)
-            // [v25.697] 主旨另存（一定要在掛任務之前：任務標題照主旨寫）
+            // [v25.697] 主旨另存（一定要在掛任務之前：任務內容照主旨寫）
             lifeStore.setAlarmSubjects([(alarmId: alarm.id, equipmentId: eq.id, subject: subject)])
             // 警報→負責人任務（與編輯表單同一條路）
             lifeStore.createTasksForNewAlarms(equipment: eq, newAlarms: [alarm])

@@ -4792,8 +4792,8 @@ class LifeStore: ObservableObject {
         let name = equipment.name.isEmpty ? "未命名設備" : equipment.name
         for al in newAlarms where !linkedAlarmIds.contains(al.id) {
             let task = SubordinateTask(
-                topic: alarmTaskText(al, equipmentName: name).topic,       // [v25.697] 有主旨就接在機台名後面
-                content: alarmTaskText(al, equipmentName: name).content,   // [v25.697] 內容空的改寫主旨
+                topic: alarmTaskText(al, equipmentName: name).topic,       // [v25.697] 照舊只有機台名（標題會上桌面小工具）
+                content: alarmTaskText(al, equipmentName: name).content,   // [v25.697] 有主旨就寫「主旨：內容」
                 date: al.date,
                 dueDate: Calendar.current.date(byAdding: .day, value: 3, to: al.date),
                 equipmentLink: EquipmentAlarmLink(equipmentId: equipment.id, alarmId: al.id,
