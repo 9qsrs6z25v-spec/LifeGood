@@ -985,7 +985,9 @@ private enum EquipmentExportComposer {
     static func alarmRow(_ line: EqXLine, order: Int, _ s: EqXSource, _ o: EqXOptions,
                          _ p: EqXPeriod) -> EqXRow? {
         guard p.keeps(line.date) else { return nil }
-        let txt: String = SubExportComposer.trim(line.text)
+        // [v25.697] 有主旨就寫「主旨：內容」（只有一邊就寫那一邊）
+        let txt: String = EquipmentAlarmText.joined(subject: SubExportComposer.trim(line.subject),
+                                                    content: SubExportComposer.trim(line.text))
         var r = EqXRow(id: line.id, kind: .alarm, date: line.date, showsTime: true,
                        title: txt.isEmpty ? "警報" : txt, hasText: !txt.isEmpty, order: order)
         // 「PM 後 N 天」：EqXLine 帶過來的，跟畫面同一個算法（精確時間差；畫面在 SubordinateEquipmentView.swift:1759）

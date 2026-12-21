@@ -86,6 +86,9 @@ final class CloudSyncManager: ObservableObject {
         // ManagedEquipment 一個欄位都沒加。收到增量更新時 LifeStore.reloadFromCloud 照 id＋updatedAt 合併；最上層是陣列，第一次同步〔合併〕走 mergeBlob 照 id 合）
         EquipmentLog.syncKey,
         EquipmentLogKind.syncKey,
+        // [v25.697] 機台警報的主旨（EquipmentAlarmSubjects.swift；單獨一個鍵：還沒更新的 iPhone／iPad 不認得、不會碰。EquipmentAlarm 一個欄位都沒加。
+        // 收到增量更新時 LifeStore.reloadFromCloud 照 id＋updatedAt 合併；最上層是陣列，第一次同步〔合併〕走 mergeBlob 照 id 合）
+        EquipmentAlarmSubject.syncKey,
         // [v25.568] 給網頁版的財富數字（WealthWebFacts：App 算好寫的，網頁版照讀；App 自己不讀。只有合計、暱稱、後 4 碼，沒有完整號碼、有效期限）
         "life_wealth_facts_v1",
         // 股票每週市值快照（英雄卡背景折線）：同步安全性依賴「先拉後推」順序——

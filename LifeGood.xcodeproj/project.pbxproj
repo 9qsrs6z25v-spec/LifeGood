@@ -159,6 +159,7 @@
 		A01B000001001631 /* OrgSelfMove.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001631 /* OrgSelfMove.swift */; };
 		A01B000001001634 /* Competency.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001634 /* Competency.swift */; };
 		A01B000001001702 /* EquipmentLogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001702 /* EquipmentLogs.swift */; };
+		A01B000001001704 /* EquipmentAlarmSubjects.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001704 /* EquipmentAlarmSubjects.swift */; };
 		A01B000001001635 /* CompetencyMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001635 /* CompetencyMath.swift */; };
 		A01B000001001625 /* TripPlanImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001625 /* TripPlanImport.swift */; };
 		A01B000001001626 /* TripPlanImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001626 /* TripPlanImportSheet.swift */; };
@@ -671,6 +672,7 @@
 		A01A000001001631 /* OrgSelfMove.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrgSelfMove.swift; sourceTree = "<group>"; };
 		A01A000001001634 /* Competency.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Competency.swift; sourceTree = "<group>"; };
 		A01A000001001702 /* EquipmentLogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EquipmentLogs.swift; sourceTree = "<group>"; };
+		A01A000001001704 /* EquipmentAlarmSubjects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EquipmentAlarmSubjects.swift; sourceTree = "<group>"; };
 		A01A000001001635 /* CompetencyMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompetencyMath.swift; sourceTree = "<group>"; };
 		A01A000001001625 /* TripPlanImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripPlanImport.swift; sourceTree = "<group>"; };
 		A01A000001001626 /* TripPlanImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripPlanImportSheet.swift; sourceTree = "<group>"; };
@@ -1238,6 +1240,7 @@
 				A01A000001001631 /* OrgSelfMove.swift */,
 				A01A000001001634 /* Competency.swift */,
 				A01A000001001702 /* EquipmentLogs.swift */,
+				A01A000001001704 /* EquipmentAlarmSubjects.swift */,
 				A01A000001001635 /* CompetencyMath.swift */,
 				A01A000001001625 /* TripPlanImport.swift */,
 				A01A000001001601 /* WealthTransferPlans.swift */,
@@ -1974,6 +1977,7 @@
 				A01B000001001631 /* OrgSelfMove.swift in Sources */,
 				A01B000001001634 /* Competency.swift in Sources */,
 				A01B000001001702 /* EquipmentLogs.swift in Sources */,
+				A01B000001001704 /* EquipmentAlarmSubjects.swift in Sources */,
 				A01B000001001635 /* CompetencyMath.swift in Sources */,
 				A01B000001001625 /* TripPlanImport.swift in Sources */,
 				A01B000001001626 /* TripPlanImportSheet.swift in Sources */,
@@ -2591,7 +2595,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1449;
+				CURRENT_PROJECT_VERSION = 1450;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -2612,7 +2616,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.696;
+				MARKETING_VERSION = 25.697;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -2656,7 +2660,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1449;
+				CURRENT_PROJECT_VERSION = 1450;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -2671,7 +2675,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.696;
+				MARKETING_VERSION = 25.697;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;

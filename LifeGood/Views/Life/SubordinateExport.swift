@@ -627,6 +627,8 @@ struct SubExportSnapshot {
     var pmShutdownColor = "orange"
     var pmRestoredColor = "green"
     var alarmColor = "red"
+    /// [v25.697] 這位同仁執掌機台的警報主旨（警報 id → 主旨）。make 照抄，組字不碰 store
+    var alarmSubjects: [UUID: String] = [:]
 
     /// 抽一次快照。mentioned 由卡片算好傳進來（`mentionedItemsCache`；很貴，不在選項頁重掃，design §6.4-8）。
     @MainActor
@@ -718,11 +720,13 @@ struct SubExportSnapshot {
         let mine = store.equipmentPool
             .filter { $0.ownerId == subordinateId }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let subjectMap = store.alarmSubjectMap   // [v25.697] 警報主旨
         for eq in mine {
             let dept: String = eq.departmentId.flatMap { deptNames[$0] } ?? ""
             snap.equipment.append(EquipmentLine(id: eq.id, name: eq.name.isEmpty ? "未命名設備" : eq.name,
                                                 system: eq.system, department: dept,
                                                 pmRecords: eq.pmRecords, alarms: eq.alarms))
+            for a in eq.alarms { if let t = subjectMap[a.id] { snap.alarmSubjects[a.id] = t } }   // [v25.697]
         }
 
         // 兼任
@@ -1657,7 +1661,10 @@ enum SubExportComposer {
                 let prior = pmDays.last(where: { $0 <= aDay })
                 let after: Int? = prior.map { dayDiff(from: $0, to: aDay, cal: cal) }
                 tl.append(SubExportModel.TimelineLine(id: a.id, date: a.date, isAlarm: true, machine: e.name,
-                                                      phase: "", text: trim(a.content), daysAfterPM: after,
+                                                      phase: "",
+                                                      text: EquipmentAlarmText.joined(subject: trim(s.alarmSubjects[a.id] ?? ""),
+                                                                                      content: trim(a.content)),   // [v25.697]
+                                                      daysAfterPM: after,
                                                       colorKey: s.alarmColor))   // [v25.691]
             }
         }

@@ -162,6 +162,8 @@ struct UnifiedExport: Codable {
         /// [v25.691] 機台時間軸的自訂紀錄（Change 等）、項目設定。舊備份沒有，所以是 Optional；跟機台池一起走（完整備份、「職涯」）
         var equipmentLogs: [EquipmentLog]?
         var equipmentLogKinds: [EquipmentLogKind]?
+        /// [v25.697] 機台警報的主旨（EquipmentAlarmSubject）。舊備份沒有，所以是 Optional；跟機台池一起走（完整備份、「職涯」）
+        var equipmentAlarmSubjects: [EquipmentAlarmSubject]?
         /// [v25.599] 職能雷達 v1a-1：職能項目設定、評分（CompetencySetupBook、CompetencyRatingBook）。舊備份沒有，所以是 Optional；
         /// 跟部屬一起走（完整備份、「職涯」）
         var competencySetup: CompetencySetupBook?
@@ -259,6 +261,8 @@ struct UnifiedExport: Codable {
                 // [v25.691] 機台時間軸的自訂紀錄、項目設定跟機台池一起走（完整備份、「職涯」）
                 equipmentLogs: scope.carriesCareer ? life.equipmentLogs : nil,
                 equipmentLogKinds: scope.carriesCareer ? life.equipmentLogKinds : nil,
+                // [v25.697] 機台警報的主旨跟機台池一起走（完整備份、「職涯」）
+                equipmentAlarmSubjects: scope.carriesCareer ? life.equipmentAlarmSubjects : nil,
                 // [v25.599] 職能雷達 v1a-1：職能項目設定、評分跟部屬一起走（完整備份、「職涯」）
                 competencySetup: scope.carriesCareer ? life.competencySetup : nil,
                 competencyRatings: scope.carriesCareer ? life.competencyRatings : nil
@@ -1090,6 +1094,7 @@ enum UnifiedImporter {
                     if let es = payload.life.equipmentStatus { life.equipmentStatus = es }   // [v25.643] 舊備份沒有（nil）就不動本機的
                     if let el = payload.life.equipmentLogs { life.equipmentLogs = el }       // [v25.691] 同上
                     if let ek = payload.life.equipmentLogKinds { life.equipmentLogKinds = ek }   // [v25.691] 同上
+                    if let ea = payload.life.equipmentAlarmSubjects { life.equipmentAlarmSubjects = ea }   // [v25.697] 同上
                     // 舊格式備份的機台在各部屬身上——覆蓋匯入後立刻搬進機台池
                     life.migrateLegacyEquipmentsToPool()
                 }
@@ -1396,6 +1401,11 @@ enum UnifiedImporter {
                 if let ek = payload.life.equipmentLogKinds {
                     let merged = EquipmentLogKind.merged(life.equipmentLogKinds, ek)
                     if merged != life.equipmentLogKinds { life.equipmentLogKinds = merged }
+                }
+                // [v25.697] 機台警報的主旨：照 id＋updatedAt 合併（同 iCloud；清掉的那份比舊的新就贏）
+                if let ea = payload.life.equipmentAlarmSubjects {
+                    let merged = EquipmentAlarmSubject.merged(life.equipmentAlarmSubjects, ea)
+                    if merged != life.equipmentAlarmSubjects { life.equipmentAlarmSubjects = merged }
                 }
                 // 舊格式備份的機台上面 appendNewByID 進了部屬的 equipments——搬進機台池
                 life.migrateLegacyEquipmentsToPool()

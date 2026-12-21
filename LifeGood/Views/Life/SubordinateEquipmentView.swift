@@ -449,11 +449,14 @@ struct SubordinateEquipmentTimelineSection: View {
         /// 警報：距同設備上一次 PM 的天數（無 PM 紀錄則 nil）
         let daysSincePM: Int?
         var phase: PMPhase? = nil
+        /// [v25.697] 警報才有：主旨（空＝沒填；text 照舊是內容）
+        var subject: String = ""
     }
 
     private var entries: [TimelineEntry] {
         var result: [TimelineEntry] = []
         let retiredIds = lifeStore.retiredEquipmentIds   // [v25.643]
+        let subjectMap = lifeStore.alarmSubjectMap       // [v25.697] 警報主旨
         for eq in lifeStore.equipmentPool where eq.ownerId == subordinateId {
             // [v25.643] 停用的機台歷史照列，名字後面加「（已停用）」
             let name = (eq.name.isEmpty ? "未命名設備" : eq.name) + (retiredIds.contains(eq.id) ? "（已停用）" : "")
@@ -470,7 +473,8 @@ struct SubordinateEquipmentTimelineSection: View {
                     Calendar.current.dateComponents([.day], from: $0, to: al.date).day
                 }
                 result.append(TimelineEntry(id: al.id, kind: .alarm, date: al.date,
-                                            equipmentName: name, text: al.content, daysSincePM: days))
+                                            equipmentName: name, text: al.content, daysSincePM: days,
+                                            subject: subjectMap[al.id] ?? ""))   // [v25.697]
             }
         }
         return result.sorted { $0.date > $1.date }
@@ -629,6 +633,10 @@ struct SubordinateEquipmentTimelineSection: View {
                     Spacer()
                     Text(fmt(e)).font(.system(size: 10)).foregroundStyle(.tertiary)
                 }
+                // [v25.697] 警報的主旨（粗體一行），內容照舊在下面
+                if e.kind == .alarm && !e.subject.isEmpty {
+                    Text(e.subject).font(.caption2.weight(.bold)).foregroundStyle(.primary).lineLimit(1)
+                }
                 if !e.text.isEmpty {
                     Text(e.text).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -671,6 +679,10 @@ struct EquipmentEditorSheet: View {
     @State private var openedOwnerId: UUID?
     @State private var pmRecords: [EquipmentPMRecord] = []
     @State private var alarms: [EquipmentAlarm] = []
+    /// [v25.697] 警報的主旨（警報 id → 主旨；另存在 LifeStore.equipmentAlarmSubjects）。打開那一刻的記在 openedAlarmSubjects：
+    /// 存檔時只寫跟它不一樣的那幾則——開著的時候另一台改了別則的主旨，這次存檔不會蓋回去（同 openedOwnerId）
+    @State private var alarmSubjects: [UUID: String] = [:]
+    @State private var openedAlarmSubjects: [UUID: String] = [:]
     @State private var isSaving = false
     /// [v25.385] 正在挑上游還是下游
     @State private var linkPicking: EquipmentLinkDirection?
@@ -890,7 +902,13 @@ struct EquipmentEditorSheet: View {
                                 }
                                 .buttonStyle(.plain)
                             }
-                            TextField("警報內容（如：高溫警報、壓力異常）", text: $al.content)
+                            // [v25.697] 主旨＋內容；右邊〔常用〕列這台發過的主旨
+                            HStack(spacing: 6) {
+                                TextField("主旨（如：高溫警報、壓力異常）", text: alarmSubjectBinding(al.id))
+                                alarmSubjectMenu(al.id)
+                            }
+                            TextField("內容（經過、數值，選填）", text: $al.content, axis: .vertical)
+                                .lineLimit(1...4)
                         }
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
@@ -975,6 +993,12 @@ struct EquipmentEditorSheet: View {
                     openedRetiredAt = lifeStore.equipmentRetiredAt(e.id); retiredAt = openedRetiredAt ?? Date()
                     pmRecords = e.pmRecords.sorted { $0.date > $1.date }
                     alarms = e.alarms.sorted { $0.date > $1.date }
+                    // [v25.697] 這台警報的主旨（存檔時跟打開那一刻比，見 openedAlarmSubjects）
+                    let subjectMap = lifeStore.alarmSubjectMap
+                    var subs: [UUID: String] = [:]
+                    for a in e.alarms { if let t = subjectMap[a.id] { subs[a.id] = t } }
+                    alarmSubjects = subs
+                    openedAlarmSubjects = subs
                 } else if let src = duplicating {
                     // 名稱照抄原本的（通常只要改一兩個字，例如 M608→M609），
                     // 不加「複本」後綴省得還要先把後綴刪掉。
@@ -1144,9 +1168,58 @@ struct EquipmentEditorSheet: View {
         if editing != nil, Self.retireChanged(opened: openedRetired, openedAt: openedRetiredAt, now: retired, at: retiredAt) {
             lifeStore.setEquipmentRetired(id: id, retired: retired, at: retiredAt)
         }
+        // [v25.697] 警報主旨：跟打開那一刻不一樣的才寫（一定要在掛任務之前：任務標題照主旨寫）。
+        // 這次刪掉的警報不用管（主旨那一筆留著無害：警報不在了就用不到）
+        var subjectEdits: [(alarmId: UUID, equipmentId: UUID, subject: String)] = []
+        for al in alarms {
+            let now: String = (alarmSubjects[al.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let was: String = (openedAlarmSubjects[al.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if now != was { subjectEdits.append((alarmId: al.id, equipmentId: id, subject: now)) }
+        }
+        lifeStore.setAlarmSubjects(subjectEdits)
         // [v25.589 轉組織 v0b③] 新警報掛給換過之後的負責人（store 現在那一台；查不到才用表單組的）
         lifeStore.createTasksForNewAlarms(equipment: lifeStore.equipment(id: id) ?? eq, newAlarms: newAlarms)
         dismiss()
+    }
+
+    // MARK: - [v25.697] 警報主旨
+
+    private func alarmSubjectBinding(_ alarmId: UUID) -> Binding<String> {
+        Binding(get: { alarmSubjects[alarmId] ?? "" },
+                set: { alarmSubjects[alarmId] = $0 })
+    }
+
+    /// 這台發過的主旨（從存著的那一份算；新機台、複製出來的機台還沒有警報就沒有）
+    private var alarmSubjectChoices: [EquipmentAlarmSuggestion] {
+        guard let e = editing else { return [] }
+        return lifeStore.alarmSubjectSuggestions(equipmentId: e.id)
+    }
+
+    /// 主旨右邊的〔常用〕：選一個帶入主旨；內容空著時一起帶入這個主旨上一次寫的內容
+    @ViewBuilder
+    private func alarmSubjectMenu(_ alarmId: UUID) -> some View {
+        let choices = alarmSubjectChoices
+        if !choices.isEmpty {
+            Menu {
+                ForEach(choices) { c in
+                    Button(c.count > 1 ? "\(c.subject)（\(c.count) 次）" : c.subject) {
+                        alarmSubjects[alarmId] = c.subject
+                        if let i = alarms.firstIndex(where: { $0.id == alarmId }),
+                           alarms[i].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            alarms[i].content = c.lastContent
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "text.badge.plus")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.red)
+                    .frame(width: 36, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("這台發過的主旨")
+        }
     }
 
     /// [v25.589 轉組織 v0b③] 存檔時先寫進機台的負責人（表單上換了負責人的話，存完再由 assignEquipmentOwner 換）。
@@ -1390,6 +1463,8 @@ private struct CardEntry: Identifiable {
     var subItems: [CardSubItem] = []
     /// [v25.691] 自訂紀錄才有：那一種的名字、圖案、顏色（建 entries 時就照進階設定算好）
     var logStyle: EquipmentLogStyle? = nil
+    /// [v25.697] 警報才有：主旨（空＝沒填；text 照舊是內容）
+    var subject: String = ""
 
     var hasExpandable: Bool { !details.isEmpty || !subItems.isEmpty }
 }
@@ -1828,13 +1903,15 @@ struct EquipmentDetailCard: View {
             out.append(CardEntry(id: pm.id, kind: .pm, date: pm.date, text: pm.note,
                                  daysSincePM: nil, phase: pm.phase))
         }
+        let subjectMap = lifeStore.alarmSubjectMap   // [v25.697] 警報主旨
         for al in eq.alarms {
             let prior = pmDates.last(where: { $0 <= al.date })
             let days = prior.flatMap {
                 Calendar.current.dateComponents([.day], from: $0, to: al.date).day
             }
             out.append(CardEntry(id: al.id, kind: .alarm, date: al.date,
-                                 text: al.content, daysSincePM: days))
+                                 text: al.content, daysSincePM: days,
+                                 subject: subjectMap[al.id] ?? ""))   // [v25.697]
         }
         // [v25.691] Change 等自訂紀錄（存在 LifeStore.equipmentLogs、不在機台上；刪掉的不列）。只列這台自己的，上下游的不帶過來（跟 PM、警報一樣）
         let kinds: [EquipmentLogKind] = lifeStore.equipmentLogKindsAll
@@ -2219,6 +2296,11 @@ struct EquipmentDetailCard: View {
                         logRowMenu(e.id)
                     }
                 }
+                // [v25.697] 警報的主旨（粗體），內容照舊在下面
+                if e.kind == .alarm && !e.subject.isEmpty {
+                    Text(e.subject).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !e.text.isEmpty {
                     // 檢視卡片以完整內容為主，不做行數截斷
                     Text(e.text).font(.caption2).foregroundStyle(.secondary)
@@ -2309,6 +2391,18 @@ struct EquipmentTimelineQuickAddSheet: View {
 
     @State private var date = Date()
     @State private var text = ""
+    /// [v25.697] 警報的主旨（另存在 LifeStore.equipmentAlarmSubjects；內容照舊是 text）
+    @State private var subject = ""
+
+    /// [v25.697] 這台發過的警報主旨（膠囊）
+    private var subjectSuggestions: [EquipmentAlarmSuggestion] {
+        kind == .alarm ? lifeStore.alarmSubjectSuggestions(equipmentId: equipmentId) : []
+    }
+
+    /// [v25.697] 警報多了主旨和膠囊：可以往上拉高（PM 照舊半高）
+    private var detents: Set<PresentationDetent> {
+        kind == .alarm ? [.medium, .large] : [.medium]
+    }
 
     private var equipmentName: String {
         let n = lifeStore.equipmentPool.first { $0.id == equipmentId }?.name ?? ""
@@ -2338,15 +2432,30 @@ struct EquipmentTimelineQuickAddSheet: View {
                     }
                     DatePicker(kind == .alarm ? "發生時間" : "時間",
                                selection: $date, displayedComponents: [.date, .hourAndMinute])
-                    TextField(kind == .alarm ? "警報內容（如：高溫警報、壓力異常）"
-                              : "保養內容／項目（選填）",
-                              text: $text, axis: .vertical)
-                        .lineLimit(1...4)
+                    if kind == .alarm {
+                        // [v25.697] 警報分主旨、內容；這台發過的主旨變膠囊：點一下帶入、再點取消
+                        VStack(alignment: .leading, spacing: 6) {
+                            TextField("主旨（如：高溫警報、壓力異常）", text: $subject)
+                            let chips = subjectSuggestions
+                            if !chips.isEmpty {
+                                AlarmSubjectChips(suggestions: chips, subject: $subject, content: $text, tint: tint)
+                                    .padding(.bottom, 2)
+                            }
+                        }
+                        TextField("內容（經過、數值、處理方向，選填）", text: $text, axis: .vertical)
+                            .lineLimit(1...4)
+                    } else {
+                        TextField("保養內容／項目（選填）", text: $text, axis: .vertical)
+                            .lineLimit(1...4)
+                    }
                 } footer: {
                     switch kind {
                     case .pmShutdown: Text("記錄機台停機開始保養的時間點；保養結束後再快速新增一筆「PM 完成復機」，時間軸就能直觀切分停機區間。")
                     case .pmRestored: Text("記錄保養完成、機台恢復運轉的時間點。")
-                    case .alarm:      Text("警報會照既有流程自動掛任務給機台負責人。")
+                    case .alarm:
+                        Text(subjectSuggestions.isEmpty
+                             ? "警報會照既有流程自動掛任務給機台負責人。"
+                             : "膠囊是這台發過的主旨，點一下帶入；內容空著時會一起帶入上一次寫的內容，可以直接改。警報會照既有流程自動掛任務給機台負責人。")
                     }
                 }
             }
@@ -2356,11 +2465,12 @@ struct EquipmentTimelineQuickAddSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("新增") { save() }.bold()
-                        .disabled(kind == .alarm && text.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(kind == .alarm && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  && subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)   // [v25.697] 主旨、內容填一個就好
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents(detents)
         .presentationDragIndicator(.visible)
     }
 
@@ -2378,6 +2488,8 @@ struct EquipmentTimelineQuickAddSheet: View {
             let alarm = EquipmentAlarm(date: date, content: trimmed)
             eq.alarms.append(alarm)
             lifeStore.upsertEquipment(eq)
+            // [v25.697] 主旨另存（一定要在掛任務之前：任務標題照主旨寫）
+            lifeStore.setAlarmSubjects([(alarmId: alarm.id, equipmentId: eq.id, subject: subject)])
             // 警報→負責人任務（與編輯表單同一條路）
             lifeStore.createTasksForNewAlarms(equipment: eq, newAlarms: [alarm])
         }
@@ -2385,6 +2497,72 @@ struct EquipmentTimelineQuickAddSheet: View {
     }
 }
 
+
+// MARK: - [v25.697] 警報主旨的膠囊
+
+/// 這台發過的警報主旨：點一下帶入主旨（內容空著時順便帶入這個主旨上一次寫的內容），再點一下取消。
+/// 換點另一顆時，上一顆帶入、還沒改過的內容跟著換；自己打過的內容不動
+struct AlarmSubjectChips: View {
+    let suggestions: [EquipmentAlarmSuggestion]
+    @Binding var subject: String
+    @Binding var content: String
+    let tint: Color
+
+    /// 上一次點膠囊帶入的內容（內容還是這一段＝沒改過，取消、換一顆時可以一起換掉）
+    @State private var filled: String?
+
+    var body: some View {
+        FlexibleChipWrap(items: suggestions) { s in chip(s) }
+    }
+
+    /// 膠囊上的字：太長的截成前 16 個字＋…（排膠囊的 ChipFlowLayout 照每顆原本的寬度排，不會幫忙截；點下去帶入的是完整的）
+    static func short(_ text: String) -> String {
+        text.count > 16 ? String(text.prefix(16)) + "…" : text
+    }
+
+    private var contentUntouched: Bool {
+        let t: String = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
+        if let f = filled { return content == f }
+        return false
+    }
+
+    private func chip(_ s: EquipmentAlarmSuggestion) -> some View {
+        let on: Bool = subject.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == s.id
+        return Button {
+            let untouched: Bool = contentUntouched
+            if on {
+                subject = ""
+                if untouched { content = "" }
+                filled = nil
+            } else {
+                subject = s.subject
+                if untouched {
+                    content = s.lastContent
+                    filled = s.lastContent.isEmpty ? nil : s.lastContent
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(Self.short(s.subject))
+                    .lineLimit(1)
+                if s.count > 1 {
+                    Text("×\(s.count)")
+                        .font(.system(size: 10, weight: .bold))
+                        .opacity(0.7)
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(on ? tint.opacity(0.16) : Color(.tertiarySystemFill), in: Capsule())
+            .foregroundStyle(on ? tint : Color.secondary)
+            .overlay(Capsule().stroke(on ? tint.opacity(0.4) : .clear, lineWidth: 1))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(s.count > 1 ? "\(s.subject)，發過 \(s.count) 次" : s.subject)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
 
 // MARK: - 警報處理回報子項目（v25.315）
 
@@ -3399,6 +3577,8 @@ struct EqXLine {
     let sourceDirection: EquipmentLinkDirection?
     /// [v25.691] 自訂紀錄才有：那一種的名字、圖案、顏色（跟畫面同一份）
     var logStyle: EquipmentLogStyle? = nil
+    /// [v25.697] 警報才有：主旨（空＝沒填；text 照舊是內容）
+    var subject: String = ""
 }
 
 extension EquipmentDetailCard {
@@ -3417,7 +3597,7 @@ extension EquipmentDetailCard {
             return EqXLine(id: e.id, kind: k, date: e.date, text: e.text, daysSincePM: e.daysSincePM,
                            phase: e.phase, owner: e.owner, isDone: e.isDone,
                            sourceName: e.sourceName, sourceDirection: e.sourceDirection,
-                           logStyle: e.logStyle)
+                           logStyle: e.logStyle, subject: e.subject)   // [v25.697]
         }
     }
 }
