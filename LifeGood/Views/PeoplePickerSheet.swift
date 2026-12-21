@@ -11,6 +11,10 @@ import SwiftUI
 //   ① 搜尋框打部門、課別的名字 → 最上面「整批帶入」：組織圖的部門連下面的部門、部屬和組織圖的同事一起，點一下全部選進來（PeopleBatchBuilder）；
 //   ② 每一組標題右邊〔全選〕：搜尋時只選看得到的那幾位（例如打公司名，名片只剩那家公司的人，一次選完）。
 //   全部都選了再點一次＝全部取消（已還錢的人留著）；名字不合格的跳過；只改 selection，不寫任何東西。
+// - [v25.698] 名單不跳：使用者 12/21「選人打勾完上面又跳一個出來，很不好操作」——「已選」那一區原本照現在選的人排，
+//   勾一個就多一列、下面整個名單往下推一列，手指下一下點到上一位。改成「已選」只列打開那一刻選的人（pinned），
+//   開著的時候勾、取消都只換打勾、不加列也不拿掉列；搜尋完回到名單（整個名單本來就換過一次）才照現在選的重排。
+//   要退回這一件：刪 pinned、init 裡那一行、onChange(of: searching)，「已選」那一區改回照 selection.sorted()、picked: true。
 
 /// 哪一個選單（sheet(item:) 的 item）
 enum PeoplePickerKind: String, Identifiable {
@@ -219,6 +223,8 @@ struct PeoplePickerSheet: View {
 
     @EnvironmentObject var subscription: SubscriptionManager
     @State private var query = ""
+    /// [v25.698] 「已選」那一區列的名字：打開那一刻選的（搜尋完回到名單時照現在選的重排）。勾、取消不動它：名單才不會跳
+    @State private var pinned: [String]
     @State private var lockedAlert = false
     @State private var premiumAlert = false
     @Environment(\.dismiss) private var dismiss
@@ -239,6 +245,7 @@ struct PeoplePickerSheet: View {
         self.subtitle = subtitle
         self.groups = groups
         _selection = selection
+        _pinned = State(initialValue: selection.wrappedValue.sorted())   // [v25.698]
         self.meName = meName
         self.lockedNames = lockedNames
         self.allowTyping = allowTyping
@@ -255,6 +262,10 @@ struct PeoplePickerSheet: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { pickerToolbar }
+                // [v25.698] 搜尋完回到名單（整個名單本來就換過一次）：「已選」照現在選的重排（搜尋時加的、整批帶入的排進來）
+                .onChange(of: searching) { _, now in
+                    if !now { pinned = selection.sorted() }
+                }
                 .alert(ExpenseSplitText.pickerLocked, isPresented: $lockedAlert) {
                     Button("知道了", role: .cancel) {}
                 }
@@ -320,7 +331,7 @@ struct PeoplePickerSheet: View {
                 lockedAlert = true
             } else {
                 selection.remove(name)
-                pendingFriends.remove(name)
+                // [v25.698] 〔存成朋友〕的記號留著：點錯馬上勾回來，記號還在（存檔時只存真的存進這筆的名字：PersonLedger.pendingToSave）
             }
         } else {
             // [v25.635] 名單裡不合格的名字（有「、」逗號分號換行、超過 20 字）不能勾（列本身也灰掉）；不幫使用者改名
@@ -334,7 +345,7 @@ struct PeoplePickerSheet: View {
         let kept = selection.intersection(lockedNames)
         if !kept.isEmpty { lockedAlert = true }
         selection = kept
-        pendingFriends = pendingFriends.intersection(kept)
+        // [v25.698] 〔存成朋友〕的記號留著（同 toggle：存檔時只存真的存進這筆的名字）
     }
 
     /// [v25.636] 「已選」那一列有沒有〔存成朋友〕：可以打字的選單、名字合格、名單外
@@ -381,8 +392,7 @@ struct PeoplePickerSheet: View {
             var keptLocked = false
             for n in list {
                 if lockedNames.contains(n) { keptLocked = true; continue }
-                selection.remove(n)
-                pendingFriends.remove(n)
+                selection.remove(n)   // [v25.698] 〔存成朋友〕的記號留著（同 toggle）
             }
             if keptLocked { lockedAlert = true }
         } else {
@@ -415,17 +425,24 @@ struct PeoplePickerSheet: View {
                 Section {
                     PeopleNoneRow(picked: selection.isEmpty, onTap: { clearAll() })
                 }
-                if !selection.isEmpty {
-                    Section("已選（\(selection.count)）") {
-                        ForEach(selection.sorted(), id: \.self) { name in
+                // [v25.698] 只列 pinned（打開那一刻選的）：勾、取消只換打勾，不加列、不拿掉列（名單不跳）。
+                // 取消的那一列留著、變成沒勾，點錯馬上勾得回來（自己打的名字也不用重打）
+                if !pinned.isEmpty {
+                    Section {
+                        ForEach(pinned, id: \.self) { name in
+                            let picked: Bool = selection.contains(name)
                             if canSaveFriend(name) {
-                                PeoplePickedFriendRow(title: name, locked: isLocked(name), marked: pendingFriends.contains(name),
+                                PeoplePickedFriendRow(title: name, picked: picked, locked: isLocked(name),
+                                                      marked: picked && pendingFriends.contains(name),
                                                       onToggle: { toggle(name) }, onMark: { markFriend(name) })
                             } else {
-                                PeoplePickerRow(title: name, detail: "", picked: true, locked: isLocked(name),
+                                PeoplePickerRow(title: name, detail: "", picked: picked, locked: isLocked(name),
                                                 blocked: !PersonLedger.canPick(name), onToggle: { toggle(name) })
                             }
                         }
+                    } header: {
+                        PeoplePickedHeader(count: selection.count,
+                                           below: selection.subtracting(pinned).count)
                     }
                 }
             }
@@ -462,9 +479,18 @@ struct PeoplePickerSheet: View {
             ForEach(shown) { g in
                 Section {
                     ForEach(g.people) { c in
-                        PeoplePickerRow(title: c.name, detail: c.detail, picked: selection.contains(c.name),
-                                        locked: isLocked(c.name), blocked: !PersonLedger.canPick(c.name),
-                                        onToggle: { toggle(c.name) })
+                        // [v25.698] 名單外的名字（例如「最近一起吃過」裡以前打的名字）在下面勾也有〔存成朋友〕：
+                        // 開著的時候新勾的人不排進「已選」，原本只有那一區有這顆鈕（審查）
+                        if canSaveFriend(c.name) {
+                            PeoplePickedFriendRow(title: c.name, detail: c.detail, picked: selection.contains(c.name),
+                                                  locked: isLocked(c.name),
+                                                  marked: selection.contains(c.name) && pendingFriends.contains(c.name),
+                                                  onToggle: { toggle(c.name) }, onMark: { markFriend(c.name) })
+                        } else {
+                            PeoplePickerRow(title: c.name, detail: c.detail, picked: selection.contains(c.name),
+                                            locked: isLocked(c.name), blocked: !PersonLedger.canPick(c.name),
+                                            onToggle: { toggle(c.name) })
+                        }
                     }
                 } header: {
                     // [v25.684] 標題右邊〔全選〕（搜尋時只算看得到的那幾位）；一組只有一位不放
@@ -535,6 +561,10 @@ fileprivate struct PeoplePickerRow: View {
 /// [v25.636] 「已選」那一列＋右邊〔存成朋友〕（兩顆鈕都 .borderless，List 才不會一起觸發）
 fileprivate struct PeoplePickedFriendRow: View {
     let title: String
+    /// [v25.698] 下面名單那一列的小字（部門、職稱；「已選」那一區沒有）。一開始就在、不會跟著勾選出現消失
+    var detail: String = ""
+    /// [v25.698] 「已選」那一區開著的時候不拿掉列：取消的那一列留著、變成沒勾（〔存成朋友〕也先收起來）
+    let picked: Bool
     let locked: Bool
     let marked: Bool
     let onToggle: () -> Void
@@ -544,12 +574,22 @@ fileprivate struct PeoplePickedFriendRow: View {
         HStack(spacing: 10) {
             Button(action: onToggle) {
                 HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color.green)
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(picked ? Color.green : Color.secondary)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(title).foregroundStyle(Color.primary)
-                        if marked {
-                            Text(FriendText.pendingMarked).font(.caption).foregroundStyle(.green)
+                        // [v25.698] 「會存成朋友」改成名字後面一個小記號（原本多一行字：點了列會變高、下面的名單跟著跳）
+                        // 記號一直排著、沒記號時透明：名字的寬度不變，不會因為多一個記號折成兩行（審查）
+                        HStack(spacing: 4) {
+                            Text(title).foregroundStyle(Color.primary)
+                            Image(systemName: "person.crop.circle.badge.checkmark")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                                .opacity(marked ? 1 : 0)
+                                .accessibilityLabel(FriendText.pendingMarked)
+                                .accessibilityHidden(!marked)
+                        }
+                        if !detail.isEmpty {
+                            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer()
@@ -560,10 +600,46 @@ fileprivate struct PeoplePickedFriendRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            Button(marked ? FriendText.unmarkFriend : FriendText.saveAsFriend, action: onMark)
+            // [v25.698] 右邊那一格寬度固定（〔存成朋友〕〔不存了〕兩個字疊著、只顯示一個），勾、取消、按記號都不會讓名字重新折行。
+            // 沒勾的時候字是透明的，點那一格＝勾這個人（不是點了沒反應）；勾了才是〔存成朋友〕〔不存了〕
+            Button {
+                if picked { onMark() } else { onToggle() }
+            } label: {
+                ZStack {
+                    Text(FriendText.saveAsFriend).opacity(picked && !marked ? 1 : 0)
+                    Text(FriendText.unmarkFriend).opacity(picked && marked ? 1 : 0)
+                }
                 .font(.caption.weight(.semibold))
-                .buttonStyle(.borderless)
+                .fixedSize()
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(marked ? FriendText.unmarkFriend : FriendText.saveAsFriend)
+            .accessibilityHidden(!picked)
         }
+    }
+}
+
+/// [v25.698] 「已選（N）」＋右邊「另 n 位在下面勾著」（開著的時候新勾的人不排進這一區，名單才不會跳；
+/// 一行字、高度不變：數字變了也不會把下面的名單推動）
+fileprivate struct PeoplePickedHeader: View {
+    let count: Int
+    let below: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("已選（\(count)）")
+                .lineLimit(1)
+                .layoutPriority(1)   // 字放大時右邊那行先截，這行不折成兩行（折了標題變高、名單又跳）
+            Spacer(minLength: 8)
+            if below > 0 {
+                Text("另 \(below) 位在下面勾著")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .textCase(nil)
     }
 }
 
@@ -665,12 +741,22 @@ fileprivate struct PeopleGroupHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            // [v25.698] 一行、右邊的鈕寬度固定（兩種字疊著只顯示一個）：勾到最後一位時〔全選〕變〔取消全選〕，
+            // 標題不會重新折行、這一組不會跟著上下跳（審查）
             Text(title)
+                .lineLimit(1)
             Spacer(minLength: 8)
             if total >= 2 {
-                Button(picked >= total ? "取消全選" : "全選（\(total)）") { onTap() }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.borderless)
+                Button { onTap() } label: {
+                    ZStack {
+                        Text("全選（\(total)）").opacity(picked >= total ? 0 : 1)
+                        Text("取消全選").opacity(picked >= total ? 1 : 0)
+                    }
+                    .fixedSize()
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.borderless)
+                .accessibilityLabel(picked >= total ? "取消全選" : "全選（\(total)）")
             }
         }
         .textCase(nil)
