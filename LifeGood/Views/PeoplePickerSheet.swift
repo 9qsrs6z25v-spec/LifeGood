@@ -504,9 +504,9 @@ struct PeoplePickerSheet: View {
         if now.count != pinned.count { pinned = now.sorted() }
     }
 
-    /// [v25.699] 「照習慣帶入」那一列的名字：本人寫「我」
+    /// [v25.699] 「照習慣帶入」那一列的名字：只列勾得到的（名字有分號、太長的勾不了，不列出來；審查），本人寫「我」
     private func habitNames(_ h: PeopleHabit) -> String {
-        h.names.map { n in n == me ? "我" : n }.joined(separator: "、")
+        pickableNames(h.names).map { n in n == me ? "我" : n }.joined(separator: "、")
     }
 
     // MARK: - 清單
@@ -829,9 +829,17 @@ fileprivate struct PeopleBatchRow: View {
             onTap()
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: all ? "checkmark.circle.fill" : "person.3.fill")
-                    .foregroundStyle(all ? Color.green : Color.accentColor)
-                    .frame(minWidth: 26)
+                // [v25.699] 兩個圖示疊著、只顯示一個：換圖示時寬度不變，標題不會重新折行
+                ZStack {
+                    Image(systemName: "person.3.fill")
+                        .foregroundStyle(Color.accentColor)
+                        .opacity(all ? 0 : 1)
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.green)
+                        .opacity(all ? 1 : 0)
+                }
+                .frame(minWidth: 26)
+                .accessibilityHidden(true)   // 狀態寫在字裡（都帶入了／已選幾位），疊著的兩個圖示不念
                 VStack(alignment: .leading, spacing: 1) {
                     Text(all ? "「\(title)」\(total) 人都帶入了" : (skipped > 0 ? "帶入「\(title)」\(total) 人" : "帶入「\(title)」全部 \(total) 人"))
                         .foregroundStyle(Color.primary)
@@ -862,8 +870,7 @@ fileprivate struct PeopleHabitRow: View {
     private var all: Bool { total > 0 && picked >= total }
 
     private var icon: String {
-        if all { return "checkmark.circle.fill" }
-        return kind == .sameTitle ? "clock.arrow.circlepath" : "person.2.fill"
+        kind == .sameTitle ? "clock.arrow.circlepath" : "person.2.fill"
     }
 
     private var note: String {
@@ -884,9 +891,17 @@ fileprivate struct PeopleHabitRow: View {
             onTap()
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .foregroundStyle(all ? Color.green : Color.accentColor)
-                    .frame(minWidth: 26)
+                // 兩個圖示疊著、只顯示一個：寬度一直是比較寬的那個，換圖示時名字不會重新折行（審查）
+                ZStack {
+                    Image(systemName: icon)
+                        .foregroundStyle(Color.accentColor)
+                        .opacity(all ? 0 : 1)
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.green)
+                        .opacity(all ? 1 : 0)
+                }
+                .frame(minWidth: 26)
+                .accessibilityHidden(true)   // 狀態寫在字裡（都帶入了／已選幾位），疊著的兩個圖示不念
                 VStack(alignment: .leading, spacing: 1) {
                     Text(names)
                         .foregroundStyle(Color.primary)
