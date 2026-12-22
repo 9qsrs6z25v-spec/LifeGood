@@ -102,6 +102,8 @@ struct AddExpenseView: View {
     @State private var recentCompanions: [String] = []
     /// [v25.684] 選人單搜尋時的「整批帶入」：組織圖的部門（連下面的部門）、沒連部門的部屬課別（打開選人單時算一次；PeoplePickerSheet.swift）
     @State private var peopleBatches: [PeopleBatch] = []
+    /// [v25.699] 同行人員選單最上面「照習慣帶入」（打開選單時算一次；只讀帳本、不存新資料。PeoplePickerSheet.swift）
+    @State private var peopleHabits: [PeopleHabit] = []
     /// [v25.634] 換成不能分帳的分類、有人還沒還：存檔前先問（SplitDropDialog）
     @State private var splitDropAsk: SplitDropAsk?
     @State private var splitDropResolved = false
@@ -2520,6 +2522,9 @@ struct AddExpenseView: View {
         if k == .dining {
             recentCompanions = SplitPeople.recentCompanions(expenses: store.expenses, meName: splitMeName,
                                                             now: Date(), calendar: .current)
+            // [v25.699] 照習慣帶入：上次記一樣名稱時一起的人、最近 90 天最常一起的那一組（編輯時不算這一筆自己）
+            peopleHabits = PeopleHabitBuilder.habits(expenses: store.expenses, title: title, excluding: editingExpense?.id,
+                                                     now: Date(), calendar: .current)
         }
         peoplePicker = k
     }
@@ -2533,7 +2538,7 @@ struct AddExpenseView: View {
                               selection: $selectedDiningMembers, meName: splitMeName,
                               lockedNames: splitLockedNames, allowTyping: true, accent: .green,
                               pendingFriends: $pendingFriends, friendKeys: PersonLedger.knownKeys(life: lifeStore),
-                              batches: peopleBatches)
+                              batches: peopleBatches, habits: peopleHabits)   // [v25.699]
         case .social:
             PeoplePickerSheet(title: "收受人", prompt: "搜尋姓名、部門、公司、職稱", subtitle: nil,
                               groups: socialRecipientGroups, selection: $selectedSocialRecipients, meName: nil,

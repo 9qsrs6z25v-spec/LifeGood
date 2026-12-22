@@ -15,6 +15,11 @@ import SwiftUI
 //   勾一個就多一列、下面整個名單往下推一列，手指下一下點到上一位。改成「已選」只列打開那一刻選的人（pinned），
 //   開著的時候勾、取消都只換打勾、不加列也不拿掉列；搜尋完回到名單（整個名單本來就換過一次）才照現在選的重排。
 //   要退回這一件：刪 pinned、init 裡那一行、onChange(of: searching)，「已選」那一區改回照 selection.sorted()、picked: true。
+// - [v25.699] 照習慣帶入：使用者 12/22 問「是不是依照我選的習慣預設幫我選好」，選了〔最上面一鍵帶入〕（不自動勾：家人以外的人勾了，
+//   分帳預設是「要還我」，自動勾好沒注意到會多出不存在的欠款）。同行人員選單最上面最多兩列（PeopleHabitBuilder，打開選單時算一次）：
+//   ① 上次記一樣名稱時一起的人；② 最近 90 天最常一起的那一組（同一組 2 次以上、2 人以上）。點一下全部勾、全部都勾了再點一次全部取消（同〔全選〕）。
+//   帶入的人排進「已選」（一次整批帶入，看得到帶了誰；取消時列照留、變成沒勾，名單不跳）。只讀帳本、不存任何東西、不出 App。
+//   要退回這一件：刪 PeopleHabit、PeopleHabitBuilder、PeopleHabitRow、habits 參數與那一區、bringHabit，以及 AddExpenseView 標 [v25.699] 的那幾行。
 
 /// 哪一個選單（sheet(item:) 的 item）
 enum PeoplePickerKind: String, Identifiable {
@@ -199,6 +204,87 @@ enum PeopleBatchBuilder {
     }
 }
 
+/// [v25.699] 選人單最上面「照習慣帶入」的一列
+struct PeopleHabit: Identifiable, Equatable {
+    enum Kind: String {
+        /// 上次記一樣名稱時一起的人
+        case sameTitle
+        /// 最近 90 天最常一起的那一組
+        case frequent
+    }
+    let kind: Kind
+    /// 一起的人（照那一筆存的順序；可能有本人）
+    let names: [String]
+    /// 上次記的名稱（sameTitle 才有）
+    let title: String
+    /// 最近 90 天這一組一起幾次（frequent 才有）
+    let count: Int
+
+    var id: String { kind.rawValue }
+}
+
+/// [v25.699] 照帳本算「照習慣帶入」（純函式；AddExpenseView 打開同行人員選單時算一次放在 @State，不存）
+enum PeopleHabitBuilder {
+    /// 最常一起看最近幾天
+    static let days = 90
+    /// 同一組至少一起幾次才算習慣
+    static let minCount = 2
+    /// 最常一起的那一組至少幾個人（一個人直接在名單點就好）
+    static let minPeople = 2
+
+    /// excluding＝正在編輯的那一筆（不然「上次」就是它自己）
+    static func habits(expenses: [Expense], title: String, excluding: UUID?, now: Date, calendar: Calendar) -> [PeopleHabit] {
+        var out: [PeopleHabit] = []
+        // ① 上次記一樣名稱（比對法同錢包自動記帳：小寫、拿掉所有空白）、有同行人員的最新一筆
+        let key: String = WalletAutoRecord.titleKey(title)
+        if !key.isEmpty {
+            var best: Expense? = nil
+            for e in expenses where e.id != excluding && e.expenseType == .variable
+                && WalletAutoRecord.cleanMember(e.diningMember) != nil && WalletAutoRecord.titleKey(e.title) == key {
+                if let b = best, e.date <= b.date { continue }
+                best = e
+            }
+            if let b = best {
+                let names: [String] = SplitPeople.names(in: b.diningMember)
+                if !names.isEmpty {
+                    out.append(PeopleHabit(kind: .sameTitle, names: names,
+                                           title: b.title.trimmingCharacters(in: .whitespacesAndNewlines), count: 0))
+                }
+            }
+        }
+        // ② 最近 90 天最常一起的那一組（一模一樣的這幾個人；一樣多照最近一次新的）
+        let today: Date = calendar.startOfDay(for: now)
+        let cutoff: Date = calendar.date(byAdding: .day, value: -days, to: today) ?? today
+        var count: [String: Int] = [:]
+        var latest: [String: Expense] = [:]
+        for e in expenses where e.id != excluding && e.expenseType == .variable && e.date >= cutoff {
+            let names: [String] = SplitPeople.names(in: e.diningMember)
+            guard names.count >= minPeople else { continue }
+            let k: String = names.sorted().joined(separator: "\u{1F}")
+            count[k, default: 0] += 1
+            if let l = latest[k], l.date >= e.date { continue }
+            latest[k] = e
+        }
+        var bestKey: String? = nil
+        for (k, n) in count where n >= minCount {
+            guard let cur = bestKey else { bestKey = k; continue }
+            let cn: Int = count[cur] ?? 0
+            let cd: Date = latest[cur]?.date ?? .distantPast
+            let d: Date = latest[k]?.date ?? .distantPast
+            if n > cn || (n == cn && (d > cd || (d == cd && k < cur))) { bestKey = k }
+        }
+        if let k = bestKey, let e = latest[k] {
+            let names: [String] = SplitPeople.names(in: e.diningMember)
+            // 跟 ① 是同一組就不再列一次
+            let same: Bool = out.first.map { h in Set(h.names) == Set(names) } ?? false
+            if !same {
+                out.append(PeopleHabit(kind: .frequent, names: names, title: "", count: count[k] ?? 0))
+            }
+        }
+        return out
+    }
+}
+
 struct PeoplePickerSheet: View {
     let title: String
     let prompt: String
@@ -220,6 +306,8 @@ struct PeoplePickerSheet: View {
     let friendKeys: Set<String>?
     /// [v25.684] 搜尋時最上面「整批帶入」的單位（PeopleBatchBuilder.batches；空的＝沒有那一區）
     let batches: [PeopleBatch]
+    /// [v25.699] 最上面「照習慣帶入」（PeopleHabitBuilder.habits；空的＝沒有那一區。收受人不給）
+    let habits: [PeopleHabit]
 
     @EnvironmentObject var subscription: SubscriptionManager
     @State private var query = ""
@@ -239,7 +327,8 @@ struct PeoplePickerSheet: View {
     /// [v25.636] 多〔存成朋友〕；[v25.684] 多「整批帶入」的單位
     init(title: String, prompt: String, subtitle: String?, groups: [PeopleGroup], selection: Binding<Set<String>>,
          meName: String?, lockedNames: Set<String>, allowTyping: Bool, accent: Color,
-         pendingFriends: Binding<Set<String>>, friendKeys: Set<String>?, batches: [PeopleBatch] = []) {
+         pendingFriends: Binding<Set<String>>, friendKeys: Set<String>?, batches: [PeopleBatch] = [],
+         habits: [PeopleHabit] = []) {
         self.title = title
         self.prompt = prompt
         self.subtitle = subtitle
@@ -253,6 +342,7 @@ struct PeoplePickerSheet: View {
         _pendingFriends = pendingFriends
         self.friendKeys = friendKeys
         self.batches = batches
+        self.habits = habits
     }
 
     var body: some View {
@@ -406,6 +496,19 @@ struct PeoplePickerSheet: View {
         toggleMany(b.names)
     }
 
+    /// [v25.699] 「照習慣帶入」：同〔全選〕（還有沒勾的 → 全部勾；都勾了 → 全部取消）。
+    /// 帶入的人排進「已選」（整批帶入一次，看得到帶了誰）；取消不拿掉列（變成沒勾，名單不跳）
+    private func bringHabit(_ h: PeopleHabit) {
+        toggleMany(h.names)
+        let now: Set<String> = Set(pinned).union(selection)
+        if now.count != pinned.count { pinned = now.sorted() }
+    }
+
+    /// [v25.699] 「照習慣帶入」那一列的名字：本人寫「我」
+    private func habitNames(_ h: PeopleHabit) -> String {
+        h.names.map { n in n == me ? "我" : n }.joined(separator: "、")
+    }
+
     // MARK: - 清單
 
     private var pickerList: some View {
@@ -420,6 +523,19 @@ struct PeoplePickerSheet: View {
                 if let s = subtitle, !s.isEmpty {
                     Section {
                         Text(s).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                // [v25.699] 照習慣帶入（打開時就在、開著的時候不會出現消失；點了才勾，不會自己勾）
+                let shownHabits: [PeopleHabit] = habits.filter { h in !pickableNames(h.names).isEmpty }
+                if !shownHabits.isEmpty {
+                    Section {
+                        ForEach(shownHabits) { h in
+                            PeopleHabitRow(kind: h.kind, names: habitNames(h), title: h.title, count: h.count,
+                                           total: pickableNames(h.names).count, picked: pickedCount(h.names),
+                                           onTap: { bringHabit(h) })
+                        }
+                    } header: {
+                        Text("照習慣帶入").textCase(nil)
                     }
                 }
                 Section {
@@ -729,6 +845,62 @@ fileprivate struct PeopleBatchRow: View {
         }
         .buttonStyle(.plain)
         .disabled(total == 0)
+    }
+}
+
+/// [v25.699] 「照習慣帶入」的一列：名字（最多兩行）＋一行小字（上次記什麼時一起／最近 90 天一起幾次；都勾了寫再點一次全部取消）。
+/// 勾不勾只換圖示和小字（一行），列的高度不變
+fileprivate struct PeopleHabitRow: View {
+    let kind: PeopleHabit.Kind
+    let names: String
+    let title: String
+    let count: Int
+    let total: Int
+    let picked: Int
+    let onTap: () -> Void
+
+    private var all: Bool { total > 0 && picked >= total }
+
+    private var icon: String {
+        if all { return "checkmark.circle.fill" }
+        return kind == .sameTitle ? "clock.arrow.circlepath" : "person.2.fill"
+    }
+
+    private var note: String {
+        if all { return "都帶入了・再點一次全部取消" }
+        let base: String
+        switch kind {
+        case .sameTitle:
+            let t: String = title.count > 12 ? String(title.prefix(12)) + "…" : title
+            base = "上次記「\(t)」時一起"
+        case .frequent:
+            base = "最近 \(PeopleHabitBuilder.days) 天一起 \(count) 次"
+        }
+        return picked > 0 ? base + "・已選 \(picked)／\(total)" : base + "・點一下全部勾"
+    }
+
+    var body: some View {
+        Button {
+            onTap()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .foregroundStyle(all ? Color.green : Color.accentColor)
+                    .frame(minWidth: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(names)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(2)
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
