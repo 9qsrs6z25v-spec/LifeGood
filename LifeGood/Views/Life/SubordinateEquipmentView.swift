@@ -656,6 +656,8 @@ struct SubordinateEquipmentTimelineSection: View {
 
 struct EquipmentEditorSheet: View {
     @EnvironmentObject var lifeStore: LifeStore
+    /// [v25.700] 〔把○○設成我的部屬…〕要訂閱（同部屬頁新增部屬、組織頁〔設成我的部屬〕）。打開這一頁的每個地方都有 .appStores()
+    @EnvironmentObject var subscription: SubscriptionManager
     @Environment(\.dismiss) private var dismiss
 
     var editing: ManagedEquipment?
@@ -694,6 +696,73 @@ struct EquipmentEditorSheet: View {
     @State private var openedRetiredAt: Date?
     /// [v25.643] 〔刪除此設備〕先問（以前按了就刪、PM 全沒）
     @State private var confirmingDelete = false
+    /// [v25.700] 負責人下面〔把○○設成我的部屬…〕打開的新增部屬表單（AddSubordinateView(linkOrgPersonId:)）；
+    /// ownerLinkPending＝那一位的 id（表單關掉時看那一位有沒有連到部屬，有就直接選成負責人）
+    @State private var ownerLink: EquipmentOwnerLinkRequest?
+    @State private var ownerLinkPending: UUID?
+    @State private var ownerLinkPremium = false
+
+    // MARK: - [v25.700] 部門裡還不是部屬的人
+
+    /// 選的部門裡、還沒連到部屬（或連到的部屬已經不在）的在職組織人員（照名字排；沒選部門＝沒有）
+    private var ownerNotYetSubordinates: [OrgPerson] {
+        guard let did = departmentId else { return [] }
+        let subs: [Subordinate] = lifeStore.subordinates
+        return lifeStore.orgPeople
+            .filter { p in
+                p.departmentId == did && !p.isInactive
+                    && !p.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && OrgMoveIntakeRequest.canClaim(p, subordinates: subs)
+            }
+            .sorted { a, b in a.name.localizedStandardCompare(b.name) == .orderedAscending }
+    }
+
+    /// 負責人下面那一列：一位＝〔把○○設成我的部屬…〕；兩位以上＝選單挑一位。下面一行小字說為什麼
+    @ViewBuilder
+    private var ownerLinkRow: some View {
+        let people = ownerNotYetSubordinates
+        if !people.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                if people.count == 1, let p = people.first {
+                    Button {
+                        openOwnerLink(p.id)
+                    } label: {
+                        Label("把\(p.name.trimmingCharacters(in: .whitespacesAndNewlines))設成我的部屬…", systemImage: "person.badge.plus")
+                    }
+                    .buttonStyle(.borderless)
+                } else {
+                    Menu {
+                        ForEach(people) { p in
+                            Button(p.name.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                                // 選單收起來那一輪先過，下一輪才開表單
+                                DispatchQueue.main.async { openOwnerLink(p.id) }
+                            }
+                        }
+                    } label: {
+                        Label("這個部門還有 \(people.count) 位不是部屬，設成我的部屬…", systemImage: "person.badge.plus")
+                    }
+                }
+                Text("負責人要從部屬裡選（警報會掛處理任務給負責人）。部門頁新增的人員先設成部屬，存好就會選成這台的負責人。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func openOwnerLink(_ orgPersonId: UUID) {
+        guard subscription.isPremium else { ownerLinkPremium = true; return }
+        ownerLinkPending = orgPersonId
+        ownerLink = EquipmentOwnerLinkRequest(orgPersonId: orgPersonId)
+    }
+
+    /// 表單關掉：那一位連到名單裡的部屬了（按了〔新增〕）＝選成負責人；按取消＝什麼都不動
+    private func adoptLinkedOwner() {
+        guard let pid = ownerLinkPending else { return }
+        ownerLinkPending = nil
+        guard let sid = lifeStore.orgPeople.first(where: { $0.id == pid })?.linkedSubordinateId,
+              lifeStore.subordinates.contains(where: { $0.id == sid }) else { return }
+        ownerId = sid
+    }
 
     /// 填寫過的系統別膠囊（全機台池去重、依名稱排序、上限 12）
     private var systemSuggestions: [String] {
@@ -824,6 +893,9 @@ struct EquipmentEditorSheet: View {
                             }
                         }
                     }
+                    // [v25.700] 負責人只能選部屬（警報會掛處理任務給負責人）。部門頁新增的人員是組織人員、還不是部屬：
+                    // 在這裡直接〔設成我的部屬…〕，存好就選成負責人（使用者 12/23：新增部門、人員後，新增設備選不到剛加的人）
+                    ownerLinkRow
                 } header: {
                     editorSectionHeader("設備資訊", icon: "gearshape.2.fill", tint: .teal)
                 } footer: {
@@ -1020,6 +1092,12 @@ struct EquipmentEditorSheet: View {
                 }
                 .appStores()
             }
+            // [v25.700] 〔把○○設成我的部屬…〕的新增部屬表單；關掉時那一位連到部屬了＝選成負責人
+            .sheet(item: $ownerLink, onDismiss: adoptLinkedOwner) { r in
+                AddSubordinateView(editing: nil, linkOrgPersonId: r.orgPersonId)
+                    .appStores()
+            }
+            .premiumLockAlert(isPresented: $ownerLinkPremium)
             // [v25.643] 刪除先問；使用中的機台多一顆〔改成停用〕（只把上面「已停用」打開，按〔儲存〕才生效）
             .alert(Self.deleteTitle(name), isPresented: $confirmingDelete) {
                 if !retired {
@@ -2355,6 +2433,12 @@ struct EquipmentTimelineScopePicker: View {
         .pickerStyle(.segmented)
         .labelsHidden()
     }
+}
+
+/// [v25.700] 機台編輯頁〔把○○設成我的部屬…〕的 sheet(item:)：那一位組織人員
+struct EquipmentOwnerLinkRequest: Identifiable, Equatable {
+    let orgPersonId: UUID
+    var id: UUID { orgPersonId }
 }
 
 // MARK: - 時間軸快速新增（v25.303：機台詳情右上＋，免進編輯畫面）

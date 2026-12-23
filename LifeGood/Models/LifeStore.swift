@@ -3573,6 +3573,38 @@ class LifeStore: ObservableObject {
         return moveId
     }
 
+    /// [v25.700] 機台編輯頁負責人下面〔把○○設成我的部屬…〕：部門頁新增的組織人員直接變成部屬，連到**這一位**（不靠同名比對）。
+    /// 人沒有換部門：不記「轉進來」的單（那是 addSubordinateClaiming 的事）。表單沒選職等：照這一位的職等、職稱帶過來
+    ///（同 addSubordinateClaiming：不然 syncOrgPersonFor 會把組織頁的「工程師」洗成空的）。
+    /// 那一位已經連到名單裡的部屬（另一台先設了）、或已經不在組織頁＝nil（什麼都不加）。一次存檔。
+    /// 要退回這一件：刪這一支，以及 AddSubordinateView、EquipmentEditorSheet 標 [v25.700] 的那幾行
+    @discardableResult
+    func addSubordinateLinking(_ item: Subordinate, orgPersonId: UUID) -> UUID? {
+        guard let pi = orgPeople.firstIndex(where: { $0.id == orgPersonId }),
+              !subordinates.contains(where: { $0.id == item.id }) else { return nil }
+        if let linked = orgPeople[pi].linkedSubordinateId, subordinates.contains(where: { $0.id == linked }) { return nil }
+        let p0 = orgPeople[pi]
+        var sub = item
+        if sub.gradeTitleId == nil, sub.jobTitle.trimmingCharacters(in: .whitespaces).isEmpty {
+            if let g = p0.gradeTitleId, let gt = gradeTitles.first(where: { $0.id == g }) {
+                sub.gradeTitleId = g
+                sub.jobTitle = "\(gt.grade) — \(gt.title)"
+            } else {
+                sub.jobTitle = p0.jobTitle.trimmingCharacters(in: .whitespaces)
+            }
+        }
+        batched {
+            orgPeople[pi].linkedSubordinateId = sub.id
+            if orgPeople[pi].isInactive {
+                orgPeople[pi].isInactive = false
+                orgPeople[pi].leftDate = nil
+            }
+            subordinates.append(sub)
+            syncOrgPersonFor(subordinate: sub)
+        }
+        return sub.id
+    }
+
     /// 新增部屬時你說〔不是，另一位〕（要訂閱：同新增部屬）：照舊新增，但不認領那幾位同名的組織人員（另建一筆組織人員、名片）
     func add(_ item: Subordinate, notClaiming: Set<UUID>) {
         isLoading = true

@@ -1404,6 +1404,9 @@ struct AddSubordinateView: View {
     /// [v25.597 轉組織 v4] 組織頁〔設成我的部屬〕打開時帶的那一位組織人員（名字、生日、職等先填好；存檔＝轉進來，連到這一位）。
     /// 主控先放好這一格（G4 的 OrganizationView 用 `AddSubordinateView(editing: nil, claimOrgPersonId: p.id)` 打開）；行為 G3 做
     var claimOrgPersonId: UUID? = nil
+    /// [v25.700] 機台編輯頁負責人下面〔把○○設成我的部屬…〕打開時帶的那一位組織人員（名字、生日、職等、**部門**先填好；
+    /// 存檔＝LifeStore.addSubordinateLinking：連到這一位、人沒換部門，不記「轉進來」）。跟 claimOrgPersonId 不會同時帶
+    var linkOrgPersonId: UUID? = nil
 
     @State private var name = ""
     @State private var hasJoinDate = false
@@ -1506,6 +1509,7 @@ struct AddSubordinateView: View {
             .onAppear {
                 loadEditing()
                 loadClaim()
+                loadLink()   // [v25.700]
             }
             // [v25.597 轉組織 v4] 新增時公司裡有同名的人先問（一位：〔是，從品保課轉進來〕〔不是，另一位〕；兩位以上：每位一顆〔是品保課那位〕＋〔都不是，另一位〕）
             .alert(intakeAskTitle, isPresented: intakeAskShown, presenting: intakeAsk) { a in
@@ -1531,7 +1535,7 @@ struct AddSubordinateView: View {
     /// [v25.597 轉組織 v4] 標題：組織頁〔設成我的部屬〕打開的＝「設成我的部屬」
     private var navTitle: String {
         if editing != nil { return "編輯部屬" }
-        return claimOrgPersonId != nil ? "設成我的部屬" : "新增部屬"
+        return (claimOrgPersonId != nil || linkOrgPersonId != nil) ? "設成我的部屬" : "新增部屬"   // [v25.700] 多 linkOrgPersonId
     }
 
     private var saveLabel: String {
@@ -1575,6 +1579,26 @@ struct AddSubordinateView: View {
         let ids: Set<UUID> = Set(cands.filter { $0.deptId == deptId }.map(\.orgPersonId))
         guard !ids.isEmpty else { return false }
         return lifeStore.orgPeople.contains { p in ids.contains(p.id) && p.linkedSubordinateId == nil }
+    }
+
+    /// [v25.700] 機台編輯頁〔把○○設成我的部屬…〕打開的：名字、生日、職等照 loadClaim，部門也先選好（就是這一位現在的部門）。只填一次
+    @State private var linkFilled = false
+
+    private func loadLink() {
+        guard editing == nil, !linkFilled, let lid = linkOrgPersonId else { return }
+        linkFilled = true
+        guard let p = lifeStore.orgPeople.first(where: { $0.id == lid }) else { return }
+        name = p.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let b = p.birthday {
+            hasBirthday = true
+            birthday = b
+        }
+        if let g = p.gradeTitleId, lifeStore.gradeTitles.contains(where: { $0.id == g }) {
+            selectedGradeTitleId = g
+        }
+        if let d = p.departmentId, lifeStore.departments.contains(where: { $0.id == d }) {
+            selectedDepartmentId = d
+        }
     }
 
     private func loadClaim() {
@@ -1711,6 +1735,16 @@ struct AddSubordinateView: View {
             // 生日提醒事件對應也要帶回，否則存個檔就會重複建立提醒
             birthdayEventId: editing?.birthdayEventId
         )
+        // [v25.700] 機台編輯頁〔把○○設成我的部屬…〕打開的：直接連到那一位（不問、不記轉進來）；那一位已經是名單裡的人＝同上跳提示
+        if let lid = linkOrgPersonId {
+            if lifeStore.addSubordinateLinking(item, orgPersonId: lid) != nil {
+                dismiss()
+            } else {
+                isSaving = false
+                showAlreadyMine = true
+            }
+            return
+        }
         // [v25.597 轉組織 v4] 組織頁〔設成我的部屬〕打開的：直接連到那一位（不再問）；那一位已經是名單裡的人＝跳「這位已經是你的部屬了」。
         // 要退回這一件：刪這個 if
         if let cid = claimOrgPersonId {
