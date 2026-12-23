@@ -3593,6 +3593,12 @@ class LifeStore: ObservableObject {
                 sub.jobTitle = p0.jobTitle.trimmingCharacters(in: .whitespaces)
             }
         }
+        // 名片的部門、職稱跟著改（同 addSubordinateClaiming 那一段，只是不記「轉進來」的單；審查 12/23）：
+        // 名片上寫的還是原本的部門、職稱（或空的）才改，自己改過的不動
+        let card0: BusinessCard? = p0.linkedBusinessCardId.flatMap { cid in businessCards.first { $0.id == cid } }
+        let fromLabel: String = p0.departmentId.flatMap { d in departments.first { $0.id == d } }.map { Self.departmentLabel($0) } ?? ""
+        let toLabel: String = sub.departmentId.flatMap { d in departments.first { $0.id == d } }.map { Self.departmentLabel($0) }
+            ?? sub.department
         batched {
             orgPeople[pi].linkedSubordinateId = sub.id
             if orgPeople[pi].isInactive {
@@ -3601,6 +3607,18 @@ class LifeStore: ObservableObject {
             }
             subordinates.append(sub)
             syncOrgPersonFor(subordinate: sub)
+            if let c = card0, let ci = businessCards.firstIndex(where: { $0.id == c.id }) {
+                let cur = businessCards[ci].department.trimmingCharacters(in: .whitespaces)
+                let oldShort = OrgMovePlan.labelShort(fromLabel)
+                if sub.departmentId != nil, cur.isEmpty || cur == fromLabel || cur == oldShort {
+                    businessCards[ci].department = toLabel
+                }
+                let curTitle = businessCards[ci].jobTitle.trimmingCharacters(in: .whitespaces)
+                let newTitle = orgPeople[pi].jobTitle
+                if curTitle.isEmpty || curTitle == p0.jobTitle.trimmingCharacters(in: .whitespaces) {
+                    businessCards[ci].jobTitle = newTitle
+                }
+            }
         }
         return sub.id
     }

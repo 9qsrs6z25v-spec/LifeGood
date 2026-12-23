@@ -704,47 +704,92 @@ struct EquipmentEditorSheet: View {
 
     // MARK: - [v25.700] 部門裡還不是部屬的人
 
-    /// 選的部門裡、還沒連到部屬（或連到的部屬已經不在）的在職組織人員（照名字排；沒選部門＝沒有）
-    private var ownerNotYetSubordinates: [OrgPerson] {
-        guard let did = departmentId else { return [] }
+    /// 負責人下面那一列要用的：
+    /// • offered：選的部門裡、還沒連到部屬（或連到的部屬已經不在）的在職組織人員（照名字排；沒選部門＝沒有）
+    /// • already：同上，但部屬名單裡已經有同名的——沒連到任何組織人員的（沒選部門時加的），或在這個部門的（組織人員重複一筆）。
+    ///   多半是同一個人，再設一次會多一筆部屬（任務、PM 分兩邊）：不給設、寫一行叫你直接在上面選（審查 12/23）
+    /// • namesakes：offered 裡、部屬名單在別的部門有同名的（可能是同一位換了部門）：照樣給設，多寫一行提醒
+    private struct OwnerLinkInfo {
+        var offered: [OrgPerson] = []
+        var already: [String] = []
+        var namesakes: [String] = []
+    }
+
+    private var ownerLinkInfo: OwnerLinkInfo {
+        var info = OwnerLinkInfo()
+        guard let did = departmentId else { return info }
         let subs: [Subordinate] = lifeStore.subordinates
-        return lifeStore.orgPeople
+        let linkedSubIds: Set<UUID> = Set(lifeStore.orgPeople.compactMap { $0.linkedSubordinateId })
+        var orphanNames = Set<String>()
+        var sameDeptNames = Set<String>()
+        var anyNames = Set<String>()
+        for sub in subs where !OrgMoveIndex.isArchived(sub.id) {
+            let n: String = LifeStore.normalizedPersonName(sub.name)
+            guard !n.isEmpty else { continue }
+            anyNames.insert(n)
+            if !linkedSubIds.contains(sub.id) { orphanNames.insert(n) }
+            if effectiveDeptId(sub) == did { sameDeptNames.insert(n) }
+        }
+        let people: [OrgPerson] = lifeStore.orgPeople
             .filter { p in
                 p.departmentId == did && !p.isInactive
                     && !p.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && OrgMoveIntakeRequest.canClaim(p, subordinates: subs)
             }
             .sorted { a, b in a.name.localizedStandardCompare(b.name) == .orderedAscending }
+        for p in people {
+            let n: String = LifeStore.normalizedPersonName(p.name)
+            let shown: String = p.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if orphanNames.contains(n) || sameDeptNames.contains(n) {
+                if !info.already.contains(shown) { info.already.append(shown) }
+            } else {
+                info.offered.append(p)
+                if anyNames.contains(n) && !info.namesakes.contains(shown) { info.namesakes.append(shown) }
+            }
+        }
+        return info
     }
 
-    /// 負責人下面那一列：一位＝〔把○○設成我的部屬…〕；兩位以上＝選單挑一位。下面一行小字說為什麼
+    /// 負責人下面那一列：一位＝〔把○○設成我的部屬…〕；兩位以上＝選單挑一位。下面幾行小字說為什麼、哪幾位已經是部屬
     @ViewBuilder
     private var ownerLinkRow: some View {
-        let people = ownerNotYetSubordinates
-        if !people.isEmpty {
+        let info = ownerLinkInfo
+        if !info.offered.isEmpty || !info.already.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                if people.count == 1, let p = people.first {
+                if info.offered.count == 1, let p = info.offered.first {
                     Button {
                         openOwnerLink(p.id)
                     } label: {
                         Label("把\(p.name.trimmingCharacters(in: .whitespacesAndNewlines))設成我的部屬…", systemImage: "person.badge.plus")
                     }
                     .buttonStyle(.borderless)
-                } else {
+                } else if info.offered.count > 1 {
                     Menu {
-                        ForEach(people) { p in
+                        ForEach(info.offered) { p in
                             Button(p.name.trimmingCharacters(in: .whitespacesAndNewlines)) {
                                 // 選單收起來那一輪先過，下一輪才開表單
                                 DispatchQueue.main.async { openOwnerLink(p.id) }
                             }
                         }
                     } label: {
-                        Label("這個部門還有 \(people.count) 位不是部屬，設成我的部屬…", systemImage: "person.badge.plus")
+                        Label("這個部門還有 \(info.offered.count) 位不是部屬，設成我的部屬…", systemImage: "person.badge.plus")
                     }
                 }
-                Text("負責人要從部屬裡選（警報會掛處理任務給負責人）。部門頁新增的人員先設成部屬，存好就會選成這台的負責人。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if !info.offered.isEmpty {
+                    Text("負責人要從部屬裡選（警報會掛處理任務給負責人）。部門頁新增的人員先設成部屬，存好就會選成這台的負責人。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !info.namesakes.isEmpty {
+                    Text("部屬名單裡已經有同名的\(info.namesakes.joined(separator: "、"))：是同一位的話直接在上面選，不要再設一次。")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if !info.already.isEmpty {
+                    Text("\(info.already.joined(separator: "、"))已經在部屬名單裡，直接在上面的負責人選。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

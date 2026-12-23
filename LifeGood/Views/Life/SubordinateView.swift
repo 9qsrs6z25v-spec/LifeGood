@@ -1735,9 +1735,14 @@ struct AddSubordinateView: View {
             // 生日提醒事件對應也要帶回，否則存個檔就會重複建立提醒
             birthdayEventId: editing?.birthdayEventId
         )
-        // [v25.700] 機台編輯頁〔把○○設成我的部屬…〕打開的：直接連到那一位（不問、不記轉進來）；那一位已經是名單裡的人＝同上跳提示
+        // [v25.700] 機台編輯頁〔把○○設成我的部屬…〕打開的：直接連到那一位（不問、不記轉進來）；那一位已經是名單裡的人＝同上跳提示。
+        // 表單上把部門換成別的部門＝人真的換部門了：照組織頁〔設成我的部屬〕記一張「轉進來」（有異動紀錄、可以復原；審查 12/23）
         if let lid = linkOrgPersonId {
-            if lifeStore.addSubordinateLinking(item, orgPersonId: lid) != nil {
+            let personDept: UUID? = lifeStore.orgPeople.first(where: { $0.id == lid })?.departmentId
+            let moved: Bool = item.departmentId != nil && item.departmentId != personDept
+            let added: UUID? = moved ? lifeStore.addSubordinateClaiming(item, orgPersonId: lid)
+                                     : lifeStore.addSubordinateLinking(item, orgPersonId: lid)
+            if added != nil {
                 dismiss()
             } else {
                 isSaving = false
