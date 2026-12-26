@@ -33,8 +33,15 @@
 	     鎖著螢幕、手機放臂套裡也聽得到；只在記錄中、語音開著、要講的那幾秒才打開聲音（講完就還原音樂）。
 	     App 審核備註寫「運動語音提示」。RunVoice.hasAudioBackgroundMode 先檢查打包出來的 Info.plist 真的有這個值，
 	     沒有就只在 App 開著時講（鎖著不講），不會閃退。 -->
+	<!-- [v25.701] fetch＋BGTaskSchedulerPermittedIdentifiers：家庭中樞寫回的信，App 沒開著時請系統大約每小時叫醒一次來拿
+	     （HomeHubSync.registerBackgroundRefresh；編號兩邊要一字不差） -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.lifegood.app.homehub.refresh</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>fetch</string>
 		<string>location</string>
 		<string>remote-notification</string>
 		<string>audio</string>

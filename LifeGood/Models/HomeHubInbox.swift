@@ -10,13 +10,16 @@ import Foundation
 // • 只收八種：task.add 加家庭待辦、task.done 待辦設成完成或未完成、pack.add 加一件行李、pack.done 行李設成打勾或沒打勾，
 //   [v25.695 G19] shift.set 部屬某一天設成哪一班（或清掉）、leave.add 部屬加一筆請假，
 //   [v25.696 H13、H14] expense.add 記一筆變動支出、income.add 記一筆單次收入（台幣；不連股票、房地產、汽車，不收薪水、獎金）。
+//   [v25.701] 多收十一種：sub.task.done 部屬任務設成完成或未完成（交接要追的待辦也是這種）、sub.task.add 交辦一件、equip.alarm.report 警報回報、
+//   equip.pm PM 停機／完成復機、meeting.item.done 會議決議打勾、bill.paid 卡費標成已繳、utility.add 記一期水電瓦斯、milestone.add 記一件家人的事、
+//   card.add 加名片、trip.add 加一趟旅遊、growth.add 記身高體重；expense.add 多一個 trip_id（掛到哪一趟，可以沒有）。規則在檔案最下面那個 extension。
 //   內容一律是「設成什麼」，沒有「切換」：同一封重送、兩支手機都收到，結果都一樣
 // • 新增的兩種直接拿信的編號當新資料的編號：已經有這個編號＝寫過了（already），不會變兩筆
 // • 這台處理過的信記在 homehub_inbox_records（只在這台；不同步、不進備份）：又拿到同一封只回報、不再寫一次
 //  （寫完之後在手機上又改了、刪了，重送的信不會把它改回去）
 // • 什麼時候拿、要不要等 iCloud 拉完、回報、送整份回中樞，都在 HomeHubSync；這裡只有信的格式、判斷規則和寫入
 // • 不收：卡號帳號、保險、股票買賣、薪資、部屬與公司組織、健康資料，也不改、不刪已經有的帳（中樞那邊也擋）。
-//   例外：部屬的班別、請假（25.695 起，峰哥 2026-12-19 決定）；已轉出的同仁一律不動（回 gone）
+//   例外：部屬的班別、請假（25.695 起，峰哥 2026-12-19 決定）、任務、警報回報、會議決議（25.701 起，峰哥 2026-12-25 決定）；已轉出的同仁一律不動（回 gone）
 
 /// 回報給中樞的結果（代碼照介面文件，不要改）
 enum HomeHubWriteResult: String, Codable {
@@ -82,6 +85,18 @@ struct HomeHubMail: Decodable {
         /// [v25.696 H13、H14] 記一筆變動支出、單次收入
         case expenseAdd(ExpenseAdd)
         case incomeAdd(IncomeAdd)
+        /// [v25.701]
+        case subTaskDone(SubTaskDone)
+        case subTaskAdd(SubTaskAdd)
+        case alarmReport(AlarmReport)
+        case equipPM(EquipPM)
+        case meetingItemDone(MeetingItemDone)
+        case billPaid(BillPaid)
+        case utilityAdd(UtilityAdd)
+        case milestoneAdd(MilestoneAdd)
+        case cardAdd(CardAdd)
+        case tripAdd(TripAdd)
+        case growthAdd(GrowthAdd)
         /// 這一版還不會處理的種類
         case unknown
         /// 種類認得、內容看不懂
@@ -125,6 +140,28 @@ struct HomeHubMail: Decodable {
             body = (try? c.decode(ExpenseAdd.self, forKey: .data)).map { Body.expenseAdd($0) } ?? .unreadable
         case "income.add":
             body = (try? c.decode(IncomeAdd.self, forKey: .data)).map { Body.incomeAdd($0) } ?? .unreadable
+        case "sub.task.done":
+            body = (try? c.decode(SubTaskDone.self, forKey: .data)).map { Body.subTaskDone($0) } ?? .unreadable
+        case "sub.task.add":
+            body = (try? c.decode(SubTaskAdd.self, forKey: .data)).map { Body.subTaskAdd($0) } ?? .unreadable
+        case "equip.alarm.report":
+            body = (try? c.decode(AlarmReport.self, forKey: .data)).map { Body.alarmReport($0) } ?? .unreadable
+        case "equip.pm":
+            body = (try? c.decode(EquipPM.self, forKey: .data)).map { Body.equipPM($0) } ?? .unreadable
+        case "meeting.item.done":
+            body = (try? c.decode(MeetingItemDone.self, forKey: .data)).map { Body.meetingItemDone($0) } ?? .unreadable
+        case "bill.paid":
+            body = (try? c.decode(BillPaid.self, forKey: .data)).map { Body.billPaid($0) } ?? .unreadable
+        case "utility.add":
+            body = (try? c.decode(UtilityAdd.self, forKey: .data)).map { Body.utilityAdd($0) } ?? .unreadable
+        case "milestone.add":
+            body = (try? c.decode(MilestoneAdd.self, forKey: .data)).map { Body.milestoneAdd($0) } ?? .unreadable
+        case "card.add":
+            body = (try? c.decode(CardAdd.self, forKey: .data)).map { Body.cardAdd($0) } ?? .unreadable
+        case "trip.add":
+            body = (try? c.decode(TripAdd.self, forKey: .data)).map { Body.tripAdd($0) } ?? .unreadable
+        case "growth.add":
+            body = (try? c.decode(GrowthAdd.self, forKey: .data)).map { Body.growthAdd($0) } ?? .unreadable
         default:
             body = .unknown
         }
@@ -283,8 +320,13 @@ struct HomeHubMail: Decodable {
         var category: VariableCategory
         var day: Date
         var note: String
+        /// [v25.701 H16] 掛到哪一趟旅遊（沒有就不掛）
+        var tripId: UUID?
 
-        private enum CodingKeys: String, CodingKey { case title, amount, category, day, note }
+        private enum CodingKeys: String, CodingKey {
+            case title, amount, category, day, note
+            case tripId = "trip_id"
+        }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -297,6 +339,7 @@ struct HomeHubMail: Decodable {
             category = cat
             day = try HomeHubInbox.day(c, .day)
             note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+            tripId = try HomeHubInbox.uuidOrNil(c, .tripId)
         }
     }
 
@@ -398,6 +441,24 @@ enum HomeHubInbox {
         return id
     }
 
+    /// [v25.701] 可以沒有的編號：null、沒有這個欄位＝nil；有寫卻不是 UUID 就整封不收
+    static func uuidOrNil<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) throws -> UUID? {
+        guard let text = try c.decodeIfPresent(String.self, forKey: key) else { return nil }
+        guard let id = UUID(uuidString: text) else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "不是 UUID")
+        }
+        return id
+    }
+
+    /// [v25.701] 時間欄位（一定要有、看不懂就整封不收）
+    static func time<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) throws -> Date {
+        let text = try c.decode(String.self, forKey: key)
+        guard let d = date(from: text) else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "時間看不懂")
+        }
+        return d
+    }
+
     /// [v25.695] 日子欄位「2026-12-22」→ 這支手機時區那一天的 0 點。
     /// 用西元曆解析（手機設成民國曆也不會差 1911 年），startOfDay 照 App 其他地方用 Calendar.current
     static func day<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) throws -> Date {
@@ -446,6 +507,17 @@ enum HomeHubInbox {
         case "leave.add": return "加請假"
         case "expense.add": return "記支出"
         case "income.add": return "記收入"
+        case "sub.task.done": return "部屬任務打勾"
+        case "sub.task.add": return "交辦"
+        case "equip.alarm.report": return "警報回報"
+        case "equip.pm": return "機台 PM"
+        case "meeting.item.done": return "會議決議打勾"
+        case "bill.paid": return "卡費已繳"
+        case "utility.add": return "記水電瓦斯"
+        case "milestone.add": return "記家人的事"
+        case "card.add":  return "加名片"
+        case "trip.add":  return "加旅遊"
+        case "growth.add": return "記身高體重"
         default:          return clip(kind, 20)
         }
     }
@@ -464,7 +536,8 @@ enum HomeHubInbox {
 
     /// 套用一封信。只在主執行緒叫；三份資料是解鎖後讀的、這一輪 iCloud 拉完了，HomeHubSync 先看過
     @MainActor
-    static func apply(_ mail: HomeHubMail, life: LifeStore, expense: ExpenseStore, now: Date = Date()) -> HomeHubWriteOutcome {
+    static func apply(_ mail: HomeHubMail, life: LifeStore, expense: ExpenseStore, finance: FinanceStore,
+                      now: Date = Date()) -> HomeHubWriteOutcome {
         switch mail.body {
         case .taskAdd(let a):
             return addTask(a, mail: mail, life: life, now: now)
@@ -479,9 +552,31 @@ enum HomeHubInbox {
         case .leaveAdd(let l):
             return addLeave(l, mail: mail, life: life)
         case .expenseAdd(let e):
-            return addExpense(e, mail: mail, expense: expense, now: now)
+            return addExpense(e, mail: mail, expense: expense, life: life, now: now)
         case .incomeAdd(let i):
             return addIncome(i, mail: mail, expense: expense, now: now)
+        case .subTaskDone(let d):
+            return setSubTask(d, life: life, now: now)
+        case .subTaskAdd(let a):
+            return addSubTask(a, mail: mail, life: life, now: now)
+        case .alarmReport(let r):
+            return reportAlarm(r, life: life, now: now)
+        case .equipPM(let p):
+            return addPM(p, mail: mail, life: life, now: now)
+        case .meetingItemDone(let d):
+            return setMeetingItem(d, life: life, now: now)
+        case .billPaid(let b):
+            return setBillPaid(b, life: life, now: now)
+        case .utilityAdd(let u):
+            return addUtility(u, mail: mail, expense: expense, finance: finance, now: now)
+        case .milestoneAdd(let m):
+            return addMilestone(m, mail: mail, life: life, now: now)
+        case .cardAdd(let c):
+            return addCard(c, mail: mail, life: life, now: now)
+        case .tripAdd(let t):
+            return addTrip(t, mail: mail, life: life)
+        case .growthAdd(let g):
+            return addGrowth(g, mail: mail, life: life, now: now)
         case .unknown:
             return HomeHubWriteOutcome(result: .rejected, note: "這一版 LifeGood 還不會處理",
                                        summary: "還不會處理的種類（\(kindLabel(mail.kind))）")
@@ -745,7 +840,8 @@ enum HomeHubInbox {
     /// expense.add：拿信的編號當這筆支出的編號（寫過了＝already）；那天已經有一筆名稱、金額都一樣的變動支出也不記
     ///（多半是手機上記過了；真的有兩筆請在 App 裡記）
     @MainActor
-    private static func addExpense(_ e: HomeHubMail.ExpenseAdd, mail: HomeHubMail, expense: ExpenseStore, now: Date) -> HomeHubWriteOutcome {
+    private static func addExpense(_ e: HomeHubMail.ExpenseAdd, mail: HomeHubMail, expense: ExpenseStore, life: LifeStore,
+                                   now: Date) -> HomeHubWriteOutcome {
         let title = e.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = e.note.trimmingCharacters(in: .whitespacesAndNewlines)
         let summary = "記支出：\(clip(title, 20)) \(moneyText(e.amount))（\(e.category.rawValue)，\(dayLabel(e.day))）"
@@ -764,10 +860,19 @@ enum HomeHubInbox {
         if twin {
             return HomeHubWriteOutcome(result: .already, note: "那天已經有一筆名稱、金額都一樣的支出，沒有再記", summary: summary)
         }
-        let item = Expense(id: mail.id, title: title, amount: e.amount, date: entryTime(e.day, now: now, cal: cal),
+        var item = Expense(id: mail.id, title: title, amount: e.amount, date: entryTime(e.day, now: now, cal: cal),
                            expenseType: .variable, variableCategory: e.category, note: note)
+        // [v25.701 H16] 掛到那一趟旅遊；那一趟在 App 裡不在了就照記、不掛，跟中樞說一聲
+        var said = ""
+        if let tid = e.tripId {
+            if life.tripPlans.contains(where: { $0.id == tid }) {
+                item.linkedTripPlanId = tid
+            } else {
+                said = "那一趟旅遊在 App 裡不在了，支出記了、沒有掛旅遊"
+            }
+        }
         expense.add(item)
-        return HomeHubWriteOutcome(result: .done, note: "", summary: summary)
+        return HomeHubWriteOutcome(result: .done, note: said, summary: summary)
     }
 
     /// income.add：單次收入；規則跟 expense.add 一樣（信的編號、同一天名稱金額一樣的不再記）
@@ -831,5 +936,630 @@ enum HomeHubInbox {
         }
         if changed { store(list) }
         return list
+    }
+}
+
+// MARK: - [v25.701] 多收的十一種：信的格式（欄位照 LifeGood寫回介面.md 第 7 節）
+
+extension HomeHubMail {
+    /// sub.task.done 部屬任務設成完成或未完成
+    struct SubTaskDone: Decodable {
+        var subId: UUID
+        var taskId: UUID
+        var done: Bool
+        var at: Date
+
+        private enum CodingKeys: String, CodingKey {
+            case done, at
+            case subId = "sub_id"
+            case taskId = "task_id"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            subId = try HomeHubInbox.uuid(c, .subId)
+            taskId = try HomeHubInbox.uuid(c, .taskId)
+            done = try c.decode(Bool.self, forKey: .done)
+            at = try HomeHubInbox.time(c, .at)
+        }
+    }
+
+    /// sub.task.add 交辦一件給一位部屬
+    struct SubTaskAdd: Decodable {
+        var subId: UUID
+        var topic: String
+        var content: String
+        var due: Date?
+
+        private enum CodingKeys: String, CodingKey {
+            case topic, content, due
+            case subId = "sub_id"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            subId = try HomeHubInbox.uuid(c, .subId)
+            topic = try c.decode(String.self, forKey: .topic)
+            content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+            due = try c.decodeIfPresent(String.self, forKey: .due) == nil ? nil : try HomeHubInbox.time(c, .due)
+        }
+    }
+
+    /// equip.alarm.report 警報任務的處理措施、回復結果；done＝順便把任務設成完成。
+    /// was_action、was_result＝HUD 送出時看到的內容（手機上後來改過就以手機為準）
+    struct AlarmReport: Decodable {
+        var subId: UUID
+        var taskId: UUID
+        var action: String
+        var result: String
+        var wasAction: String
+        var wasResult: String
+        var done: Bool
+        var at: Date
+
+        private enum CodingKeys: String, CodingKey {
+            case action, result, done, at
+            case subId = "sub_id"
+            case taskId = "task_id"
+            case wasAction = "was_action"
+            case wasResult = "was_result"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            subId = try HomeHubInbox.uuid(c, .subId)
+            taskId = try HomeHubInbox.uuid(c, .taskId)
+            action = try c.decode(String.self, forKey: .action)
+            result = try c.decode(String.self, forKey: .result)
+            wasAction = try c.decodeIfPresent(String.self, forKey: .wasAction) ?? ""
+            wasResult = try c.decodeIfPresent(String.self, forKey: .wasResult) ?? ""
+            done = try c.decode(Bool.self, forKey: .done)
+            at = try HomeHubInbox.time(c, .at)
+        }
+    }
+
+    /// equip.pm 機台 PM 停機、完成復機
+    struct EquipPM: Decodable {
+        var equipmentId: UUID
+        var phase: PMPhase
+        var at: Date
+        var note: String
+
+        private enum CodingKeys: String, CodingKey {
+            case phase, at, note
+            case equipmentId = "equipment_id"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            equipmentId = try HomeHubInbox.uuid(c, .equipmentId)
+            let raw = try c.decode(String.self, forKey: .phase)
+            guard let p = PMPhase(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(forKey: .phase, in: c, debugDescription: "PM 階段看不懂")
+            }
+            phase = p
+            at = try HomeHubInbox.time(c, .at)
+            note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        }
+    }
+
+    /// meeting.item.done 會議決議設成完成或未完成
+    struct MeetingItemDone: Decodable {
+        var subId: UUID
+        var meetingId: UUID
+        var itemId: UUID
+        var done: Bool
+        var at: Date
+
+        private enum CodingKeys: String, CodingKey {
+            case done, at
+            case subId = "sub_id"
+            case meetingId = "meeting_id"
+            case itemId = "item_id"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            subId = try HomeHubInbox.uuid(c, .subId)
+            meetingId = try HomeHubInbox.uuid(c, .meetingId)
+            itemId = try HomeHubInbox.uuid(c, .itemId)
+            done = try c.decode(Bool.self, forKey: .done)
+            at = try HomeHubInbox.time(c, .at)
+        }
+    }
+
+    /// bill.paid 一期卡費標成已繳（paid 是 false＝取消已繳）。key 是哪一期（「2026-12」，照 App 送給中樞的帳單編號）
+    struct BillPaid: Decodable {
+        var cardId: UUID
+        var key: String
+        var paid: Bool
+        var day: Date
+
+        private enum CodingKeys: String, CodingKey {
+            case key, paid, day
+            case cardId = "card_id"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            cardId = try HomeHubInbox.uuid(c, .cardId)
+            key = try c.decode(String.self, forKey: .key)
+            paid = try c.decode(Bool.self, forKey: .paid)
+            day = try HomeHubInbox.day(c, .day)
+        }
+    }
+
+    /// utility.add 記一期水電瓦斯帳單。meter_id 是哪個表（沒有＝那一種只有一個表）；度數、計費期間可以沒有
+    struct UtilityAdd: Decodable {
+        var estateId: UUID
+        var type: UtilityType
+        var meterId: String?
+        /// 繳費日
+        var day: Date
+        var amount: Double
+        var usage: Double?
+        /// 計費期間「2026-08-17」～「2026-10-18」
+        var start: String?
+        var end: String?
+        var note: String
+
+        private enum CodingKeys: String, CodingKey {
+            case type, day, amount, usage, start, end, note
+            case estateId = "estate_id"
+            case meterId = "meter_id"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            estateId = try HomeHubInbox.uuid(c, .estateId)
+            let raw = try c.decode(String.self, forKey: .type)
+            guard let t = UtilityType(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "帳單種類看不懂")
+            }
+            type = t
+            meterId = try c.decodeIfPresent(String.self, forKey: .meterId)
+            day = try HomeHubInbox.day(c, .day)
+            amount = try c.decode(Double.self, forKey: .amount)
+            usage = try c.decodeIfPresent(Double.self, forKey: .usage)
+            start = try c.decodeIfPresent(String.self, forKey: .start)
+            end = try c.decodeIfPresent(String.self, forKey: .end)
+            note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        }
+    }
+
+    /// milestone.add 記一件家人的事。member_id 是哪一位（沒有＝全家）
+    struct MilestoneAdd: Decodable {
+        var title: String
+        var day: Date
+        var memberId: UUID?
+        var note: String
+
+        private enum CodingKeys: String, CodingKey {
+            case title, day, note
+            case memberId = "member_id"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decode(String.self, forKey: .title)
+            day = try HomeHubInbox.day(c, .day)
+            memberId = try HomeHubInbox.uuidOrNil(c, .memberId)
+            note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        }
+    }
+
+    /// card.add 加一張名片（不收照片）
+    struct CardAdd: Decodable {
+        var name: String
+        var company: String
+        var jobTitle: String
+        var phone: String
+        var email: String
+        var note: String
+
+        private enum CodingKeys: String, CodingKey {
+            case name, company, phone, email, note
+            case jobTitle = "job_title"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name)
+            company = try c.decodeIfPresent(String.self, forKey: .company) ?? ""
+            jobTitle = try c.decodeIfPresent(String.self, forKey: .jobTitle) ?? ""
+            phone = try c.decodeIfPresent(String.self, forKey: .phone) ?? ""
+            email = try c.decodeIfPresent(String.self, forKey: .email) ?? ""
+            note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        }
+    }
+
+    /// trip.add 加一趟旅遊（只有名稱、出發時間、幾天；景點在 App 裡排）
+    struct TripAdd: Decodable {
+        var title: String
+        var start: Date
+        var days: Int
+        var note: String
+
+        private enum CodingKeys: String, CodingKey { case title, start, days, note }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decode(String.self, forKey: .title)
+            start = try HomeHubInbox.time(c, .start)
+            days = try c.decode(Int.self, forKey: .days)
+            note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        }
+    }
+
+    /// growth.add 小孩的身高（公分）、體重（公斤），至少一個
+    struct GrowthAdd: Decodable {
+        var memberId: UUID
+        var day: Date
+        var height: Double?
+        var weight: Double?
+        var note: String
+
+        private enum CodingKeys: String, CodingKey {
+            case day, height, weight, note
+            case memberId = "member_id"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            memberId = try HomeHubInbox.uuid(c, .memberId)
+            day = try HomeHubInbox.day(c, .day)
+            height = try c.decodeIfPresent(Double.self, forKey: .height)
+            weight = try c.decodeIfPresent(Double.self, forKey: .weight)
+            note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        }
+    }
+}
+
+// MARK: - [v25.701] 多收的十一種：判斷規則、寫入
+//
+// 共同規矩跟前面八種一樣：新增的拿信的編號當資料的編號（寫過了＝already）；打勾類照 task.done（手機上比較晚打勾以手機為準）；
+// 找不到、已轉出、停用＝gone；內容不對＝rejected。
+
+extension HomeHubInbox {
+    private static func trim(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private static func out(_ result: HomeHubWriteResult, _ note: String, _ summary: String) -> HomeHubWriteOutcome {
+        HomeHubWriteOutcome(result: result, note: note, summary: summary)
+    }
+
+    /// 「從家庭中樞記（峰哥）」
+    private static func fromHub(_ mail: HomeHubMail, _ verb: String) -> String {
+        let who = trim(mail.who)
+        return who.isEmpty ? "從家庭中樞\(verb)" : "從家庭中樞\(verb)（\(clip(who, 10))）"
+    }
+
+    private static func memberName(_ m: FamilyMember) -> String {
+        let zh = trim(m.chineseName)
+        let en = trim(m.englishName)
+        return clip(zh.isEmpty ? (en.isEmpty ? m.role.rawValue : en) : zh, 12)
+    }
+
+    private static func taskName(_ t: SubordinateTask) -> String {
+        let topic = trim(t.topic)
+        return clip(topic.isEmpty ? (trim(t.content).isEmpty ? "未命名的任務" : t.content) : topic, 24)
+    }
+
+    /// 打勾類共用：已經是這樣、手機上比較晚打勾＝already 的那句；nil＝要改
+    private static func keepReason(isDone: Bool, doneAt: Date?, want: Bool, at: Date) -> String? {
+        if isDone == want { return want ? "本來就是完成" : "本來就是未完成" }
+        if !want, let finished = doneAt, finished > at { return "手機上 \(timeText(finished)) 才打勾，以手機為準" }
+        return nil
+    }
+
+    /// 任務換過人（轉組織、改指派）也找得到現在在誰那裡；已轉出的不動
+    @MainActor
+    private static func holder(of taskId: UUID, preferring subId: UUID, life: LifeStore) -> (sub: Subordinate, task: SubordinateTask)? {
+        guard let id = life.taskHolderId(taskId, preferring: subId), !life.isArchived(id),
+              let sub = life.subordinates.first(where: { $0.id == id }),
+              let task = sub.tasks.first(where: { $0.id == taskId }) else { return nil }
+        return (sub, task)
+    }
+
+    /// sub.task.done
+    @MainActor
+    private static func setSubTask(_ d: HomeHubMail.SubTaskDone, life: LifeStore, now: Date) -> HomeHubWriteOutcome {
+        let want = d.done ? "完成" : "未完成"
+        guard let h = holder(of: d.taskId, preferring: d.subId, life: life) else {
+            return out(.gone, "這件任務在 App 裡不在了", "部屬任務設成\(want)")
+        }
+        let summary = "部屬任務設成\(want)：\(personName(h.sub)) \(taskName(h.task))"
+        if let why = keepReason(isDone: h.task.isCompleted, doneAt: h.task.completedAt, want: d.done, at: d.at) {
+            return out(.already, why, summary)
+        }
+        life.toggleTaskCompletion(subordinateId: h.sub.id, taskId: h.task.id, forcedCompletedAt: d.done ? min(d.at, now) : nil)
+        return out(.done, "", summary)
+    }
+
+    /// sub.task.add
+    @MainActor
+    private static func addSubTask(_ a: HomeHubMail.SubTaskAdd, mail: HomeHubMail, life: LifeStore, now: Date) -> HomeHubWriteOutcome {
+        let topic = trim(a.topic)
+        let content = trim(a.content)
+        guard let sub = life.subordinates.first(where: { $0.id == a.subId }), !life.isArchived(a.subId) else {
+            return out(.gone, "這位同仁在 App 裡不在了或已經轉出", "交辦：" + clip(topic, 24))
+        }
+        let summary = "交辦：\(personName(sub)) \(clip(topic, 24))"
+        guard !topic.isEmpty, topic.count <= 60, content.count <= 500 else { return out(.rejected, "內容格式不對", summary) }
+        if life.taskHolderId(mail.id) != nil { return out(.already, "這件任務已經在了", summary) }
+        let task = SubordinateTask(id: mail.id, topic: topic, content: content, date: min(mail.createdAt ?? now, now),
+                                   dueDate: a.due, note: fromHub(mail, "交辦"))
+        var edited = sub
+        edited.tasks.append(task)
+        life.update(edited)
+        life.syncReminderForSubordinateTask(subordinateId: sub.id, taskId: task.id)
+        return out(.done, "", summary)
+    }
+
+    /// equip.alarm.report：只寫警報自動掛的那種任務。手機上的處理措施、回復結果跟 HUD 看到的不一樣＝手機上改過了，以手機為準
+    @MainActor
+    private static func reportAlarm(_ r: HomeHubMail.AlarmReport, life: LifeStore, now: Date) -> HomeHubWriteOutcome {
+        let action = trim(r.action)
+        let result = trim(r.result)
+        guard let h = holder(of: r.taskId, preferring: r.subId, life: life) else {
+            return out(.gone, "這件警報任務在 App 裡不在了", "警報回報")
+        }
+        let summary = "警報回報：\(clip(h.task.equipmentLink?.equipmentName ?? taskName(h.task), 20))"
+        guard h.task.equipmentLink != nil else { return out(.rejected, "這件不是警報任務", summary) }
+        guard !action.isEmpty || !result.isEmpty, action.count <= 500, result.count <= 500 else {
+            return out(.rejected, "內容格式不對", summary)
+        }
+        let nowAction = trim(h.task.responseAction)
+        let nowResult = trim(h.task.responseResult)
+        let sameText = nowAction == action && nowResult == result
+        if !sameText, nowAction != trim(r.wasAction) || nowResult != trim(r.wasResult) {
+            return out(.already, "手機上已經改過回報內容，以手機為準", summary)
+        }
+        let finish = r.done && !h.task.isCompleted
+        if sameText && !finish { return out(.already, "本來就是這樣", summary) }
+        if !sameText {
+            life.mutateSubordinateTaskFields(subordinateId: h.sub.id, taskId: h.task.id) { t in
+                t.responseAction = action
+                t.responseResult = result
+            }
+        }
+        if finish {
+            life.toggleTaskCompletion(subordinateId: h.sub.id, taskId: h.task.id, forcedCompletedAt: min(r.at, now))
+        }
+        return out(.done, "", summary)
+    }
+
+    /// equip.pm：照機台詳情「＋」的寫法加一筆。最後一筆已經是同一個階段＝already（停機中不會再停一次）
+    @MainActor
+    private static func addPM(_ p: HomeHubMail.EquipPM, mail: HomeHubMail, life: LifeStore, now: Date) -> HomeHubWriteOutcome {
+        let note = trim(p.note)
+        let what = p.phase == .shutdown ? "PM 停機" : "PM 完成復機"
+        guard var eq = life.equipment(id: p.equipmentId) else { return out(.gone, "這台機台在 App 裡不在了", what) }
+        let summary = "\(what)：\(clip(eq.name.isEmpty ? "未命名設備" : eq.name, 20)) \(timeText(p.at))"
+        if life.isEquipmentRetired(eq.id) { return out(.gone, "這台機台已經停用", summary) }
+        guard note.count <= 200, p.at <= now.addingTimeInterval(300) else { return out(.rejected, "時間或內容不對", summary) }
+        if eq.pmRecords.contains(where: { $0.id == mail.id }) { return out(.already, "這筆已經在了", summary) }
+        let last = eq.pmRecords.filter { $0.phase != nil }.max { $0.date < $1.date }
+        if let l = last {
+            if l.phase == p.phase {
+                return out(.already, "手機上 \(timeText(l.date)) 就已經是\(p.phase == .shutdown ? "停機中" : "復機了")", summary)
+            }
+            if p.at < l.date { return out(.rejected, "時間比手機上最後一筆 PM（\(timeText(l.date))）還早", summary) }
+        } else if p.phase == .restored {
+            return out(.rejected, "這台沒有停機紀錄，不能記復機", summary)
+        }
+        eq.pmRecords.append(EquipmentPMRecord(id: mail.id, date: min(p.at, now), note: note, phase: p.phase))
+        life.upsertEquipment(eq)
+        return out(.done, "", summary)
+    }
+
+    /// meeting.item.done
+    @MainActor
+    private static func setMeetingItem(_ d: HomeHubMail.MeetingItemDone, life: LifeStore, now: Date) -> HomeHubWriteOutcome {
+        let want = d.done ? "完成" : "未完成"
+        guard let sid = life.meetingHolderId(d.meetingId, preferring: d.subId), !life.isArchived(sid),
+              let meeting = life.subordinates.first(where: { $0.id == sid })?.meetings.first(where: { $0.id == d.meetingId }),
+              let item = meeting.allItems.first(where: { $0.id == d.itemId }) else {
+            return out(.gone, "這項決議在 App 裡不在了", "會議決議設成\(want)")
+        }
+        let summary = "會議決議設成\(want)：\(clip(item.content, 24))"
+        if let why = keepReason(isDone: item.isCompleted, doneAt: item.completedAt, want: d.done, at: d.at) {
+            return out(.already, why, summary)
+        }
+        life.toggleMeetingItemCompletion(subordinateId: sid, meetingId: meeting.id, itemId: item.id,
+                                         forcedCompletedAt: d.done ? min(d.at, now) : nil)
+        return out(.done, "", summary)
+    }
+
+    /// bill.paid：只有信用卡卡費有「已繳」可以標（固定支出、房貸 App 照扣款日算，沒有這個欄位）。
+    /// 從哪個帳戶繳照這張卡這一期原本的扣款帳戶、繳全額；要改請在 App 的財富頁改
+    @MainActor
+    private static func setBillPaid(_ b: HomeHubMail.BillPaid, life: LifeStore, now: Date) -> HomeHubWriteOutcome {
+        let what = b.paid ? "標成已繳" : "取消已繳"
+        guard let card = life.milestones.first(where: { $0.id == b.cardId && $0.financeSubCategory == .creditCard }) else {
+            return out(.gone, "這張卡在 App 裡不在了", "卡費\(what)")
+        }
+        let summary = "卡費\(what)：\(clip(trim(card.cardName ?? "").isEmpty ? "信用卡" : (card.cardName ?? ""), 16)) \(b.key)"
+        guard b.key.count == 7, b.day <= Calendar.current.startOfDay(for: now) else { return out(.rejected, "內容格式不對", summary) }
+        let prefs = life.wealthBook.card(card.id)
+        let paidAt = prefs.statements?[b.key]?.paidDate
+        if b.paid {
+            if paidAt != nil { return out(.already, "本來就標已繳了", summary) }
+            let payer = WealthCardCycle.payer(statementKey: b.key, linked: card.linkedBankMilestoneId, history: prefs.payFrom)
+            life.markStatementPaid(cardId: card.id, key: b.key, date: b.day, account: payer, amount: nil)
+        } else {
+            if paidAt == nil { return out(.already, "本來就沒有標已繳", summary) }
+            life.clearStatementPaid(cardId: card.id, key: b.key)
+        }
+        return out(.done, "", summary)
+    }
+
+    /// utility.add：照繳費表單的寫法記一期（一筆連到房子的支出＋一期繳費＋度數和計費期間）。不指定扣款帳戶、沒有照片，要補請在 App 補
+    @MainActor
+    private static func addUtility(_ u: HomeHubMail.UtilityAdd, mail: HomeHubMail, expense: ExpenseStore, finance: FinanceStore,
+                                   now: Date) -> HomeHubWriteOutcome {
+        let note = trim(u.note)
+        guard var estate = finance.realEstates.first(where: { $0.id == u.estateId }) else {
+            return out(.gone, "這間房子在 App 裡不在了", "記\(u.type.rawValue)")
+        }
+        let summary = "記\(u.type.rawValue)：\(clip(estate.name, 14)) \(moneyText(u.amount))（\(dayLabel(u.day))）"
+        guard u.amount.isFinite, u.amount > 0, u.amount <= maxAmount, note.count <= 200,
+              u.day <= Calendar.current.startOfDay(for: now) else {
+            return out(.rejected, "內容格式不對", summary)
+        }
+        if u.usage != nil, UtilityReadingIndex.validUsage(u.usage) == nil { return out(.rejected, "度數不對", summary) }
+        let hasPeriod = u.start != nil || u.end != nil
+        if hasPeriod, UtilityReadingIndex.validPeriod(start: u.start, end: u.end, paidOn: u.day) == nil {
+            return out(.rejected, "計費期間不對（最長 6 個月、離繳費日不能太遠）", summary)
+        }
+        if estate.utilityPayments.contains(where: { $0.id == mail.id }) { return out(.already, "這一期已經在了", summary) }
+        let slots = estate.utilityMeterSlots().filter { $0.type == u.type }
+        if let mid = u.meterId, !slots.contains(where: { $0.id == mid }) { return out(.gone, "這個表在 App 裡不在了", summary) }
+        if u.meterId == nil, slots.count > 1 { return out(.rejected, "這間房子有 \(slots.count) 個\(u.type.rawValue)的表，要選是哪一個", summary) }
+        let cal = Calendar.current
+        let index = UtilityReadingStore.shared.index
+        let twin = estate.utilityPayments.contains { p in
+            guard p.type == u.type, p.meterId == u.meterId || p.meterId == nil || u.meterId == nil else { return false }
+            if cal.isDate(p.date, inSameDayAs: u.day), abs(p.amount - u.amount) < 0.005 { return true }
+            guard let e = u.end, let v = index.value(for: p) else { return false }
+            return v.period?.endKey == e
+        }
+        if twin { return out(.already, "這個表這一期已經記過了，沒有再記", summary) }
+        let when = entryTime(u.day, now: now, cal: cal)
+        let bill = Expense(title: "\(estate.name) - \(u.type.rawValue)", amount: u.amount, date: when,
+                           expenseType: .variable, variableCategory: .realEstate, linkedRealEstateId: estate.id,
+                           realEstateExpenseCategory: .utility, note: note)
+        expense.add(bill)
+        var record = UtilityPayment(id: mail.id, type: u.type, date: when, amount: u.amount, note: note, linkedExpenseId: bill.id)
+        record.meterId = u.meterId
+        estate.utilityPayments.append(record)
+        UtilityReadingStore.shared.recordSave(paymentId: mail.id, estateId: estate.id, type: u.type, opened: .empty,
+                                              edited: UtilityReadingDraft(usage: u.usage, startKey: hasPeriod ? u.start : nil,
+                                                                          endKey: hasPeriod ? u.end : nil))
+        finance.update(estate)
+        UtilityHighNoticeCenter.shared.afterSave(estateId: estate.id, paymentId: mail.id, type: u.type)
+        return out(.done, "", summary)
+    }
+
+    /// milestone.add：小孩、毛孩記在成長紀錄的「紀念時刻」；父母、兄弟姊妹、親屬記在那位的紀錄；配偶、全家記成人生里程碑（家庭）
+    @MainActor
+    private static func addMilestone(_ m: HomeHubMail.MilestoneAdd, mail: HomeHubMail, life: LifeStore, now: Date) -> HomeHubWriteOutcome {
+        let title = trim(m.title)
+        let note = trim(m.note)
+        var member: FamilyMember?
+        if let id = m.memberId {
+            guard let found = life.familyMembers.first(where: { $0.id == id }) else {
+                return out(.gone, "這位家人在 App 裡不在了", "記家人的事：" + clip(title, 24))
+            }
+            member = found
+        }
+        let summary = "記家人的事：\(member.map { memberName($0) } ?? "全家") \(clip(title, 24))（\(dayLabel(m.day))）"
+        let cal = Calendar.current
+        guard !title.isEmpty, title.count <= 60, note.count <= 200, m.day <= cal.startOfDay(for: now) else {
+            return out(.rejected, "內容格式不對", summary)
+        }
+        let when = entryTime(m.day, now: now, cal: cal)
+        let key = sameNameKey(title)
+        let said = "那天已經有一筆一樣的，沒有再記"
+        switch member?.role {
+        case .some(.son), .some(.daughter), .some(.pet):
+            guard let who = member else { break }
+            if who.childRecords.contains(where: { $0.id == mail.id
+                || (cal.isDate($0.date, inSameDayAs: m.day) && sameNameKey($0.title) == key) }) { return out(.already, said, summary) }
+            life.mutateFamilyMember(who.id) { x in
+                x.childRecords.append(ChildRecord(id: mail.id, type: .memorable, date: when, title: title, note: note))
+            }
+            return out(.done, "", summary)
+        case .none, .some(.spouse):
+            break
+        default:
+            guard let who = member else { break }
+            if who.familyEvents.contains(where: { $0.id == mail.id
+                || (cal.isDate($0.date, inSameDayAs: m.day) && sameNameKey($0.title) == key) }) { return out(.already, said, summary) }
+            life.mutateFamilyMember(who.id) { x in
+                x.familyEvents.append(FamilyEvent(id: mail.id, date: when, title: title, content: note))
+            }
+            return out(.done, "", summary)
+        }
+        if life.milestones.contains(where: { $0.id == mail.id
+            || ($0.category == .family && cal.isDate($0.date, inSameDayAs: m.day) && sameNameKey($0.title) == key) }) {
+            return out(.already, said, summary)
+        }
+        let full = member.map { note.isEmpty ? memberName($0) : memberName($0) + "：" + note } ?? note
+        life.add(LifeMilestone(id: mail.id, title: title, date: when, category: .family, note: full))
+        return out(.done, "", summary)
+    }
+
+    /// 電話只比數字
+    private static func digits(_ s: String) -> String { s.filter { $0.isASCII && $0.isNumber } }
+
+    /// card.add：同名同公司、或同一支電話的已經有了就不加
+    @MainActor
+    private static func addCard(_ c: HomeHubMail.CardAdd, mail: HomeHubMail, life: LifeStore, now: Date) -> HomeHubWriteOutcome {
+        let name = trim(c.name)
+        let company = trim(c.company)
+        let phone = trim(c.phone)
+        let summary = "加名片：\(clip(name, 12))\(company.isEmpty ? "" : "（\(clip(company, 14))）")"
+        guard !name.isEmpty, name.count <= 40, company.count <= 60, c.jobTitle.count <= 40, phone.count <= 40,
+              c.email.count <= 80, c.note.count <= 200 else {
+            return out(.rejected, "內容格式不對", summary)
+        }
+        if life.businessCards.contains(where: { $0.id == mail.id }) { return out(.already, "這張名片已經在了", summary) }
+        let number = digits(phone)
+        let twin = life.businessCards.contains { x in
+            if sameNameKey(x.name) == sameNameKey(name), sameNameKey(x.company) == sameNameKey(company) { return true }
+            return number.count >= 8 && x.phones.contains { digits($0) == number }
+        }
+        if twin { return out(.already, "已經有同名同公司、或同一支電話的名片，沒有再加", summary) }
+        let extra = trim(c.note)
+        life.add(BusinessCard(id: mail.id, name: name, company: company, jobTitle: trim(c.jobTitle), phone: phone,
+                              email: trim(c.email), note: extra.isEmpty ? fromHub(mail, "加") : extra, date: min(mail.createdAt ?? now, now)))
+        return out(.done, "", summary)
+    }
+
+    /// trip.add：同一天出發、同名的已經有了就不加。App 的行程沒有「幾天」的欄位（照景點算），天數寫在備註
+    @MainActor
+    private static func addTrip(_ t: HomeHubMail.TripAdd, mail: HomeHubMail, life: LifeStore) -> HomeHubWriteOutcome {
+        let title = trim(t.title)
+        let note = trim(t.note)
+        let summary = "加旅遊：\(clip(title, 20))（\(dayLabel(t.start))起 \(t.days) 天）"
+        guard !title.isEmpty, title.count <= 60, (1...60).contains(t.days), note.count <= 200 else {
+            return out(.rejected, "內容格式不對", summary)
+        }
+        if life.tripPlans.contains(where: { $0.id == mail.id }) { return out(.already, "這一趟已經在了", summary) }
+        let cal = Calendar.current
+        if life.tripPlans.contains(where: { cal.isDate($0.startDate, inSameDayAs: t.start) && sameNameKey($0.title) == sameNameKey(title) }) {
+            return out(.already, "同一天出發、同名的已經有了，沒有再加", summary)
+        }
+        let days = "共 \(t.days) 天"
+        life.upsertTripPlan(TripPlan(id: mail.id, title: title, startDate: t.start, note: note.isEmpty ? days : days + "\n" + note))
+        return out(.done, "", summary)
+    }
+
+    /// growth.add：只收小孩；那天已經有一筆成長記錄＝以手機為準，不再加
+    @MainActor
+    private static func addGrowth(_ g: HomeHubMail.GrowthAdd, mail: HomeHubMail, life: LifeStore, now: Date) -> HomeHubWriteOutcome {
+        var parts: [String] = []
+        if let h = g.height { parts.append(String(format: "%.1f 公分", h)) }
+        if let w = g.weight { parts.append(String(format: "%.1f 公斤", w)) }
+        let what = parts.joined(separator: "、")
+        guard let child = life.familyMembers.first(where: { $0.id == g.memberId && ($0.role == .son || $0.role == .daughter) }) else {
+            return out(.gone, "這位小孩在 App 裡不在了", "記身高體重：" + what)
+        }
+        let summary = "記身高體重：\(memberName(child)) \(what)（\(dayLabel(g.day))）"
+        let cal = Calendar.current
+        let heightOK = g.height.map { $0.isFinite && $0 >= 30 && $0 <= 230 } ?? true
+        let weightOK = g.weight.map { $0.isFinite && $0 >= 1 && $0 <= 200 } ?? true
+        let note = trim(g.note)
+        guard !parts.isEmpty, heightOK, weightOK, note.count <= 200, g.day <= cal.startOfDay(for: now) else {
+            return out(.rejected, "內容格式不對", summary)
+        }
+        if child.childRecords.contains(where: { $0.id == mail.id || ($0.type == .growth && cal.isDate($0.date, inSameDayAs: g.day)) }) {
+            return out(.already, "那天已經有一筆成長記錄，以手機為準", summary)
+        }
+        life.mutateFamilyMember(child.id) { x in
+            x.childRecords.append(ChildRecord(id: mail.id, type: .growth, date: entryTime(g.day, now: now, cal: cal), title: "成長記錄",
+                                              note: note, heightCm: g.height, weightKg: g.weight))
+        }
+        return out(.done, "", summary)
     }
 }

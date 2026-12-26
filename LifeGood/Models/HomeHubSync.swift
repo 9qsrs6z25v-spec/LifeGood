@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Combine
 import CryptoKit
+import BackgroundTasks
 
 // MARK: - [v25.690] 家庭中樞：把資料自動送到自己家裡的 Mac mini（神經球 HUD）
 //
@@ -17,6 +18,7 @@ import CryptoKit
 // • 預設只送不收：中樞壞了、連不到，App 的資料一個字都不會變，只在設定頁寫原因。
 //   [v25.694 D36] 設定頁打開「允許中樞寫回」才會來拿中樞排好的信（格式、規則在 HomeHubInbox.swift）：
 //   開 App、回前景、iCloud 拉完、App 開著每 3 分鐘看一次；開著 iCloud 同步時等這一輪拉完才寫入；
+//   [v25.701 H2] App 沒開著時，請系統大約每小時叫醒一次看信箱（BGAppRefreshTask；什麼時候叫醒由 iOS 決定，不保證）。
 //   寫入後等 2 秒（存檔在背景寫）才記下、回報；有寫入就馬上送整份回中樞，不等 10 分鐘的間隔。
 // • 金鑰只放這台的鑰匙圈；網址、開關、上次送的時間放 UserDefaults（不同步、不進備份）。不跟著轉址走，金鑰不會被帶去別的網站。
 
@@ -531,7 +533,8 @@ final class HomeHubSync: ObservableObject {
 
     /// 拿信 → 寫入 → 等存檔 → 記下 → 回報 → 有寫入就送整份回中樞
     private func receive(manual: Bool) async {
-        guard isEnabled, writeBack, !isReceiving, let life = lifeStore, let expense = expenseStore else { return }
+        guard isEnabled, writeBack, !isReceiving, let life = lifeStore, let expense = expenseStore,
+              let finance = financeStore else { return }
         if !manual, !waitingPull, Date().timeIntervalSince(lastReceiveTry ?? .distantPast) < Self.receiveGap { return }
         isReceiving = true
         defer { isReceiving = false }
@@ -580,7 +583,7 @@ final class HomeHubSync: ObservableObject {
                     let now = Date()
                     var made: [HomeHubInboxRecord] = []
                     for mail in fresh {
-                        let o = HomeHubInbox.apply(mail, life: life, expense: expense, now: now)
+                        let o = HomeHubInbox.apply(mail, life: life, expense: expense, finance: finance, now: now)
                         if o.result == .done { wrote = true }
                         made.append(HomeHubInboxRecord(id: mail.key, kind: mail.kind, who: mail.who, result: o.result,
                                                        note: o.note, summary: o.summary, at: now, reported: false))
@@ -614,6 +617,55 @@ final class HomeHubSync: ObservableObject {
             receiveStatus = error.localizedDescription
             receiveFailed = true
         }
+    }
+
+    // MARK: [v25.701 H2] 背景也看信箱（BGAppRefreshTask）
+
+    /// 跟 Info.plist 的 BGTaskSchedulerPermittedIdentifiers 一字不差（不在那個清單裡，登記時會閃退，所以先檢查）
+    private nonisolated static let refreshId = "com.lifegood.app.homehub.refresh"
+    private static let refreshEvery: TimeInterval = 3600
+    private nonisolated static var refreshAllowed: Bool {
+        let ids = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
+        return ids.contains(refreshId)
+    }
+
+    /// 一定要在 didFinishLaunching 結束前登記一次（AppDelegate）
+    nonisolated static func registerBackgroundRefresh() {
+        guard refreshAllowed else { return }
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshId, using: .main) { task in
+            Task { @MainActor in HomeHubSync.shared.runBackgroundRefresh(task) }
+        }
+    }
+
+    /// 離開 App 那一刻排下一次；沒連結、沒打開寫回就不排（排過的拿掉）
+    func scheduleBackgroundRefresh() {
+        guard Self.refreshAllowed else { return }
+        guard isEnabled, writeBack else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshId)
+            return
+        }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshId)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: Self.refreshEvery)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    /// 系統叫醒了：大約有 30 秒。開著 iCloud 同步時一樣要等這一輪拉完才寫（最多等 15 秒，等不到就留給下一次、或打開 App 時）
+    private func runBackgroundRefresh(_ task: BGTask) {
+        scheduleBackgroundRefresh()
+        let work = Task { [weak self] in
+            guard let self else { task.setTaskCompleted(success: false); return }
+            // App 沒開著、被系統叫醒：畫面沒跑過，三份資料在這裡接上（跟 LifeGoodApp 用同一份）
+            self.start(expense: AppStores.expense, finance: AppStores.finance, life: AppStores.life)
+            guard self.isEnabled, self.writeBack else { task.setTaskCompleted(success: true); return }
+            await self.receive(manual: true)
+            var waited = 0
+            while (self.waitingPull || self.isReceiving), waited < 15, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                waited += 1
+            }
+            task.setTaskCompleted(success: !Task.isCancelled && !self.receiveFailed)
+        }
+        task.expirationHandler = { work.cancel() }
     }
 
     /// 寫回之後：手上那次傳送送完（最多等 1 分鐘），再送一次整份

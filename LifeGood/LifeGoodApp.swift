@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         //   • 點擊：旅遊的跨裝置通知要能點進那一份行程。
         // [手錶 v3] 通知的按鈕（〔5 分鐘後再提醒〕〔明天 9 點再提醒〕〔晚上再提醒〕）：每次啟動都要登記（背景冷啟動也是）
         NotificationActions.registerCategories()
+        // [v25.701 H2] 家庭中樞：App 沒開著時也看信箱（系統規定啟動完成前就要登記）
+        HomeHubSync.registerBackgroundRefresh()
         UNUserNotificationCenter.current().delegate = self
         // [手錶 v1] 手錶傳話（WCSession）一啟動就接上：手錶在背景叫醒 iPhone 時（「給我最新的」）要有人接（judge §5.4）。
         // 只讀 App Group 的檔、不碰三份資料；iPad、Mac 上 WCSession.isSupported() 是 false，什麼都不做
@@ -275,6 +277,7 @@ struct LifeGoodApp: App {
                         WealthWebFactsWriter.shared.writeNow(force: true)
                         // [v25.690] 家庭中樞：離開那一刻送最新的（沒連結、內容沒變就不送）
                         HomeHubSync.shared.sendOnBackground()
+                        HomeHubSync.shared.scheduleBackgroundRefresh()   // [v25.701 H2]
                     } else if phase == .active {
                         // [v25.669] 回前景第一件事：鎖著時建出來的資料重讀（下面收待入帳、排提醒、寫小工具都要用真的資料）
                         DataGuard.reloadStoresIfNeeded()
