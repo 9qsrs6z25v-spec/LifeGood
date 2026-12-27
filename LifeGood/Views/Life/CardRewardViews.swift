@@ -31,7 +31,8 @@ struct WealthCardSpendSection: View {
 
     var body: some View {
         let s = CardRewardMath.summary(input: input, rule: rule, period: period, today: Date())
-        MoneyChartCard(theme: theme, title: "累積刷卡", trailing: "\(s.count) 筆", content: AnyView(content(s)))
+        // 右上的小字寫換算成什麼（筆數下面那一行就有；審查 12/27）
+        MoneyChartCard(theme: theme, title: "累積刷卡", trailing: rule?.rewardKind?.title, content: AnyView(content(s)))
     }
 
     private func content(_ s: CardSpendSummary) -> some View {
@@ -58,7 +59,7 @@ struct WealthCardSpendSection: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(pal.label)
             Text(input.masked ? WealthFormat.masked : "NT$" + WealthFormat.grouped(s.total.rounded(), decimals: 0))
-                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))   // 預設 34pt、跟著字級放大
                 .monospacedDigit()
                 .foregroundStyle(pal.ink)
                 .lineLimit(1)
@@ -82,7 +83,7 @@ struct WealthCardSpendSection: View {
 
     private func statLine(_ s: CardSpendSummary) -> String {
         guard s.count > 0 else { return "這段時間沒有刷這張卡" }
-        if input.masked { return "\(s.count) 筆" }
+        if input.masked { return "\(s.count) 筆・平均每月 " + WealthCardText.dots }
         return "\(s.count) 筆・平均每月 " + WealthPageText.wan(s.monthlyAverage)
     }
 
@@ -127,6 +128,7 @@ struct WealthCardSpendSection: View {
                         .foregroundStyle(pal.hint)
                         .buttonStyle(.plain)
                         .fixedSize()
+                        .accessibilityLabel("調整換算")
                 }
                 Text(CardRewardMath.ruleLine(r))
                     .font(.caption)
@@ -144,9 +146,21 @@ struct WealthCardSpendSection: View {
                         .foregroundStyle(v.good ? MoneyTone.good.color(pal) : Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("照你填的比例估，實際以銀行為準")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                // 「全部」還沒跟銀行對過：最後一行可以點（使用者說要拿銀行的數字校正；審查 12/27）
+                if period == .all && s.bankUnits == nil {
+                    Button {
+                        openSheet()
+                    } label: {
+                        Text("照你填的比例估・填銀行的數字對一下 ›")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(pal.hint)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text("照你填的比例估，實際以銀行為準")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         } else {
             setupButton(pal)
@@ -163,27 +177,40 @@ struct WealthCardSpendSection: View {
     private func bankLine(_ s: CardSpendSummary, rule r: CardRewardRule) -> String? {
         guard period == .all, let bank = s.bankUnits, let asOf = s.bankAsOf, let after = s.afterBank else { return nil }
         let u = r.rewardKind == .cashback ? "元" : r.unitText
-        if input.masked { return "銀行帳上的數字（" + WealthFormat.monthDay(asOf) + "）＋之後估的" }
-        return "銀行帳上 " + CardRewardMath.unitsText(bank) + " " + u + "（" + WealthFormat.monthDay(asOf) + "）＋之後估 "
+        // 不是今年的日子寫年份（舊的銀行數字看得出舊；審查 12/27）
+        let cal = WealthCal.calendar
+        let day: String = cal.component(.year, from: asOf) == cal.component(.year, from: Date())
+            ? WealthFormat.monthDay(asOf) : WealthFormat.ymd(asOf)
+        if input.masked { return "銀行帳上的數字（" + day + "）＋之後估的" }
+        return "銀行帳上 " + CardRewardMath.unitsText(bank) + " " + u + "（" + day + "）＋之後估 "
             + CardRewardMath.unitsText(after) + " " + u
     }
 
-    /// 約值多少（填了 1 單位約值多少才有；現金回饋本身就是錢、不寫）。今年、近 12 個月跟年費比
+    /// 約值多少（哩程、點數填了 1 單位約值多少才有；現金回饋本身就是錢，不寫約值、只跟年費比）。今年、近 12 個月跟年費比
     private func valueLine(_ units: Double, rule r: CardRewardRule) -> (text: String, good: Bool)? {
-        guard r.rewardKind != .cashback, let v = r.valuePerUnit, v > 0 else { return nil }
-        let worth = units * v
-        if input.masked { return ("約值 " + WealthFormat.masked, false) }
-        var text = "約值 NT$" + WealthFormat.grouped(worth.rounded(), decimals: 0)
+        let worth: Double
+        var parts: [String] = []
+        if r.rewardKind == .cashback {
+            worth = units
+        } else {
+            guard let v = r.valuePerUnit, v > 0 else { return nil }
+            worth = units * v
+            parts.append("約值 " + (input.masked ? WealthFormat.masked : "NT$" + WealthFormat.grouped(worth.rounded(), decimals: 0)))
+        }
         var good = false
         if period != .all, let fee = input.annualFee {
-            if worth >= fee {
-                text += "・已經超過年費 " + WealthFormat.grouped(fee.rounded(), decimals: 0) + " ✓"
+            let feeText = input.masked ? WealthCardText.dots : WealthFormat.grouped(fee.rounded(), decimals: 0)
+            if input.masked {
+                parts.append("年費 " + feeText)
+            } else if worth >= fee {
+                parts.append("已經超過年費 " + feeText + " ✓")
                 good = true
             } else {
-                text += "・年費 " + WealthFormat.grouped(fee.rounded(), decimals: 0)
+                parts.append("年費 " + feeText + "，還差 " + WealthFormat.grouped((fee - worth).rounded(), decimals: 0))
             }
         }
-        return (text, good)
+        guard !parts.isEmpty else { return nil }
+        return (parts.joined(separator: "・"), good)
     }
 
     private func setupButton(_ pal: TripBoardPalette) -> some View {
@@ -291,7 +318,7 @@ struct CardRewardSheet: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("累積刷卡照樣看得到，只是不再換算成哩程、點數或回饋。")
+                Text("累積刷卡照樣看得到，只是不再換算成哩程、點數或回饋；填的比例、銀行的數字會清掉。")
             }
         }
     }
@@ -316,14 +343,16 @@ struct CardRewardSheet: View {
         } header: {
             Text("換算成什麼")
         } footer: {
-            Text(kind == .miles ? "航空聯名卡多半是哩程；單位可以改成「亞萬哩」這種你看得懂的字。" : "")
+            if kind == .miles {
+                Text("航空聯名卡多半是哩程；單位可以改成「亞萬哩」這種你看得懂的字。")
+            }
         }
     }
 
     private var rateSection: some View {
         Section {
             numberRow(kind == .cashback ? "一般消費回饋" : "一般消費每 NT$",
-                      text: $rateText, placeholder: kind == .cashback ? "1" : "20",
+                      text: $rateText, placeholder: kind == .cashback ? "例如 1" : "例如 20",
                       suffix: kind == .cashback ? "%" : "得 1 " + unitShown)
             numberRow(kind == .cashback ? "外幣刷卡回饋" : "外幣刷卡每 NT$",
                       text: $overseasText, placeholder: "選填",
@@ -331,7 +360,7 @@ struct CardRewardSheet: View {
         } header: {
             Text("怎麼算")
         } footer: {
-            Text("照銀行的權益寫。外幣刷卡＝記帳時幣別不是台幣的那幾筆，空白＝跟一般一樣。")
+            Text("照銀行的權益寫，一般消費一定要填。外幣刷卡＝記帳時幣別不是台幣的那幾筆，空白＝跟一般一樣。")
         }
     }
 
@@ -342,9 +371,9 @@ struct CardRewardSheet: View {
             }
             .padding(.vertical, 4)
         } header: {
-            Text("不算回饋的分類")
+            Text("哪些分類算回饋")
         } footer: {
-            Text("點一下變成不算（例如繳稅、保費多半沒有回饋），再點一下算回來。")
+            Text("打勾的算回饋；點一下變成不算（例如繳稅、保費多半沒有回饋），再點一下算回來。")
         }
     }
 
@@ -370,7 +399,7 @@ struct CardRewardSheet: View {
 
     private var valueSection: some View {
         Section {
-            numberRow("1 " + unitShown + " 約值 NT$", text: $valueText, placeholder: "選填", suffix: "")
+            numberRow("1 " + unitShown + " 約值 NT$", text: $valueText, placeholder: "例如 0.4", suffix: "")
         } header: {
             Text("約值多少（選填）")
         } footer: {
@@ -382,7 +411,7 @@ struct CardRewardSheet: View {
         Section {
             Toggle("填銀行帳上的累積", isOn: $hasBank.animation(.easeInOut(duration: 0.2)))
             if hasBank {
-                numberRow("累積", text: $bankText, placeholder: "0", suffix: unitShown)
+                numberRow("帳上現有", text: $bankText, placeholder: "銀行帳上的數字", suffix: unitShown)
                 DatePicker("截至", selection: $bankAsOf, in: ...Date(), displayedComponents: .date)
                 if let check = bankCheck {
                     Text(check.text)
@@ -396,7 +425,7 @@ struct CardRewardSheet: View {
         } header: {
             Text("跟銀行對一下（選填）")
         } footer: {
-            Text("填了之後「全部」用銀行的數字，再加上那天以後估的；比例差很多的話可以照銀行的數字調整。")
+            Text("填銀行帳單或 App 上現在有的數字。填了之後「全部」用銀行的數字，再加上那天以後估的；差一點點（銀行逐筆捨去零頭）可以照銀行的數字調整比例。")
         }
     }
 
@@ -419,15 +448,14 @@ struct CardRewardSheet: View {
     /// 照表單現在的樣子組一份（還沒存）
     private var draft: CardRewardRule {
         let base = lifeStore.cardReward(cardId)
-        // 這張卡沒刷過、但以前選過不算的分類照留（例如另一台記的）
-        let known: [String] = input.categories.filter { excluded.contains($0) }
-        let others: [String] = excluded.filter { !input.categories.contains($0) }.sorted()
+        // 這張卡沒刷過、但以前選過不算的分類照留（例如另一台記的）。照字排、順序固定：刷的金額排名變了，
+        // 沒改東西按〔儲存〕也不會變成「改過」、推一份新的蓋掉另一台剛改的（審查 12/27）
         return CardRewardRule(id: cardId, kind: kind.rawValue,
                               unit: kind == .cashback ? "" : unit.trimmingCharacters(in: .whitespacesAndNewlines),
                               rate: Self.number(rateText), overseasRate: Self.number(overseasText),
-                              excluded: known + others,
+                              excluded: excluded.sorted(),
                               valuePerUnit: kind == .cashback ? nil : Self.number(valueText),
-                              bankUnits: hasBank ? Self.number(bankText) : nil,
+                              bankUnits: hasBank ? Self.count(bankText) : nil,
                               bankAsOf: hasBank ? WealthCal.day(bankAsOf) : nil,
                               updatedAt: base?.updatedAt, extra: base?.extra)
     }
@@ -447,8 +475,17 @@ struct CardRewardSheet: View {
                 text += "，跟銀行差不多 ✓"
             } else {
                 text += "，比銀行" + (diff > 0 ? "多 " : "少 ") + String(format: "%.1f", Swift.abs(diff)) + "%"
-                canAdjust = est > 0.5
+                if Swift.abs(diff) <= CardRewardMath.adjustLimitPercent {
+                    canAdjust = est > 0.5
+                } else {
+                    // 差很多不給一鍵調整（審查 12/27）：多半不是比例錯
+                    text += "。差很多多半是銀行的數字含 App 沒記到的刷卡、換過的或加碼活動；「全部」照樣用銀行的數字，比例不用改"
+                }
             }
+        }
+        // App 從哪天起才有這張卡的刷卡（開卡比記帳早，銀行的數字一定比估的多）
+        if let first = input.items.map({ WealthCal.day($0.date) }).min() {
+            text += "（App 從 " + WealthFormat.ymd(first) + " 起才有這張卡的刷卡）"
         }
         return (text, canAdjust)
     }
@@ -458,14 +495,20 @@ struct CardRewardSheet: View {
         guard let bank = d.bankUnits else { return }
         let s = CardRewardMath.summary(input: input, rule: d, period: .all, today: Date())
         guard let est = s.estimateAtBank, let n = CardRewardMath.adjusted(d, estimate: est, bank: bank) else { return }
-        if let r = n.rate { rateText = CardRewardMath.rateText(r) }
-        if let o = n.overseasRate { overseasText = CardRewardMath.rateText(o) }
+        if let r = n.rate { rateText = CardRewardMath.fieldText(r) }
+        if let o = n.overseasRate { overseasText = CardRewardMath.fieldText(o) }
     }
 
-    /// 打的數字（逗號、空白拿掉；不是數字、負的＝nil）
+    /// 打的比例（逗號、空白拿掉；不是數字、0、負的＝nil）
     static func number(_ text: String) -> Double? {
+        guard let v = count(text), v > 0 else { return nil }
+        return v
+    }
+
+    /// 銀行帳上的數字（可以是 0：全部換掉了；不是數字、負的＝nil）
+    static func count(_ text: String) -> Double? {
         let t = text.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, let v = Double(t), v.isFinite, v > 0 else { return nil }
+        guard !t.isEmpty, let v = Double(t), v.isFinite, v >= 0 else { return nil }
         return v
     }
 
@@ -474,17 +517,19 @@ struct CardRewardSheet: View {
         loaded = true
         guard let r = existing, let k = r.rewardKind else {
             kind = CardRewardMath.guessKind(cardName: input.cardName)
+            // 新設的先把稅費設成不算（繳稅多半沒有回饋；看得到、點一下就算回來）
+            if input.categories.contains("稅費") { excluded = ["稅費"] }
             return
         }
         kind = k
         unit = r.unit
-        rateText = r.rate.map { CardRewardMath.rateText($0) } ?? ""
-        overseasText = r.overseasRate.map { CardRewardMath.rateText($0) } ?? ""
+        rateText = r.rate.map { CardRewardMath.fieldText($0) } ?? ""
+        overseasText = r.overseasRate.map { CardRewardMath.fieldText($0) } ?? ""
         excluded = Set(r.excluded)
-        valueText = r.valuePerUnit.map { CardRewardMath.rateText($0) } ?? ""
+        valueText = r.valuePerUnit.map { CardRewardMath.fieldText($0) } ?? ""
         if let b = r.bankUnits, let at = r.bankAsOf {
             hasBank = true
-            bankText = CardRewardMath.rateText(b)
+            bankText = CardRewardMath.fieldText(b)
             bankAsOf = at
         }
     }

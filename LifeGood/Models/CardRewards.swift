@@ -264,7 +264,12 @@ enum CardRewardMath {
         s.count = items.count
         s.total = items.reduce(0.0) { $0 + $1.amount }
         s.first = items.map { WealthCal.day($0.date) }.min()
-        if let f = s.first {
+        // 平均每月從哪天起算：全部＝第一筆那天；今年、近 12 個月＝這一段第一天（這張卡在這一段以前就刷過的話；
+        // 不然季節才刷的卡，今年只有 10–12 月刷，會被除成 3 個月、平均灌大好幾倍；審查 12/27）
+        let firstEver: Date? = input.items.map { WealthCal.day($0.date) }.filter { $0 <= end }.min()
+        var avgFrom: Date? = s.first
+        if let f = from, let fe = firstEver, s.first != nil { avgFrom = Swift.max(f, fe) }
+        if let f = avgFrom {
             let days = Double(Swift.max(1, WealthCal.days(from: f, to: end) + 1))
             let months = Swift.max(1.0, days / 30.4375)
             s.monthlyAverage = s.total / months
@@ -284,6 +289,10 @@ enum CardRewardMath {
         }
         return s
     }
+
+    /// 差多少以內才給〔照銀行的數字調整比例〕（%）：差一點點多半是銀行逐筆捨去零頭、比例小數；差很多多半是銀行的數字含
+    /// App 沒記到的刷卡（開卡比記帳早）、換過的、加碼活動，那不是比例錯，一鍵調整會把比例調到離譜（審查 12/27）
+    static let adjustLimitPercent: Double = 20
 
     /// App 估到銀行那天的，比銀行帳上的多（正）或少（負）幾 %（銀行是 0 或算不出來＝nil）
     static func bankDiffPercent(estimate: Double, bank: Double) -> Double? {
@@ -311,18 +320,28 @@ enum CardRewardMath {
         return out
     }
 
-    /// 卡名猜種類（表單第一次打開用）：有「航空」「哩」「里程」「mile」就是哩程，不然紅利點數
+    /// 卡名猜種類（表單第一次打開、還沒設換算時的橫幅）：有「航空」「哩」「里程」「萬里通」「mile」就是哩程；
+    /// 有「現金回饋」「回饋」是現金回饋；不然紅利點數。「國泰」不算（國泰世華的卡大多不是航空卡；國泰航空的有「航空」）
     static func guessKind(cardName: String) -> CardRewardKind {
         let n = cardName.lowercased()
-        for k in ["航空", "哩", "里程", "mile", "airline", "華航", "長榮", "星宇", "國泰"] where n.contains(k) {
+        for k in ["航空", "哩", "里程", "萬里通", "mile", "airline", "華航", "長榮", "星宇"] where n.contains(k) {
             return .miles
         }
+        if n.contains("現金回饋") || n.contains("回饋") || n.contains("cash") { return .cashback }
         return .points
     }
 
     /// 「12,345」（小數捨去：銀行給的哩數、點數都是整數）
     static func unitsText(_ v: Double) -> String {
         WealthFormat.grouped(v < 0 ? -(-v).rounded(.down) : v.rounded(.down), decimals: 0)
+    }
+
+    /// 表單欄位的字：最多小數 6 位、去尾 0（打開表單再存一次不會把 0.425 變成 0.43；審查 12/27）
+    static func fieldText(_ v: Double) -> String {
+        var s = String(format: "%.6f", v)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s
     }
 
     /// 比例的字：「20」「18.5」（去尾 0）

@@ -2156,7 +2156,7 @@ struct WealthCardFeeSection: View {
                     .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("你自己寫的一段字，App 不估回饋")
+                Text("你自己寫的一段字；要算換到多少，在上面「累積刷卡」設")   // [v25.702]
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
