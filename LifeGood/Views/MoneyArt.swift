@@ -240,6 +240,13 @@ extension MoneyArtTheme {
     static let wealthPolicy = MoneyArtTheme(id: 76, top: 0x8FE0B0, bottom: 0x23885A, tint: 0x23885A,
                                             hero: "cross.case.fill", accent: "shield.fill", pattern: .pulse,
                                             word: "Covered", caps: "POLICY")
+    /// [v25.702] 信用卡「累積刷卡」的橫幅：換算成哩程＝飛機（手寫 Journey）；紅利、現金回饋、還沒設＝禮物（手寫 Rewards）
+    static let cardMiles = MoneyArtTheme(id: 77, top: 0x9AD8FF, bottom: 0x2D6CD8, tint: 0x2D6CD8,
+                                         hero: "airplane", accent: "star.fill", pattern: .sparkles,
+                                         word: "Journey", caps: "SPEND & MILES")
+    static let cardRewards = MoneyArtTheme(id: 78, top: 0xFFD978, bottom: 0xC98A12, tint: 0xB57A00,
+                                           hero: "gift.fill", accent: "sparkles", pattern: .confetti,
+                                           word: "Rewards", caps: "TOTAL SPEND")
 
     /// [v25.553] 一種運動的卡面主題（跑步 61、健走 62、騎車 63、登山 64、重訓 65、其他有氧 66）
     static func of(_ sport: WorkoutSport) -> MoneyArtTheme {

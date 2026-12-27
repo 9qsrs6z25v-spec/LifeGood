@@ -359,6 +359,8 @@ struct WealthCardCredit {
     var historyAverage: Double = 0
     var historyAverageText = ""
     var historySummary = ""
+    /// [v25.702] 累積刷卡（全部／今年／近 12 個月）＋哩程／紅利換算用的刷卡（CardRewards.swift；換算規則畫面自己讀 LifeStore.cardRewards）
+    var spend = CardSpendInput()
     var fee = WealthCardFee()
     var info: [WealthCardInfo] = []
     var photos: [String] = []
@@ -760,6 +762,8 @@ extension WealthCardData {
 
         // ⑥ 每期帳單
         fillHistory(&cr, c: c, x: x, shifted: shifted)
+        // [v25.702] 累積刷卡：同一份刷卡（台幣、定期扣款一期一筆），只抽到今天；分類字同刷卡那一列，外幣＝記帳時幣別不是台幣
+        cr.spend = spendInput(c, x: x)
         // ⑦ 年費與回饋
         cr.fee = feeBlock(c: c, prefs: prefs, x: x)
         // ⑧ 卡片資料、⑨ 照片
@@ -1217,6 +1221,25 @@ extension WealthCardData {
         cr.historyAverage = avg
         cr.historyAverageText = "平均 " + WealthCardText.wan(avg, masked: mk)
         cr.historySummary = "每期帳單，近 \(bars.count) 期" + (mk ? "" : "，平均 " + WealthPageText.spoken(avg))
+    }
+
+    // MARK: [v25.702] 累積刷卡
+
+    fileprivate static func spendInput(_ c: WealthFacts.Card, x: WealthCardCtx) -> CardSpendInput {
+        let today = WealthCal.day(x.today)
+        var input = CardSpendInput()
+        input.items = c.entries
+            .filter { WealthCal.day($0.date) <= today }
+            .map { e -> CardSpendItem in
+                let exp = x.expensesById[e.expenseId]
+                let foreign: Bool = exp.map { !FinanceRates.isNTD($0.currencyCode) } ?? false
+                return CardSpendItem(date: e.date, amount: e.amount,
+                                     category: WealthCardText.categoryName(exp, kinds: x.kinds), foreign: foreign)
+            }
+        if let a = x.item.annualFee, a > 0.5 { input.annualFee = a }
+        input.cardName = c.fullName
+        input.masked = x.masked
+        return input
     }
 
     // MARK: ⑦ 年費與回饋

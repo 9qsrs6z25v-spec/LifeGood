@@ -132,6 +132,8 @@ struct WealthCardSheet: Identifiable {
         case transferEdit(UUID)
         /// [v25.581] 明細長按〔設成每月〕：新增定期轉帳帶好欄位（要訂閱：present 擋）
         case transferPreset(WealthTransferPreset)
+        /// [v25.702] 累積刷卡〔換算成哩程或紅利〕〔調整〕：換算表單（卡、這張卡的刷卡；要訂閱：present 擋）
+        case rewards(UUID, CardSpendInput)
     }
     let id = UUID()
     let kind: Kind
@@ -952,6 +954,10 @@ struct WealthCardPage: View {
         // [v25.581] ⑦ 明細長按〔設成每月〕：新增表單帶好從、到、金額、每月幾日（表單自己掛布幕）
         case .transferPreset(let p):
             return AnyView(WealthTransferRuleForm(preset: p))
+        // [v25.702] 換算表單（有金額、哩數：掛布幕）
+        case .rewards(let id, let input):
+            return AnyView(CardRewardSheet(cardId: id, input: input)
+                .modifier(WealthPrivacyCurtain(armed: true)))
         }
     }
 }
@@ -1544,6 +1550,10 @@ struct WealthCreditSections: View {
             if !credit.history.isEmpty {
                 WealthCardHistorySection(cardId: cardId, credit: credit, actions: actions)
                     .id(WealthCardAnchor.history)
+            }
+            // [v25.702] 累積刷卡（全部／今年／近 12 個月）＋哩程／紅利換算（CardRewardViews.swift；刷過才有）
+            if !credit.spend.items.isEmpty {
+                WealthCardSpendSection(cardId: cardId, input: credit.spend, actions: actions)
             }
             WealthCardFeeSection(fee: credit.fee, actions: actions)
                 .id(WealthCardAnchor.fee)

@@ -151,6 +151,8 @@ struct UnifiedExport: Codable {
         var wealthVault: WealthVaultBook?
         /// [v25.575] 定期轉帳那一包（WealthTransferBook）。舊備份沒有，所以是 Optional；跟財富帳本一起走
         var wealthTransfers: WealthTransferBook?
+        /// [v25.702] 信用卡的哩程／紅利換算（CardRewardRule）。舊備份沒有，所以是 Optional；跟財富帳本一起走
+        var cardRewards: [CardRewardRule]?
         /// [v25.589] 轉組織 v0b：交出去時已逾期的帳（OrgHandoffBook）。舊備份沒有，所以是 Optional；跟部屬一起走（完整備份、「職涯」）
         var orgHandoffs: OrgHandoffBook?
         /// [v25.590] 轉組織 v1a-1：交接單（OrgMoveBook）。舊備份沒有，所以是 Optional；跟部屬一起走（完整備份、「職涯」）
@@ -250,6 +252,8 @@ struct UnifiedExport: Codable {
                 wealthVault: scope.carriesFinance ? life.wealthVault : nil,
                 // [v25.575] 定期轉帳跟財富帳本一起走
                 wealthTransfers: scope.carriesFinance ? life.wealthTransfers : nil,
+                // [v25.702] 信用卡的哩程／紅利換算跟財富帳本一起走
+                cardRewards: scope.carriesFinance ? life.cardRewards : nil,
                 // [v25.589] 轉組織 v0b：交出去時已逾期的帳跟部屬一起走（完整備份、「職涯」）
                 orgHandoffs: scope.carriesCareer ? life.orgHandoffs : nil,
                 // [v25.590] 轉組織 v1a-1：交接單跟部屬一起走（完整備份、「職涯」）
@@ -1117,6 +1121,10 @@ enum UnifiedImporter {
                 if scope.carriesFinance, let wt = payload.life.wealthTransfers {
                     life.wealthTransfers = wt
                 }
+                // [v25.702] 信用卡的哩程／紅利換算：舊備份沒有（nil）就不動本機的
+                if scope.carriesFinance, let cr = payload.life.cardRewards {
+                    life.cardRewards = cr
+                }
                 // [v25.589] 轉組織 v0b：交出去時已逾期的帳：舊備份沒有（nil）就不動本機的
                 if scope.carriesCareer, let oh = payload.life.orgHandoffs {
                     life.orgHandoffs = oh
@@ -1363,6 +1371,11 @@ enum UnifiedImporter {
                 if let wt = payload.life.wealthTransfers {
                     let merged = life.wealthTransfers.merged(with: wt)
                     if merged != life.wealthTransfers { life.wealthTransfers = merged }
+                }
+                // [v25.702] 信用卡的哩程／紅利換算：照 id＋updatedAt 合併（同 iCloud；〔不換算了〕的墓碑比舊的新就贏）
+                if let cr = payload.life.cardRewards {
+                    let merged = CardRewardRule.merged(life.cardRewards, cr)
+                    if merged != life.cardRewards { life.cardRewards = merged }
                 }
                 // [v25.589] 轉組織 v0b：交出去時已逾期的帳：照 id 取聯集（一筆寫下去就不再改，兩邊一樣）
                 if let oh = payload.life.orgHandoffs {
