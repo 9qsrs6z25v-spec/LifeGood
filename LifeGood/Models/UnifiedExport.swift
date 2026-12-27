@@ -973,6 +973,13 @@ enum UnifiedImporter {
                     for name in old.photoFileNames { Expense.deletePhoto(name) }
                 }
             }
+            // [v25.703] 收入的照片（存在收入關聯那一包，下面整包換掉）：新資料裡沒有的照片檔一起刪，不留孤兒（同上面支出的照片）
+            if scope.carriesFinance, let incomingLinks = payload.life.incomeLinks {
+                let keep: Set<String> = Set(incomingLinks.flatMap { $0.photoFileNames })
+                for l in life.incomeLinks {
+                    for name in l.photoFileNames where !keep.contains(name) { Expense.deletePhoto(name) }
+                }
+            }
             // RealEstate 內嵌的電梯保養/水電繳費/裝潢照片/文件檔案未隨 replace 匯入被清掉的話，
             // 舊檔案會永久留在磁碟上並被 CloudKitManager.uploadAllLocalPhotos() 當成「未上傳的本機照片」
             // 反覆重傳，對齊上面 Expense 的清理方式，只清掉被 replace 淘汰、不在新資料中的 RealEstate。

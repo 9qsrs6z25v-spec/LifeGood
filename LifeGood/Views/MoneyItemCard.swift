@@ -799,6 +799,8 @@ struct MoneyItemContext {
     private let tripTitles: [UUID: String]
     private let stops: [UUID: TripStop]
     private let rates: [String: Double]
+    /// [v25.703] 收入連到的房子、車子、照片張數（收入列的小膠囊；IncomeLinks.swift）
+    private let linkChipMap: [UUID: [MoneyItemChip]]
 
     init(lifeStore: LifeStore, store: ExpenseStore) {
         var titles: [UUID: String] = [:]
@@ -825,7 +827,34 @@ struct MoneyItemContext {
             r[rate.code] = rate.rate
         }
         rates = r
+        // [v25.703] 收入連到哪一間房子、哪一台車（名字照理財那邊現在的；找不到＝那一間／那一台刪掉了，不畫）、幾張照片
+        var linkChips: [UUID: [MoneyItemChip]] = [:]
+        if !lifeStore.incomeLinks.isEmpty {
+            let finance = AppStores.finance
+            var houses: [UUID: String] = [:]
+            for re in finance.realEstates { houses[re.id] = re.name }
+            var cars: [UUID: String] = [:]
+            for v in finance.vehicles { cars[v.id] = v.name }
+            for l in lifeStore.incomeLinks where !l.isEmpty {
+                var chips: [MoneyItemChip] = []
+                if let rid = l.realEstateId, let n = houses[rid] {
+                    let t = n.trimmingCharacters(in: .whitespacesAndNewlines)
+                    chips.append(MoneyItemChip(icon: "house.fill", text: MoneyBoardText.short(t.isEmpty ? "房子" : t, max: 6)))
+                } else if let vid = l.vehicleId, let n = cars[vid] {
+                    let t = n.trimmingCharacters(in: .whitespacesAndNewlines)
+                    chips.append(MoneyItemChip(icon: "car.fill", text: MoneyBoardText.short(t.isEmpty ? "車子" : t, max: 6)))
+                }
+                if !l.photoFileNames.isEmpty {
+                    chips.append(MoneyItemChip(icon: "photo", text: "\(l.photoFileNames.count) 張"))
+                }
+                if !chips.isEmpty { linkChips[l.id] = chips }
+            }
+        }
+        linkChipMap = linkChips
     }
+
+    /// [v25.703] 這筆收入連到的房子／車子、照片張數的膠囊（沒有＝空）
+    func incomeLinkChips(_ incomeId: UUID) -> [MoneyItemChip] { linkChipMap[incomeId] ?? [] }
 
     func tripTitle(_ id: UUID?) -> String? { id.flatMap { tripTitles[$0] } }
     func stop(_ id: UUID?) -> TripStop? { id.flatMap { stops[$0] } }
@@ -1077,6 +1106,7 @@ extension MoneyItem {
         if i.linkedStockId != nil {
             chips.append(MoneyItemChip(icon: "chart.line.uptrend.xyaxis", text: "連結股票"))
         }
+        chips.append(contentsOf: ctx.incomeLinkChips(i.id))   // [v25.703] 連到的房子／車子、照片張數
         let memo = i.note.moneyTrimmed
         return MoneyItem(
             id: i.id, theme: MoneyArtTheme.of(i.category), seed: seed,

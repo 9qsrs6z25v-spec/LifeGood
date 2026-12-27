@@ -162,7 +162,10 @@ enum StockSoldFix {
         if let eid = expenseId, let exp = expense.expenses.first(where: { $0.id == eid }) {
             expense.delete(exp)
         }
-        if let iid = incomeId { expense.incomes.removeAll { $0.id == iid } }
+        if let iid = incomeId {
+            AppStores.life.forgetIncome(iid)   // [v25.703] 那筆收入的照片、關聯一起清
+            expense.incomes.removeAll { $0.id == iid }
+        }
     }
 
     // MARK: 編輯股票存檔（AddStockView.save）

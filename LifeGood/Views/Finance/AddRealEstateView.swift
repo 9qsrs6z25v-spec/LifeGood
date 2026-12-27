@@ -1718,14 +1718,14 @@ struct AddRealEstateView: View {
                 saleExpId = nil
             } else {
                 saleExpId = syncSaleExpense(reId: reId, name: trimmedName, loss: abs(pl), date: soldDate, existingId: saleExpId)
-                if let iid = saleIncId { expenseStore.incomes.removeAll { $0.id == iid }; saleIncId = nil }
+                if let iid = saleIncId { lifeStore.forgetIncome(iid); expenseStore.incomes.removeAll { $0.id == iid }; saleIncId = nil }   // [v25.703] 照片、關聯一起清
             }
         } else {
             if let eid = saleExpId, let exp = expenseStore.expenses.first(where: { $0.id == eid }) {
                 expenseStore.delete(exp)
             }
             saleExpId = nil
-            if let iid = saleIncId { expenseStore.incomes.removeAll { $0.id == iid }; saleIncId = nil }
+            if let iid = saleIncId { lifeStore.forgetIncome(iid); expenseStore.incomes.removeAll { $0.id == iid }; saleIncId = nil }   // [v25.703] 照片、關聯一起清
         }
 
         // 建物類型改為非透天厝、或關閉「有電梯」開關時，電梯保養記錄會整批不再寫入，

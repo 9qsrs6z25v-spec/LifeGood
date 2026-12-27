@@ -478,6 +478,7 @@ struct StockView: View {
             expenseStore.delete(exp)
         }
         if let incId = item.linkedIncomeId {
+            lifeStore.forgetIncome(incId)   // [v25.703] 那筆收入的照片、關聯一起清
             expenseStore.incomes.removeAll { $0.id == incId }
         }
         // 每筆現金股利各自透過 linkedIncomeId 連結一筆 Income（見 syncCashDividendIncome），
@@ -485,6 +486,7 @@ struct StockView: View {
         // 不到任何股票、卻仍計入收入總額的孤兒「XX 配息」紀錄。
         let dividendIncomeIds = Set(item.dividends.compactMap { $0.linkedIncomeId })
         if !dividendIncomeIds.isEmpty {
+            for iid in dividendIncomeIds { lifeStore.forgetIncome(iid) }   // [v25.703] 配息收入的照片、關聯一起清
             // [v25.669] 你按的刪除：記帳剛好只剩這檔的配息、刪完變 0 筆也照存（整份變空的檢查不擋）
             expenseStore.allowingEmptySave { expenseStore.incomes.removeAll { dividendIncomeIds.contains($0.id) } }
         }

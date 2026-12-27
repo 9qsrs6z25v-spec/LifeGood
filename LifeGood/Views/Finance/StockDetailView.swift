@@ -1623,6 +1623,7 @@ struct StockDividendEditor: View {
 
     private func removeCashDividendIncome(incomeId: UUID) {
         if let inc = expenseStore.incomes.first(where: { $0.id == incomeId }) {
+            AppStores.life.forgetIncome(incomeId)   // [v25.703] 那筆收入的照片、關聯一起清（這張表單不觀察 LifeStore，直接拿那一份）
             expenseStore.deleteIncome(inc)
         }
     }

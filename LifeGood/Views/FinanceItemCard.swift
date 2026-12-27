@@ -136,7 +136,7 @@ struct FinanceItemCard: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 16) {
                         Menu {
-                            let photoCount = expense?.photoFileNames.count ?? 0
+                            let photoCount = sharedPhotoNames.count   // [v25.703] 收入的照片也算
                             // [v25.634] 有同行成員／社交對象先問要不要拿掉名字（askShare）
                             Button { askShare(.image) } label: {
                                 Label(photoCount > 0 ? "匯出圖片（含帳單照片 \(photoCount) 張）" : "匯出圖片",
@@ -171,6 +171,7 @@ struct FinanceItemCard: View {
                     // [v25.634] 分帳區放在 cardBody 外面：匯出圖、分享文字永遠不會有分帳
                     splitSection
                     if let e = expense { photoSection(e) }
+                    if let inc = income { incomePhotoSection(inc) }   // [v25.703] 收入的照片（存在 LifeStore.incomeLinks）
                 }
                 .padding()
             }
@@ -305,6 +306,11 @@ struct FinanceItemCard: View {
                         "至 \(Self.dateFmt.string(from: $0))" + (inc.endReason.map { "（\($0.rawValue)）" } ?? "")
                     } ?? "持續計入")
                 }
+                // [v25.703] 連到的房子、車子
+                if let linked = incomeLinkLabel(inc) {
+                    Divider().padding(.leading, 14)
+                    field("關聯", linked)
+                }
             }
             if let e = expense {
                 Divider().padding(.leading, 14)
@@ -370,6 +376,48 @@ struct FinanceItemCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
+    // MARK: [v25.703] 收入的照片、關聯（IncomeLinks.swift）
+
+    /// 分享、匯出用的照片：支出＝帳單照片；收入＝收入連的照片
+    private var sharedPhotoNames: [String] {
+        if let e = expense { return e.photoFileNames }
+        if let inc = income { return lifeStore.incomeLink(inc.id)?.photoFileNames ?? [] }
+        return []
+    }
+
+    /// 「房子・○○」「車子・○○」；沒連、或那一間／那一台刪掉了＝nil
+    private func incomeLinkLabel(_ inc: Income) -> String? {
+        guard let link = lifeStore.incomeLink(inc.id) else { return nil }
+        if let rid = link.realEstateId, let re = financeStore.realEstates.first(where: { $0.id == rid }) {
+            return "房子・" + AddIncomeView.houseLabel(re)
+        }
+        if let vid = link.vehicleId, let v = financeStore.vehicles.first(where: { $0.id == vid }) {
+            return "車子・" + AddIncomeView.vehicleLabel(v)
+        }
+        return nil
+    }
+
+    /// 收入的照片：可拍照、從相簿加，直接寫回（關聯照舊）
+    private func incomePhotoSection(_ inc: Income) -> some View {
+        let id = inc.id
+        return MultiPhotoGallery(
+            fileNames: Binding(
+                get: { lifeStore.incomeLink(id)?.photoFileNames ?? [] },
+                set: { newNames in
+                    lifeStore.setIncomeLink(id, target: IncomeLinkTarget.of(lifeStore.incomeLink(id)), photos: newNames)
+                }
+            ),
+            urlFor: { Expense.photoURL(for: $0) },
+            onSaveImage: { Expense.savePhoto($0, expenseId: id) },
+            onDeleteFile: { Expense.deletePhoto($0) },
+            onSavePDF: { Expense.savePDF($0, expenseId: id) },
+            title: "照片"
+        )
+        .padding()
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
     private func field(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top) {
             Text(label).font(.subheadline).foregroundStyle(.secondary)
@@ -416,12 +464,10 @@ struct FinanceItemCard: View {
             try data.write(to: url)
             // 上傳過的帳單照片原檔一併附進分享（卡片圖 + 全部照片一次分享）
             var items: [Any] = [url]
-            if let e = expense {
-                for name in e.photoFileNames {
-                    let photoURL = Expense.photoURL(for: name)
-                    if FileManager.default.fileExists(atPath: photoURL.path) {
-                        items.append(photoURL)
-                    }
+            for name in sharedPhotoNames {   // [v25.703] 收入的照片也一起
+                let photoURL = Expense.photoURL(for: name)
+                if FileManager.default.fileExists(atPath: photoURL.path) {
+                    items.append(photoURL)
                 }
             }
             shareItem = FinanceCardSharePayload(items: items)
@@ -430,8 +476,8 @@ struct FinanceItemCard: View {
 
     /// 只分享上傳的帳單照片原檔（不含卡片圖）
     private func sharePhotosOnly() {
-        guard let e = expense else { return }
-        let urls: [Any] = e.photoFileNames
+        // [v25.703] 收入的照片也可以
+        let urls: [Any] = sharedPhotoNames
             .map { Expense.photoURL(for: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !urls.isEmpty else { return }

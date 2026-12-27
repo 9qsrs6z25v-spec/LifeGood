@@ -90,8 +90,9 @@ struct AddIncomeView: View {
     @State private var loadedPhotoNames: [String] = []
     /// 新增時先給好 id：照片檔名用它，存檔的收入也用它（照片才對得上這一筆）
     @State private var newIncomeId = UUID()
-    /// 關聯、照片只帶一次（拍照的全螢幕相機收起來會再跑一次 onAppear，不能把剛拍的洗掉）
-    @State private var linkLoaded = false
+    /// 打開時帶資料只做一次：拍照、掃描的全螢幕畫面收起來會再跑一次 onAppear，不能把剛改的金額、剛拍的照片洗掉
+    ///（同 AddExpenseView v25.660；審查 12/27）
+    @State private var didFirstAppear = false
 
     private var isEditing: Bool { editing != nil }
     private var isSalary: Bool { category == .salary }
@@ -473,8 +474,11 @@ struct AddIncomeView: View {
                 }
             }
             .onAppear {
+                // [v25.703] 只做一次（見 didFirstAppear）
+                guard !didFirstAppear else { return }
+                didFirstAppear = true
                 loadEditing()
-                loadLink()   // [v25.703]
+                loadLink()
                 withAnimation(.spring(response: 0.55, dampingFraction: 0.78).delay(0.05)) {
                     cardAppeared = true
                 }
@@ -784,7 +788,7 @@ struct AddIncomeView: View {
         // [v25.564] 金額歷史也寫進財富帳本（另一個同步鍵：還沒更新的 iPad 存記帳不會把它洗掉；WealthFacts 以帳本為準）
         lifeStore.setIncomeAmountHistory(income.id, income.amountHistory)
         // [v25.703] 關聯房子或車子、照片（另一個同步鍵）；表單裡移除的「打開時就有」的照片存好了才刪
-        lifeStore.setIncomeLink(income.id, target: validTarget(linkTarget), photos: photoFileNames)
+        lifeStore.setIncomeLink(income.id, target: validTarget(linkTarget), photos: photosToSave(income.id))
         for name in loadedPhotoNames where !photoFileNames.contains(name) {
             Expense.deletePhoto(name)
         }
@@ -807,18 +811,21 @@ struct AddIncomeView: View {
     }
 
     private var linkPicker: some View {
-        Picker("房子或車子", selection: $linkTarget) {
+        // 持有中的在前、賣掉的在後（各自照原本的順序）
+        let houses: [RealEstate] = financeStore.realEstates.filter { !$0.isSold } + financeStore.realEstates.filter { $0.isSold }
+        let cars: [Vehicle] = financeStore.vehicles.filter { $0.soldDate == nil } + financeStore.vehicles.filter { $0.soldDate != nil }
+        return Picker("房子或車子", selection: $linkTarget) {
             Text("不關聯").tag(IncomeLinkTarget.none)
-            if !financeStore.realEstates.isEmpty {
+            if !houses.isEmpty {
                 Section("房子") {
-                    ForEach(financeStore.realEstates) { re in
+                    ForEach(houses) { re in
                         Text(Self.houseLabel(re)).tag(IncomeLinkTarget.realEstate(re.id))
                     }
                 }
             }
-            if !financeStore.vehicles.isEmpty {
+            if !cars.isEmpty {
                 Section("車子") {
-                    ForEach(financeStore.vehicles) { v in
+                    ForEach(cars) { v in
                         Text(Self.vehicleLabel(v)).tag(IncomeLinkTarget.vehicle(v.id))
                     }
                 }
@@ -828,7 +835,19 @@ struct AddIncomeView: View {
 
     static func houseLabel(_ re: RealEstate) -> String {
         let n = re.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (n.isEmpty ? "未命名房屋" : n) + (re.isSold ? "（已賣出）" : "")
+        return (n.isEmpty ? "未命名房屋" : n) + (re.isSold ? "（已售出）" : "")
+    }
+
+    /// 要存的照片：表單打開以後別處（另一台同步過來）沒改過這一筆＝照表單的；改過＝存著的那份拿掉表單裡移除的、加上這次新拍的
+    ///（不然存檔會把另一台剛加的照片蓋掉；審查 12/27）
+    private func photosToSave(_ incomeId: UUID) -> [String] {
+        let stored: [String] = lifeStore.incomeLink(incomeId)?.photoFileNames ?? []
+        if stored == loadedPhotoNames { return photoFileNames }
+        let removed: Set<String> = Set(loadedPhotoNames).subtracting(photoFileNames)
+        let added: [String] = photoFileNames.filter { !loadedPhotoNames.contains($0) }
+        var out: [String] = stored.filter { !removed.contains($0) }
+        for n in added where !out.contains(n) { out.append(n) }
+        return out
     }
 
     static func vehicleLabel(_ v: Vehicle) -> String {
@@ -867,8 +886,6 @@ struct AddIncomeView: View {
 
     /// 帶關聯、照片（只一次）：編輯＝存著的那一筆；新增＝從房子、車子卡片頁帶過來的（分類先選投資，房子先選每月、車子先選單次）
     private func loadLink() {
-        guard !linkLoaded else { return }
-        linkLoaded = true
         if let e = editing {
             let link = lifeStore.incomeLink(e.id)
             linkTarget = validTarget(IncomeLinkTarget.of(link))
@@ -879,7 +896,8 @@ struct AddIncomeView: View {
         if let r = presetRealEstateId {
             linkTarget = validTarget(.realEstate(r))
             category = .investment
-            period = .monthly
+            // 賣掉的房子多半是一次的（押金退回、尾款）；還在的先選每月（房租）
+            period = (financeStore.realEstates.first(where: { $0.id == r })?.isSold ?? false) ? .once : .monthly
         } else if let v = presetVehicleId {
             linkTarget = validTarget(.vehicle(v))
             category = .investment

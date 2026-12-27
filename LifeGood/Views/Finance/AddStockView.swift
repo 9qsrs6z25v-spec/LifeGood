@@ -1143,14 +1143,14 @@ struct AddStockView: View {
                 expId = nil
             } else {
                 expId = syncSoldExpense(stockId: stockId, name: trimmedName, loss: abs(pl), date: soldDate, note: trimmedNote, existingId: expId)
-                if let iid = incId { expenseStore.incomes.removeAll { $0.id == iid }; incId = nil }
+                if let iid = incId { lifeStore.forgetIncome(iid); expenseStore.incomes.removeAll { $0.id == iid }; incId = nil }   // [v25.703] 照片、關聯一起清
             }
         } else {
             if let eid = expId, let exp = expenseStore.expenses.first(where: { $0.id == eid }) {
                 expenseStore.delete(exp)
             }
             expId = nil
-            if let iid = incId { expenseStore.incomes.removeAll { $0.id == iid }; incId = nil }
+            if let iid = incId { lifeStore.forgetIncome(iid); expenseStore.incomes.removeAll { $0.id == iid }; incId = nil }   // [v25.703] 照片、關聯一起清
         }
 
         let formItem = Stock(

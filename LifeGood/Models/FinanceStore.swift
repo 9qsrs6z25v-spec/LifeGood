@@ -435,6 +435,7 @@ enum RealEstateDeletion {
         expenseStore.allowingEmptySave {
             expenseStore.expenses = expenses
             if let incomeId = estate.saleLinkedIncomeId {
+                lifeStore.forgetIncome(incomeId)   // [v25.703] 那筆收入的照片、關聯一起清
                 expenseStore.incomes.removeAll { $0.id == incomeId }
             }
         }

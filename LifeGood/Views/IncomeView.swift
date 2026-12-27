@@ -497,6 +497,10 @@ struct IncomeView: View {
             linkedBankCurrency: income.linkedBankCurrency
         )
         store.add(copy)
+        // [v25.703] 連到的房子／車子跟著複製（照片不複製：檔案是原本那一筆的）
+        if let link = lifeStore.incomeLink(income.id) {
+            lifeStore.setIncomeLink(copy.id, target: IncomeLinkTarget.of(link), photos: [])
+        }
         // 一次性收入 + 有連結銀行 → 補一筆入帳，週期性收入靠展開不需單筆
         if copy.period == .once,
            let bankId = copy.linkedBankMilestoneId,
