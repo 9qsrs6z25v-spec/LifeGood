@@ -126,6 +126,7 @@
 		A01B00000100001B /* Income.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001B /* Income.swift */; };
 		A01B00000100001C /* IncomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001C /* IncomeView.swift */; };
 		A01B00000100001D /* AddIncomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100001D /* AddIncomeView.swift */; };
+		A01B000001001708 /* IncomeLinkViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001708 /* IncomeLinkViews.swift */; };
 		A01B00000100000E /* AppMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100000E /* AppMode.swift */; };
 		A01B00000100000F /* FinanceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100000F /* FinanceModels.swift */; };
 		A01B000001000010 /* FinanceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000010 /* FinanceStore.swift */; };
@@ -143,6 +144,7 @@
 		A01B000001001580 /* WealthPageData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001580 /* WealthPageData.swift */; };
 		A01B000001001581 /* WealthCardData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001581 /* WealthCardData.swift */; };
 		A01B000001001705 /* CardRewards.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001705 /* CardRewards.swift */; };
+		A01B000001001707 /* IncomeLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001707 /* IncomeLinks.swift */; };
 		A01B000001001587 /* WealthReminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001587 /* WealthReminders.swift */; };
 		A01B000001001589 /* WealthPolicyFacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001589 /* WealthPolicyFacts.swift */; };
 		A01B000001001591 /* WealthVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001591 /* WealthVault.swift */; };
@@ -641,6 +643,7 @@
 		A01A00000100001B /* Income.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Income.swift; sourceTree = "<group>"; };
 		A01A00000100001C /* IncomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncomeView.swift; sourceTree = "<group>"; };
 		A01A00000100001D /* AddIncomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddIncomeView.swift; sourceTree = "<group>"; };
+		A01A000001001708 /* IncomeLinkViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncomeLinkViews.swift; sourceTree = "<group>"; };
 		A01A00000100000E /* AppMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMode.swift; sourceTree = "<group>"; };
 		A01A00000100000F /* FinanceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinanceModels.swift; sourceTree = "<group>"; };
 		A01A000001000010 /* FinanceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinanceStore.swift; sourceTree = "<group>"; };
@@ -658,6 +661,7 @@
 		A01A000001001580 /* WealthPageData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WealthPageData.swift; sourceTree = "<group>"; };
 		A01A000001001581 /* WealthCardData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WealthCardData.swift; sourceTree = "<group>"; };
 		A01A000001001705 /* CardRewards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardRewards.swift; sourceTree = "<group>"; };
+		A01A000001001707 /* IncomeLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncomeLinks.swift; sourceTree = "<group>"; };
 		A01A000001001587 /* WealthReminders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WealthReminders.swift; sourceTree = "<group>"; };
 		A01A000001001589 /* WealthPolicyFacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WealthPolicyFacts.swift; sourceTree = "<group>"; };
 		A01A000001001591 /* WealthVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WealthVault.swift; sourceTree = "<group>"; };
@@ -1228,6 +1232,7 @@
 				A01A000001001580 /* WealthPageData.swift */,
 				A01A000001001581 /* WealthCardData.swift */,
 				A01A000001001705 /* CardRewards.swift */,
+				A01A000001001707 /* IncomeLinks.swift */,
 				A01A000001001587 /* WealthReminders.swift */,
 				A01A000001001589 /* WealthPolicyFacts.swift */,
 				A01A000001001591 /* WealthVault.swift */,
@@ -1352,6 +1357,7 @@
 				A01A000001000009 /* ChartView.swift */,
 				A01A00000100001C /* IncomeView.swift */,
 				A01A00000100001D /* AddIncomeView.swift */,
+				A01A000001001708 /* IncomeLinkViews.swift */,
 				A01A00000100000D /* SettingsView.swift */,
 				A01A000001001697 /* FloatingAddMenu.swift */,
 				A01A000001001699 /* InvoiceScan.swift */,
@@ -1967,6 +1973,7 @@
 				A01B000001001580 /* WealthPageData.swift in Sources */,
 				A01B000001001581 /* WealthCardData.swift in Sources */,
 				A01B000001001705 /* CardRewards.swift in Sources */,
+				A01B000001001707 /* IncomeLinks.swift in Sources */,
 				A01B000001001587 /* WealthReminders.swift in Sources */,
 				A01B000001001589 /* WealthPolicyFacts.swift in Sources */,
 				A01B000001001591 /* WealthVault.swift in Sources */,
@@ -2037,6 +2044,7 @@
 				A01B00000100001B /* Income.swift in Sources */,
 				A01B00000100001C /* IncomeView.swift in Sources */,
 				A01B00000100001D /* AddIncomeView.swift in Sources */,
+				A01B000001001708 /* IncomeLinkViews.swift in Sources */,
 				A01B000001000020 /* LifeModels.swift in Sources */,
 				A01B000001000201 /* HealthModels.swift in Sources */,
 				A01B000001000021 /* LifeStore.swift in Sources */,
@@ -2603,7 +2611,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1455;
+				CURRENT_PROJECT_VERSION = 1456;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -2624,7 +2632,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.702;
+				MARKETING_VERSION = 25.703;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -2668,7 +2676,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1455;
+				CURRENT_PROJECT_VERSION = 1456;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -2683,7 +2691,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.702;
+				MARKETING_VERSION = 25.703;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;

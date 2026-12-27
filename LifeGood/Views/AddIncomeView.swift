@@ -56,6 +56,9 @@ struct AddIncomeView: View {
     @Environment(\.dismiss) private var dismiss
 
     var editing: Income?
+    /// [v25.703] 從房子、車子卡片頁〔＋ 記一筆收入〕打開：先帶好連到這一間／這一台（新增才用；分類先選投資）
+    var presetRealEstateId: UUID? = nil
+    var presetVehicleId: UUID? = nil
 
     @State private var title = ""
     @State private var amountText = ""
@@ -80,6 +83,15 @@ struct AddIncomeView: View {
     @State private var amountChangeAll: Bool?
     /// [v25.563] 正在問「從這個月起／全部都改」（AmountFromDialog，定義在 AddExpenseView.swift）
     @State private var amountAsk: AmountFromAsk?
+    /// [v25.703] 關聯房子或車子、照片（存在 LifeStore.incomeLinks，Income 一個欄位都沒加；IncomeLinks.swift）
+    @State private var linkTarget: IncomeLinkTarget = .none
+    @State private var photoFileNames: [String] = []
+    /// 打開時就有的照片：表單裡移除只拿掉、不刪檔（按取消時那筆還指著它）；存好了才刪
+    @State private var loadedPhotoNames: [String] = []
+    /// 新增時先給好 id：照片檔名用它，存檔的收入也用它（照片才對得上這一筆）
+    @State private var newIncomeId = UUID()
+    /// 關聯、照片只帶一次（拍照的全螢幕相機收起來會再跑一次 onAppear，不能把剛拍的洗掉）
+    @State private var linkLoaded = false
 
     private var isEditing: Bool { editing != nil }
     private var isSalary: Bool { category == .salary }
@@ -410,6 +422,26 @@ struct AddIncomeView: View {
                     .textCase(.none)
                 }
 
+                // [v25.703] ⑥-1 關聯房子或車子（有房子或車子才出現）
+                if !financeStore.realEstates.isEmpty || !financeStore.vehicles.isEmpty {
+                    Section {
+                        linkPicker
+                    } header: {
+                        formHeader("關聯房子或車子")
+                    } footer: {
+                        Text("例如房租、押金、賣房、賣車、出租車位；這筆會出現在那間房子或那台車的卡片頁。")
+                    }
+                }
+
+                // [v25.703] ⑥-2 照片（收據、合約、匯款單）
+                Section {
+                    photoGallery
+                } header: {
+                    formHeader("照片")
+                } footer: {
+                    Text("收據、合約、匯款單都可以拍起來放這裡。")
+                }
+
                 // ⑦ 錯誤橫幅
                 if showError {
                     Section {
@@ -425,7 +457,7 @@ struct AddIncomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { dismiss() }
+                    Button("取消") { cancel() }   // [v25.703] 這次新拍、還沒存的照片先刪
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 6) {
@@ -442,10 +474,13 @@ struct AddIncomeView: View {
             }
             .onAppear {
                 loadEditing()
+                loadLink()   // [v25.703]
                 withAnimation(.spring(response: 0.55, dampingFraction: 0.78).delay(0.05)) {
                     cardAppeared = true
                 }
             }
+            // [v25.703] 加了照片還沒存：往下滑不能直接關掉（要按〔取消〕才會把剛拍的刪掉，不留孤兒檔）
+            .interactiveDismissDisabled(photoFileNames != loadedPhotoNames)
             // [v25.563] 改月薪金額時問「從這個月起／全部都改」（D9）；選了才真的存
             .modifier(AmountFromDialog(ask: $amountAsk, onPick: pickAmountFrom))
         }
@@ -728,7 +763,7 @@ struct AddIncomeView: View {
         isSaving = true
 
         let income = Income(
-            id: editing?.id ?? UUID(),
+            id: editing?.id ?? newIncomeId,   // [v25.703] 新增用先給好的 id（照片檔名對得上）
             title: finalTitle,
             amount: amount,
             date: date,
@@ -748,6 +783,116 @@ struct AddIncomeView: View {
         syncBankDeposit(for: income, previous: editing)
         // [v25.564] 金額歷史也寫進財富帳本（另一個同步鍵：還沒更新的 iPad 存記帳不會把它洗掉；WealthFacts 以帳本為準）
         lifeStore.setIncomeAmountHistory(income.id, income.amountHistory)
+        // [v25.703] 關聯房子或車子、照片（另一個同步鍵）；表單裡移除的「打開時就有」的照片存好了才刪
+        lifeStore.setIncomeLink(income.id, target: validTarget(linkTarget), photos: photoFileNames)
+        for name in loadedPhotoNames where !photoFileNames.contains(name) {
+            Expense.deletePhoto(name)
+        }
+        dismiss()
+    }
+
+    // MARK: - [v25.703] 關聯房子或車子、照片
+
+    /// 統一的小標（同這張表單其他區的色條＋字）
+    private func formHeader(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            Capsule()
+                .fill(LinearGradient(colors: [currentAccent, currentAccent.opacity(0.55)], startPoint: .top, endPoint: .bottom))
+                .frame(width: 4, height: 16)
+            Text(text)
+                .font(.subheadline.weight(.semibold))
+            Spacer()
+        }
+        .textCase(.none)
+    }
+
+    private var linkPicker: some View {
+        Picker("房子或車子", selection: $linkTarget) {
+            Text("不關聯").tag(IncomeLinkTarget.none)
+            if !financeStore.realEstates.isEmpty {
+                Section("房子") {
+                    ForEach(financeStore.realEstates) { re in
+                        Text(Self.houseLabel(re)).tag(IncomeLinkTarget.realEstate(re.id))
+                    }
+                }
+            }
+            if !financeStore.vehicles.isEmpty {
+                Section("車子") {
+                    ForEach(financeStore.vehicles) { v in
+                        Text(Self.vehicleLabel(v)).tag(IncomeLinkTarget.vehicle(v.id))
+                    }
+                }
+            }
+        }
+    }
+
+    static func houseLabel(_ re: RealEstate) -> String {
+        let n = re.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (n.isEmpty ? "未命名房屋" : n) + (re.isSold ? "（已賣出）" : "")
+    }
+
+    static func vehicleLabel(_ v: Vehicle) -> String {
+        let n = v.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (n.isEmpty ? "未命名車輛" : n) + (v.soldDate != nil ? "（已售出）" : "")
+    }
+
+    /// 選的那一間／那一台已經刪掉了（別台刪的）＝當作不關聯
+    private func validTarget(_ t: IncomeLinkTarget) -> IncomeLinkTarget {
+        switch t {
+        case .none: return .none
+        case .realEstate(let id): return financeStore.realEstates.contains(where: { $0.id == id }) ? t : .none
+        case .vehicle(let id): return financeStore.vehicles.contains(where: { $0.id == id }) ? t : .none
+        }
+    }
+
+    private var photoGallery: some View {
+        let incomeId = editing?.id ?? newIncomeId
+        let kept: Set<String> = Set(loadedPhotoNames)
+        return MultiPhotoGallery(
+            fileNames: $photoFileNames,
+            urlFor: { Expense.photoURL(for: $0) },
+            onSaveImage: { data in
+                Expense.savePhoto(data, expenseId: incomeId, photoId: UUID())
+            },
+            onDeleteFile: { name in
+                if !kept.contains(name) { Expense.deletePhoto(name) }
+            },
+            onSavePDF: { data in
+                Expense.savePDF(data, expenseId: incomeId)
+            },
+            title: "照片"
+        )
+        .padding(.vertical, 4)
+    }
+
+    /// 帶關聯、照片（只一次）：編輯＝存著的那一筆；新增＝從房子、車子卡片頁帶過來的（分類先選投資，房子先選每月、車子先選單次）
+    private func loadLink() {
+        guard !linkLoaded else { return }
+        linkLoaded = true
+        if let e = editing {
+            let link = lifeStore.incomeLink(e.id)
+            linkTarget = validTarget(IncomeLinkTarget.of(link))
+            photoFileNames = link?.photoFileNames ?? []
+            loadedPhotoNames = photoFileNames
+            return
+        }
+        if let r = presetRealEstateId {
+            linkTarget = validTarget(.realEstate(r))
+            category = .investment
+            period = .monthly
+        } else if let v = presetVehicleId {
+            linkTarget = validTarget(.vehicle(v))
+            category = .investment
+            period = .once
+        }
+    }
+
+    /// 〔取消〕：這次新拍、還沒存的照片刪掉（打開時就有的不動），再關
+    private func cancel() {
+        let kept: Set<String> = Set(loadedPhotoNames)
+        for name in photoFileNames where !kept.contains(name) {
+            Expense.deletePhoto(name)
+        }
         dismiss()
     }
 

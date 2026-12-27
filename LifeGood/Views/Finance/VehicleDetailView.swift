@@ -280,6 +280,8 @@ struct VehicleDetailView: View {
             .id(VehicleAnchor.energy)
         VehicleLedgerSection(data: card, filter: $ledgerFilter, actions: actions)
             .id(VehicleAnchor.ledger)
+        // [v25.703] 連到這台車的收入（賣車、出租車位、保險理賠…；IncomeLinkViews.swift）
+        LinkedIncomeSection(target: .vehicle(vehicleId))
         VehicleInfoSection(data: card, actions: actions)
             .id(VehicleAnchor.info)
         resaleEntry

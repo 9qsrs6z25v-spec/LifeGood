@@ -241,6 +241,8 @@ struct RealEstateDetailView: View {
             .id(HouseAnchor.rental)
         HouseLedgerSection(data: card, filter: $ledgerFilter, actions: actions)
             .id(HouseAnchor.ledger)
+        // [v25.703] 連到這間房的收入（房租、押金、賣房…；IncomeLinkViews.swift）
+        LinkedIncomeSection(target: .realEstate(estateId))
     }
 
     /// [v25.567] 這間房的貸款固定支出（房貸「從哪扣」那一段）：記帳連到這間房、或房子的貸款項目連著的；還在扣的、有週期的

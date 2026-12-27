@@ -153,6 +153,8 @@ struct UnifiedExport: Codable {
         var wealthTransfers: WealthTransferBook?
         /// [v25.702] 信用卡的哩程／紅利換算（CardRewardRule）。舊備份沒有，所以是 Optional；跟財富帳本一起走
         var cardRewards: [CardRewardRule]?
+        /// [v25.703] 收入關聯房子、車子＋照片（IncomeLink）。舊備份沒有，所以是 Optional；跟財富帳本一起走（照片檔走完整備份的附件）
+        var incomeLinks: [IncomeLink]?
         /// [v25.589] 轉組織 v0b：交出去時已逾期的帳（OrgHandoffBook）。舊備份沒有，所以是 Optional；跟部屬一起走（完整備份、「職涯」）
         var orgHandoffs: OrgHandoffBook?
         /// [v25.590] 轉組織 v1a-1：交接單（OrgMoveBook）。舊備份沒有，所以是 Optional；跟部屬一起走（完整備份、「職涯」）
@@ -254,6 +256,8 @@ struct UnifiedExport: Codable {
                 wealthTransfers: scope.carriesFinance ? life.wealthTransfers : nil,
                 // [v25.702] 信用卡的哩程／紅利換算跟財富帳本一起走
                 cardRewards: scope.carriesFinance ? life.cardRewards : nil,
+                // [v25.703] 收入關聯房子、車子＋照片跟財富帳本一起走
+                incomeLinks: scope.carriesFinance ? life.incomeLinks : nil,
                 // [v25.589] 轉組織 v0b：交出去時已逾期的帳跟部屬一起走（完整備份、「職涯」）
                 orgHandoffs: scope.carriesCareer ? life.orgHandoffs : nil,
                 // [v25.590] 轉組織 v1a-1：交接單跟部屬一起走（完整備份、「職涯」）
@@ -1125,6 +1129,10 @@ enum UnifiedImporter {
                 if scope.carriesFinance, let cr = payload.life.cardRewards {
                     life.cardRewards = cr
                 }
+                // [v25.703] 收入關聯房子、車子＋照片：舊備份沒有（nil）就不動本機的
+                if scope.carriesFinance, let il = payload.life.incomeLinks {
+                    life.incomeLinks = il
+                }
                 // [v25.589] 轉組織 v0b：交出去時已逾期的帳：舊備份沒有（nil）就不動本機的
                 if scope.carriesCareer, let oh = payload.life.orgHandoffs {
                     life.orgHandoffs = oh
@@ -1376,6 +1384,11 @@ enum UnifiedImporter {
                 if let cr = payload.life.cardRewards {
                     let merged = CardRewardRule.merged(life.cardRewards, cr)
                     if merged != life.cardRewards { life.cardRewards = merged }
+                }
+                // [v25.703] 收入關聯房子、車子＋照片：照 id＋updatedAt 合併（同 iCloud）
+                if let il = payload.life.incomeLinks {
+                    let merged = IncomeLink.merged(life.incomeLinks, il)
+                    if merged != life.incomeLinks { life.incomeLinks = merged }
                 }
                 // [v25.589] 轉組織 v0b：交出去時已逾期的帳：照 id 取聯集（一筆寫下去就不再改，兩邊一樣）
                 if let oh = payload.life.orgHandoffs {

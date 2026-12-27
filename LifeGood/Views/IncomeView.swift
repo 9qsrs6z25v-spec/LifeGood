@@ -474,6 +474,8 @@ struct IncomeView: View {
                 ms.bankDeposits?.removeAll { $0.linkedExpenseId == income.id }
                 lifeStore.update(ms)
             }
+            // [v25.703] 關聯房子、車子和照片一起清（照片檔本機、iCloud 都刪；那一筆改成空的，另一台不會長回來）
+            lifeStore.forgetIncome(income.id)
         }
         store.deleteIncome(at: offsets, from: incomes)
     }
