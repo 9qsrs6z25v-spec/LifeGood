@@ -3055,7 +3055,12 @@ struct WealthRecordSheet: View {
         choices.first { $0.id == pickedAccount }
     }
 
-    private var codes: [String] { pickedChoice?.codes ?? ["NT$"] }
+    /// [v25.704] 帳戶只勾了外幣（日圓、港幣、黃金…）時一律多一個台幣放最後：存台幣進去也記得到（使用者 12/27）。
+    /// 預設照舊是帳戶的第一個幣別；記過一次台幣，帳戶的幣別就有台幣（WealthFacts.currencies 照存摺紀錄的幣別算），別的選單也跟著有
+    private var codes: [String] {
+        let list: [String] = pickedChoice?.codes ?? ["NT$"]
+        return list.contains(where: { FinanceRates.isNTD($0) }) ? list : list + ["NT$"]
+    }
 
     private var saveDisabled: Bool {
         guard pickedAccount != nil, let v = WealthFormText.number(amountText) else { return true }
@@ -3134,7 +3139,7 @@ struct WealthRecordSheet: View {
         if codes.count > 1 {
             Picker("幣別", selection: $pickedCode) {
                 ForEach(codes, id: \.self) { c in
-                    Text(c).tag(c)
+                    Text(WealthCardText.codeName(c)).tag(c)   // [v25.704] 台幣寫「台幣」（找得到）
                 }
             }
         } else {
