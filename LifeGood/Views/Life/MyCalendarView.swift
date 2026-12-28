@@ -115,6 +115,8 @@ struct MyCalendarView: View {
     @State private var showTeamOverview = false
     @State private var showBirthdaySheet = false
     @State private var showPerformanceSheet = false
+    /// [v25.705] 員工 One on One（右上〔部屬〕選單〔我的績效互評〕下面那一顆）
+    @State private var showOneOnOneSheet = false
     /// [v25.693] 交接那四張卡點標題、點交接提醒：打開那一張交接單（原本在部屬總覽）
     @State private var orgMoveSheet: OrgMoveSheetRequest?
 
@@ -284,6 +286,7 @@ struct MyCalendarView: View {
             .modifier(CalendarTeamSheets(showTeamOverview: $showTeamOverview,
                                          showBirthdaySheet: $showBirthdaySheet,
                                          showPerformanceSheet: $showPerformanceSheet,
+                                         showOneOnOneSheet: $showOneOnOneSheet,   // [v25.705]
                                          orgMoveSheet: $orgMoveSheet,
                                          openTask: { openPendingTeamTask() },
                                          openBirthdays: { openPendingBirthdays() },
@@ -349,6 +352,7 @@ struct MyCalendarView: View {
             showTeamOverview = false
             showBirthdaySheet = false
             showPerformanceSheet = false
+            showOneOnOneSheet = false   // [v25.705]
             orgMoveSheet = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { openPendingTimelineStop() }
             return
@@ -400,6 +404,10 @@ struct MyCalendarView: View {
             }
             Button { DispatchQueue.main.async { showPerformanceSheet = true } } label: {
                 Label("我的績效互評", systemImage: "trophy.fill")
+            }
+            // [v25.705] 員工 One on One：每年跟目前手下每位談的內容和結果（OneOnOneViews.swift）
+            Button { DispatchQueue.main.async { showOneOnOneSheet = true } } label: {
+                Label("員工 One on One", systemImage: "bubble.left.and.bubble.right.fill")
             }
         } label: {
             Image(systemName: birthdaySoon ? "birthday.cake.fill" : "person.3.sequence.fill")
@@ -471,12 +479,12 @@ struct MyCalendarView: View {
     private var otherCalendarSheetOpen: Bool {
         if addPersonalKind != nil || subAddKind != nil || previewCalendarItem != nil { return true }
         if searchSharePayload != nil || sessionEdit != nil || openTarget != nil || lateRequest != nil { return true }
-        return showTeamOverview || showBirthdaySheet || showPerformanceSheet || askExportPageSize
+        return showTeamOverview || showBirthdaySheet || showPerformanceSheet || showOneOnOneSheet || askExportPageSize
     }
 
     /// 部屬那幾張（部屬總覽、生日名單、我的績效互評、交接單）有沒有開著（點部屬會議提醒、靈動島時先收起來）
     private var teamSheetOpen: Bool {
-        showTeamOverview || showBirthdaySheet || showPerformanceSheet || orgMoveSheet != nil
+        showTeamOverview || showBirthdaySheet || showPerformanceSheet || showOneOnOneSheet || orgMoveSheet != nil
     }
 
     /// 顯示 Apple 行事曆狀態 banner：未授權／拒絕時顯示，已授權則隱藏
@@ -2137,6 +2145,7 @@ private struct CalendarTeamSheets: ViewModifier {
     @Binding var showTeamOverview: Bool
     @Binding var showBirthdaySheet: Bool
     @Binding var showPerformanceSheet: Bool
+    @Binding var showOneOnOneSheet: Bool   // [v25.705] 員工 One on One
     @Binding var orgMoveSheet: OrgMoveSheetRequest?
     let openTask: () -> Void
     let openBirthdays: () -> Void
@@ -2155,6 +2164,11 @@ private struct CalendarTeamSheets: ViewModifier {
             }
             .sheet(isPresented: $showPerformanceSheet) {
                 PerformanceBallotView(raterId: PerformanceBallot.selfRaterId)
+                    .appStores()
+            }
+            // [v25.705] 員工 One on One
+            .sheet(isPresented: $showOneOnOneSheet) {
+                OneOnOneView()
                     .appStores()
             }
             .sheet(item: $orgMoveSheet) { req in

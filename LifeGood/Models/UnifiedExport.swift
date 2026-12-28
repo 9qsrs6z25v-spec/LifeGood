@@ -168,6 +168,8 @@ struct UnifiedExport: Codable {
         var equipmentLogKinds: [EquipmentLogKind]?
         /// [v25.697] 機台警報的主旨（EquipmentAlarmSubject）。舊備份沒有，所以是 Optional；跟機台池一起走（完整備份、「職涯」）
         var equipmentAlarmSubjects: [EquipmentAlarmSubject]?
+        /// [v25.705] 員工 One on One（OneOnOneRecord）。舊備份沒有，所以是 Optional；跟部屬一起走（完整備份、「職涯」）
+        var oneOnOneTalks: [OneOnOneRecord]?
         /// [v25.599] 職能雷達 v1a-1：職能項目設定、評分（CompetencySetupBook、CompetencyRatingBook）。舊備份沒有，所以是 Optional；
         /// 跟部屬一起走（完整備份、「職涯」）
         var competencySetup: CompetencySetupBook?
@@ -271,6 +273,8 @@ struct UnifiedExport: Codable {
                 equipmentLogKinds: scope.carriesCareer ? life.equipmentLogKinds : nil,
                 // [v25.697] 機台警報的主旨跟機台池一起走（完整備份、「職涯」）
                 equipmentAlarmSubjects: scope.carriesCareer ? life.equipmentAlarmSubjects : nil,
+                // [v25.705] 員工 One on One 跟部屬一起走（完整備份、「職涯」）
+                oneOnOneTalks: scope.carriesCareer ? life.oneOnOneTalks : nil,
                 // [v25.599] 職能雷達 v1a-1：職能項目設定、評分跟部屬一起走（完整備份、「職涯」）
                 competencySetup: scope.carriesCareer ? life.competencySetup : nil,
                 competencyRatings: scope.carriesCareer ? life.competencyRatings : nil
@@ -1110,6 +1114,7 @@ enum UnifiedImporter {
                     if let el = payload.life.equipmentLogs { life.equipmentLogs = el }       // [v25.691] 同上
                     if let ek = payload.life.equipmentLogKinds { life.equipmentLogKinds = ek }   // [v25.691] 同上
                     if let ea = payload.life.equipmentAlarmSubjects { life.equipmentAlarmSubjects = ea }   // [v25.697] 同上
+                    if let oo = payload.life.oneOnOneTalks { life.oneOnOneTalks = oo }   // [v25.705] 同上
                     // 舊格式備份的機台在各部屬身上——覆蓋匯入後立刻搬進機台池
                     life.migrateLegacyEquipmentsToPool()
                 }
@@ -1439,6 +1444,11 @@ enum UnifiedImporter {
                 if let ea = payload.life.equipmentAlarmSubjects {
                     let merged = EquipmentAlarmSubject.merged(life.equipmentAlarmSubjects, ea)
                     if merged != life.equipmentAlarmSubjects { life.equipmentAlarmSubjects = merged }
+                }
+                // [v25.705] 員工 One on One：照 id＋updatedAt 合併（同 iCloud；刪掉的墓碑比舊的那份新就贏）
+                if let oo = payload.life.oneOnOneTalks {
+                    let merged = OneOnOneRecord.merged(life.oneOnOneTalks, oo)
+                    if merged != life.oneOnOneTalks { life.oneOnOneTalks = merged }
                 }
                 // 舊格式備份的機台上面 appendNewByID 進了部屬的 equipments——搬進機台池
                 life.migrateLegacyEquipmentsToPool()

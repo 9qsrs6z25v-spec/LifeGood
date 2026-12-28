@@ -547,6 +547,7 @@ struct SubordinateDetailView: View {
     @State private var showPromotion = false   // 升職表單
     @State private var showBirthdayReminder = false   // 生日提醒設定（看板鈴鐺）
     @State private var showPerformance = false   // [v25.348] 績效互評票
+    @State private var showOneOnOne = false   // [v25.705] 這位同仁每一年的 One on One
     /// [v25.389] 逾期才打勾時跳出來問「要不要算壓線準時」的請求（見 LateCompletionGate）
     @State private var lateRequest: LateCompletionRequest?
 
@@ -810,6 +811,11 @@ struct SubordinateDetailView: View {
             }
             .sheet(isPresented: $showPerformance) {
                 PerformanceBallotView(raterId: subordinateId)
+                    .appStores()
+            }
+            // [v25.705] 這位同仁每一年的 One on One（OneOnOneViews.swift）
+            .sheet(isPresented: $showOneOnOne) {
+                OneOnOnePersonSheet(subordinateId: subordinateId)
                     .appStores()
             }
             .premiumLockAlert(isPresented: $showPremiumAlert)
@@ -1258,6 +1264,12 @@ struct SubordinateDetailView: View {
         } label: {
             Label("績效互評排名", systemImage: "trophy.fill")
         }
+        // [v25.705] 員工 One on One：這位同仁每一年的談話內容和結果（看不用訂閱；新增、修改在那一頁裡擋）
+        Button {
+            DispatchQueue.main.async { showOneOnOne = true }
+        } label: {
+            Label("One on One 紀錄", systemImage: "bubble.left.and.bubble.right.fill")
+        }
         Divider()
         exportMenuItems
     }
@@ -1266,6 +1278,14 @@ struct SubordinateDetailView: View {
     @ViewBuilder
     private var archivedMenuItems: some View {
         exportMenuItems
+        // [v25.705] 轉出之前談過的 One on One 留著看（有紀錄才出現；那一頁不能再新增）
+        if !lifeStore.oneOnOneRecords(of: subordinateId).isEmpty {
+            Button {
+                DispatchQueue.main.async { showOneOnOne = true }
+            } label: {
+                Label("One on One 紀錄", systemImage: "bubble.left.and.bubble.right.fill")
+            }
+        }
         Divider()
         Button {
             askReturnToMine()
