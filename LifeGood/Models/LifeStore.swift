@@ -102,7 +102,7 @@ class LifeStore: ObservableObject {
     /// 要退回：刪這個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料裡標 [v25.703] 的那幾行
     @Published var incomeLinks: [IncomeLink] = [] { didSet { if !isLoading { save() } } }
     /// [v25.705] 員工 One on One（OneOnOne.swift，鍵 life_one_on_ones_v1；談一次一筆，刪掉留墓碑）。
-    /// 要退回：刪這個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料、deleteSubordinate 裡標 [v25.705] 的那幾行
+    /// 刪部屬時不動這裡（同職能評分：找不到人就不列）。要退回：刪這個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料裡標 [v25.705] 的那幾行
     @Published var oneOnOneTalks: [OneOnOneRecord] = [] { didSet { if !isLoading { save() } } }
 
     /// [v25.553] 只放記憶體的遞增數字：workouts、workoutPrefs、healthProfile 一改就加一（不存檔、不發通知；
@@ -3894,8 +3894,6 @@ class LifeStore: ObservableObject {
             Task { @MainActor in AppleCalendarBridge.shared.delete(eventIdentifier: bid) }
         }
         subordinates.removeAll { $0.id == item.id }
-        // [v25.705] 真的刪除：這位同仁的 One on One 談話一併改成墓碑（內容清空；轉出不會走到這裡）
-        forgetOneOnOnes(of: item.id)
         // 機台留在池中（生老病死跟著機台），只解除這個人的負責人身分
         for i in equipmentPool.indices where equipmentPool[i].ownerId == item.id {
             equipmentPool[i].ownerId = nil

@@ -446,6 +446,8 @@ struct MyCalendarView: View {
     /// 找不到就停在這一頁）。部屬總覽（sheet）開著時不取，讓總覽自己開（這一頁同時只能開一張）
     private func openPendingTeamTask() {
         guard !showTeamOverview else { return }
+        // [v25.705] 員工 One on One 開著（可能正在打談話內容）：這次點擊收下就好，不疊第二張（疊不上去）、也不收掉它
+        if showOneOnOneSheet { _ = DeepLinkRouter.shared.takeSubordinateTask(); return }
         guard let ref = DeepLinkRouter.shared.takeSubordinateTask(),
               let holderId = lifeStore.taskHolderId(ref.taskId, preferring: ref.subId),
               let sub = lifeStore.subordinates.first(where: { $0.id == holderId }),
@@ -456,6 +458,8 @@ struct MyCalendarView: View {
     /// 小工具點生日：生日名單（同部屬總覽的蛋糕鈕）。部屬總覽開著時讓總覽自己開
     private func openPendingBirthdays() {
         guard !showTeamOverview else { return }
+        // [v25.705] 同上：員工 One on One 開著不疊生日名單（疊不上去，showBirthdaySheet 會一直卡在 true）
+        if showOneOnOneSheet { _ = DeepLinkRouter.shared.takeBirthdays(); return }
         if DeepLinkRouter.shared.takeBirthdays() { showBirthdaySheet = true }
     }
 

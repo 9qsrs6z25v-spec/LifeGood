@@ -59,6 +59,9 @@ struct OneOnOneView: View {
     @State private var showFilter: Filter = .all
     @State private var editRequest: OneOnOneEditRequest?
     @State private var showPremiumAlert = false
+    /// 打勾圖示、〔＋〕的框跟著字級放大（固定的框在特大字級會蓋到名字、箭頭）
+    @ScaledMetric(relativeTo: .title3) private var markWidth: CGFloat = 28
+    @ScaledMetric(relativeTo: .title2) private var plusSize: CGFloat = 36
 
     enum Filter: Hashable { case all, pending, done }
 
@@ -178,6 +181,10 @@ struct OneOnOneView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            // 照 id 推頁：在〔待談〕記了第一次、在〔已談〕刪掉這一年最後一次，那一列從清單消失，打開的那一頁也不會被收回去
+            .navigationDestination(for: UUID.self) { id in
+                OneOnOnePersonView(subordinateId: id, focusYear: year)
+            }
             .navigationTitle("員工 One on One")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -200,8 +207,8 @@ struct OneOnOneView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(total == 0 ? "\(String(year)) 年" : "\(String(year)) 年已談 \(done) 位")
                         .font(.headline)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(summaryDetail(total: total, done: done))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -239,9 +246,7 @@ struct OneOnOneView: View {
     // MARK: 一位一列
 
     private func personLink(_ r: Row, canAdd: Bool) -> some View {
-        NavigationLink {
-            OneOnOnePersonView(subordinateId: r.person.id, focusYear: year)
-        } label: {
+        NavigationLink(value: r.person.id) {
             HStack(spacing: 10) {
                 // 打勾的圖示一律佔同一個寬度：記了、刪了，名字不會左右跳
                 ZStack {
@@ -249,7 +254,7 @@ struct OneOnOneView: View {
                         .font(.title3)
                         .foregroundStyle(r.done ? Color.green : Color.secondary)
                 }
-                .frame(width: 28)
+                .frame(width: markWidth)
                 VStack(alignment: .leading, spacing: 2) {
                     MarqueeText(OneOnOneFormat.name(r.person))
                         .font(.subheadline.weight(.semibold))
@@ -267,7 +272,7 @@ struct OneOnOneView: View {
                         Image(systemName: "plus.circle.fill")
                             .font(.title2)
                             .foregroundStyle(Color.accentColor)
-                            .frame(width: 36, height: 36)
+                            .frame(width: plusSize, height: plusSize)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
@@ -277,15 +282,16 @@ struct OneOnOneView: View {
         }
     }
 
+    /// 「已談 3/5・職稱」：談了沒放最前面，職稱很長、字很大被截掉的是職稱
     private func rowDetail(_ r: Row) -> String {
         var parts: [String] = []
-        let title = r.person.jobTitle.trimmingCharacters(in: .whitespaces)
-        if !title.isEmpty { parts.append(title) }
         if let last = r.latest {
             parts.append(r.count > 1 ? "談過 \(r.count) 次・最近 \(OneOnOneFormat.md(last.date))" : "已談 \(OneOnOneFormat.md(last.date))")
         } else {
             parts.append("待談")
         }
+        let title = r.person.jobTitle.trimmingCharacters(in: .whitespaces)
+        if !title.isEmpty { parts.append(title) }
         return parts.joined(separator: "・")
     }
 
@@ -299,6 +305,8 @@ struct OneOnOneView: View {
 private struct OneOnOneProgressRing: View {
     let done: Int
     let total: Int
+    /// 圈圈跟著字級放大（「12/12」在特大字級才放得下）
+    @ScaledMetric(relativeTo: .caption) private var size: CGFloat = 54
 
     var body: some View {
         let fraction: Double = total > 0 ? min(1, Double(done) / Double(total)) : 0
@@ -316,7 +324,7 @@ private struct OneOnOneProgressRing: View {
                 .minimumScaleFactor(0.5)
                 .padding(.horizontal, 6)
         }
-        .frame(width: 54, height: 54)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }
@@ -510,8 +518,10 @@ struct OneOnOneEditor: View {
     @State private var year: Int
     @State private var content: String
     @State private var result: String
-    /// 打開時的樣子（有沒有改過、要不要問放棄）
-    private let original: [String]
+    /// 打開時的樣子（有沒有改過、要不要問放棄）。放 @State：畫面重建時不會重算（過了半夜「今天」變了也不會變成改過）
+    @State private var original: [String]
+    /// 按過〔新增〕〔儲存〕〔放棄修改〕〔刪除〕：關掉時不用再幫忙存
+    @State private var finished = false
     @State private var confirmDiscard = false
     @State private var confirmDelete = false
     /// 新增那一筆的 id（按兩下〔新增〕也只會是同一筆）
@@ -529,7 +539,7 @@ struct OneOnOneEditor: View {
         _year = State(initialValue: y)
         _content = State(initialValue: c)
         _result = State(initialValue: r)
-        original = [OneOnOneFormat.ymd(d), String(y), c, r]
+        _original = State(initialValue: [OneOnOneFormat.ymd(d), String(y), c, r])
     }
 
     private var isNew: Bool { request.editing == nil }
@@ -550,13 +560,10 @@ struct OneOnOneEditor: View {
         return set.sorted(by: >)
     }
 
-    /// 上一次的談話（新增：最近的一次；修改：這一次之前的那一次）
+    /// 上一次的談話：照現在選的年度、日期，排在這一次前面最近的那一次（補記去年的，不會拿今年的當上一次）
     private var previous: OneOnOneRecord? {
         let all = lifeStore.oneOnOneRecords(of: request.subordinateId).filter { $0.id != request.editing?.id }
-        if let e = request.editing {
-            return all.first { ($0.year, $0.date) < (e.year, e.date) }
-        }
-        return all.first
+        return all.first { ($0.year, $0.date) < (year, date) }
     }
 
     var body: some View {
@@ -593,7 +600,7 @@ struct OneOnOneEditor: View {
                 } header: {
                     fieldHeader("結果", isEmpty: result.isEmpty) { result = OneOnOneOutline.result }
                 } footer: {
-                    Text("只存在 App 裡，不會出現在通知、小工具、手錶和鎖定畫面。")
+                    Text("跟部屬的紀錄一樣同步到 iCloud；不會出現在通知、小工具、手錶和鎖定畫面。")
                 }
                 if !isNew {
                     Section {
@@ -619,7 +626,7 @@ struct OneOnOneEditor: View {
             }
             .interactiveDismissDisabled(hasChanges)
             .confirmationDialog("要放棄這次的修改嗎？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                Button("放棄修改", role: .destructive) { dismiss() }
+                Button("放棄修改", role: .destructive) { finished = true; dismiss() }
                 Button("繼續編輯", role: .cancel) {}
             }
             .alert("要刪除這次談話嗎？", isPresented: $confirmDelete) {
@@ -627,6 +634,11 @@ struct OneOnOneEditor: View {
                 Button("刪除", role: .destructive) { delete() }
             } message: {
                 Text("談話內容和結果會一起刪掉，別的裝置同步之後也會刪掉。")
+            }
+            // 點部屬會議提醒、靈動島時，我的行事曆會先把部屬那幾張收起來（MyCalendarView.openPendingTimelineStop）；
+            // 往下滑擋得住、程式收擋不住：打到一半的字先幫忙存起來，不要整段不見
+            .onDisappear {
+                if !finished && hasChanges && !isBlank { finished = true; persist() }
             }
             .onChange(of: date) { old, new in
                 // 算在哪一年原本跟著日期：日期換年就跟著換；特別選過別年就不動
@@ -669,6 +681,14 @@ struct OneOnOneEditor: View {
 
     private func save() {
         guard !isBlank else { return }
+        finished = true
+        // 什麼都沒改就按〔儲存〕：不寫（打開之後別台改過的新內容，才不會被這頁打開時的舊內容蓋回去）
+        if isNew || hasChanges { persist() }
+        dismiss()
+    }
+
+    /// 寫進 LifeStore（〔新增〕〔儲存〕、被收掉時幫忙存都走這裡；不關頁面）
+    private func persist() {
         let rec = OneOnOneRecord(id: request.editing?.id ?? newId,
                                  subordinateId: request.subordinateId,
                                  year: year,
@@ -677,10 +697,10 @@ struct OneOnOneEditor: View {
                                  result: result.trimmingCharacters(in: .whitespacesAndNewlines),
                                  extra: request.editing?.extra)
         lifeStore.saveOneOnOne(rec)
-        dismiss()
     }
 
     private func delete() {
+        finished = true
         if let e = request.editing { lifeStore.deleteOneOnOne(e.id) }
         dismiss()
     }

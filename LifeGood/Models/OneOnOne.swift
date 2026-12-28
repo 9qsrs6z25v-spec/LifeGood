@@ -7,11 +7,13 @@ import Foundation
 //
 // • 存法照 v25.697 機台警報主旨、v25.703 收入關聯：Subordinate 一個欄位都沒加——Subordinate 的解碼沒有收「不認得的欄位」，
 //   還沒更新的 iPhone／iPad 存一次部屬就會把新欄位洗掉；另外存一個同步鍵 life_one_on_ones_v1（最上層是陣列，談一次一筆），
-//   它不認得、不會碰。照 id＋updatedAt 合併（iCloud 增量、第一次同步〔合併〕、備份合併匯入共用 CompetencyCoding.mergeList）。
+//   它不認得、不會碰。iCloud 增量、備份合併匯入照 id＋updatedAt 合併（CompetencyCoding.mergeList）；
+//   第一次同步〔合併〕走 CloudSyncManager.mergeBlob 照 id 合（同一筆整筆取一邊，同機台警報主旨、收入關聯）。
 //   刪掉不拿掉那一筆，改成內容清空的墓碑（deleted＋新的 updatedAt）：另一台還沒同步的舊那份才不會把它長回來。
 //   每一筆的 extra 收以後版本多加的欄位，這台存一次不會洗掉。
 // • 「算在哪一年」另外存（year）：年底的面談常常隔年一月才談完、才補記，照日期算會掉到隔年。新增時預設頁面上選的那一年。
-// • 真的刪除一位部屬時，這位同仁的談話一併改成墓碑（LifeStore.deleteSubordinate）；轉出不動（已轉出的人照樣在 subordinates 裡）。
+// • 真的刪除一位部屬時不動這裡（同職能評分）：談話留著、只是找不到人就不列；用備份、快照把這位同仁救回來，談話跟著回來。
+//   轉出也不動（已轉出的人照樣在 subordinates 裡，員工 One on One 最下面「已轉出的同仁」看得到）。
 // • 隱私：談話內容、結果只在 App 內頁；通知、小工具、手錶、鎖定畫面、靈動島、App Group 一個字都沒加；
 //   部屬卡片的匯出圖片、匯出文字也不帶。完整備份、「職涯」匯出跟部屬一起走。
 //
@@ -96,10 +98,11 @@ extension OneOnOneRecord {
         CompetencyCoding.mergeList(mine, other, key: { $0.id }, stamp: { $0.updatedAt ?? .distantPast }) ?? []
     }
 
-    /// 談話內容、結果都是空的（存不下去）
+    /// 談話內容、結果都是空的（存不下去）。只帶了大綱、一個字都沒填也算空的：不然沒談也會打勾、算進已談
     static func isBlank(content: String, result: String) -> Bool {
-        content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let c = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let r = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (c.isEmpty || c == OneOnOneOutline.content) && (r.isEmpty || r == OneOnOneOutline.result)
     }
 }
 
@@ -127,9 +130,10 @@ extension LifeStore {
         liveOneOnOneTalks.filter { $0.year == year }.sorted { $0.date > $1.date }
     }
 
-    /// 有談話的年度（新的在前）
+    /// 有談話的年度（新的在前；真的刪除的同仁那幾筆不算，不然年度選單會多一個點進去空空的年）
     var oneOnOneYears: [Int] {
-        Set(liveOneOnOneTalks.map { $0.year }).sorted(by: >)
+        let known = Set(subordinates.map { $0.id })
+        return Set(liveOneOnOneTalks.filter { known.contains($0.subordinateId) }.map { $0.year }).sorted(by: >)
     }
 
     /// 新增或改一筆（編輯頁〔儲存〕）。跟存著的一樣就不寫、不推同步
@@ -157,14 +161,6 @@ extension LifeStore {
         var list: [OneOnOneRecord] = oneOnOneTalks
         list[i] = Self.oneOnOneTombstone(list[i], now: now)
         oneOnOneTalks = list
-    }
-
-    /// 真的刪除一位部屬時：這位同仁的談話全部改成墓碑（deleteSubordinate 在 isLoading 裡呼叫，最後由它存檔）
-    func forgetOneOnOnes(of subordinateId: UUID, now: Date = Date()) {
-        guard oneOnOneTalks.contains(where: { $0.subordinateId == subordinateId && !$0.deleted }) else { return }
-        oneOnOneTalks = oneOnOneTalks.map { r in
-            (r.subordinateId == subordinateId && !r.deleted) ? Self.oneOnOneTombstone(r, now: now) : r
-        }
     }
 
     private static func oneOnOneTombstone(_ r: OneOnOneRecord, now: Date) -> OneOnOneRecord {
