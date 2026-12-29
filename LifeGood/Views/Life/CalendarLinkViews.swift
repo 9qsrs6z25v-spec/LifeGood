@@ -153,10 +153,14 @@ struct CalendarLinkRows: View {
         case .none:
             return "連起來之後，在事件卡片點一下就能打開那件部屬任務或會議。" + bonusNote
         case .existing(let kind, let subId, let itemId):
-            if case .missing = resolved(kind: kind, subId: subId, itemId: itemId, store: store) {
+            switch resolved(kind: kind, subId: subId, itemId: itemId, store: store) {
+            case .missing:
                 return "連著的那一件已經刪除，可以換一件或拿掉連結。"
+            case .task(_, let t) where t.isDereliction:
+                return "只是連起來，部屬那一件不會被改。缺失任務連了不加分。"
+            default:
+                return "只是連起來，部屬那一件不會被改。" + bonusNote
             }
-            return "只是連起來，部屬那一件不會被改。" + bonusNote
         case .create(let kind, _):
             let when: String
             if kind == .task {
@@ -165,9 +169,10 @@ struct CalendarLinkRows: View {
                 when = allDay ? "排在那天 09:00、1 小時" : "時間、長度照這一筆"
             }
             let next = repeats ? "；重複的行程照今天起的下一次" : ""
-            return kind == .task
+            return (kind == .task
                 ? "按〔新增〕或〔儲存〕時建好：主題照標題、內容照備註、\(when)\(next)。"
-                : "按〔新增〕或〔儲存〕時建好：主題、備註照這一筆，\(when)\(next)；不設週期、不另外提醒（提醒照這一筆的設定），部屬事項裡也看得到這一場。"
+                : "按〔新增〕或〔儲存〕時建好：主題、備註照這一筆，\(when)\(next)；不設週期、不另外提醒（提醒照這一筆的設定），部屬事項裡也看得到這一場。")
+                + bonusNote
         }
     }
 

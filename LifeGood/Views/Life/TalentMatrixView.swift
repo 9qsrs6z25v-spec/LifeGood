@@ -64,14 +64,23 @@ enum ScoreYear {
     static func of(_ d: Date) -> Int { calendar.component(.year, from: d) }
     static func contains(_ d: Date, _ year: Int) -> Bool { of(d) == year }
 
-    /// [v25.708] 我的行事曆一筆事件算不算在 year 那一年（行事曆連結加分用）：不重複＝開始那天在那一年；
-    /// 重複＝那一年裡還在排（開始在那一年底以前、沒有結束日或結束日在那一年初以後）
+    /// [v25.708] 我的行事曆一筆事件在 year 那一年有沒有發生（行事曆連結加分用）：不重複＝開始那天在那一年；
+    /// 重複＝那一年裡真的有一次（照 occurs(on:) 一天一天看，最多看一年；只有連著部屬的事件才會問）
     static func eventActive(_ e: PersonalEvent, in year: Int) -> Bool {
         if e.recurrence == .none { return contains(e.date, year) }
         let b = bounds(year)
-        if e.date >= b.end { return false }
-        if let end = e.recurrenceEndDate, end < b.start { return false }
-        return true
+        let first = max(b.start, calendar.startOfDay(for: e.date))
+        var last = b.end
+        if let end = e.recurrenceEndDate, let after = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end)) {
+            last = min(last, after)
+        }
+        var day = first
+        while day < last {
+            if e.occurs(on: day, calendar: calendar) { return true }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return false
     }
     /// 那一年的 1/1 00:00 到隔年 1/1 00:00
     static func bounds(_ year: Int) -> (start: Date, end: Date) {
@@ -662,7 +671,8 @@ struct TalentMatrixView: View {
                                                                   potential: base.potentialScores, xMid: base.xMid,
                                                                   potentialMid: base.yMid)
         return AxisContext(year: base.year, mentionCounts: base.mentionCounts, sideRoleCounts: base.sideRoleCounts,
-                           itemCredits: base.itemCredits, scores: base.scores, xRange: base.xRange, xMid: base.xMid,
+                           itemCredits: base.itemCredits, calendarLinks: base.calendarLinks,   // [v25.708]
+                           scores: base.scores, xRange: base.xRange, xMid: base.xMid,
                            potentialScores: base.potentialScores, yRange: comp.range, yMid: comp.mid, comp: comp)
     }
 

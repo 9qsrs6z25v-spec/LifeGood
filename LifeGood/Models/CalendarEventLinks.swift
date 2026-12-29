@@ -184,7 +184,8 @@ extension LifeStore {
 
     /// [v25.708] 評分：部屬 id → 那一年被我的行事曆連著的任務、會議件數。
     /// • 計給那一件現在的負責人（被移交了算新的人）；同一件被好幾筆連著只算一次；連著的那一件被刪了不算。
-    /// • 行事曆那一筆要算在那一年（ScoreYear.eventActive：不重複看開始那天、重複看那一年還在不在排）；事件被刪了不算。
+    /// • 不重複的行事曆：算在那一筆開始的那一年。重複的行事曆：那一年真的有一次（ScoreYear.eventActive），而且連著的那一件也是那一年的
+    ///   （任務看完成→截止→任務日期、會議看那一年有沒有開）——不然一筆從去年排到以後的週會，會讓去年、明年、後年都多一分。事件被刪了不算。
     /// • 應做未作為（缺失）的任務不算：連著缺失不該變成加分。
     /// year＝nil：不分年度
     func calendarLinkCredits(year: Int?) -> [UUID: Int] {
@@ -195,10 +196,13 @@ extension LifeStore {
         for link in live {
             guard let e = events[link.id] else { continue }
             if let y = year, !ScoreYear.eventActive(e, in: y) { continue }
+            let repeatsYear: Int? = e.recurrence == .none ? nil : year
             switch calendarLinkTarget(link) {
             case .task(let sub, let t)? where !t.isDereliction:
+                if let y = repeatsYear, !ScoreYear.contains(ScoreYear.taskDate(t), y) { continue }
                 items[sub.id, default: []].insert(t.id)
             case .meeting(let sub, let m)?:
+                if let y = repeatsYear, !m.heldIn(year: y) { continue }
                 items[sub.id, default: []].insert(m.id)
             default:
                 continue
