@@ -14,8 +14,12 @@ import Foundation
 //   每一筆的 extra 收以後版本多加的欄位，這台存一次不會洗掉。
 // • 只記「連哪一件」：部屬任務、會議本身一個欄位都沒加、也不會被這裡改。任務、會議被移交給別人時照 id 找現在在誰身上
 //   （taskHolderId／meetingHolderId）；被刪掉了就顯示「已經刪除」，讓使用者拿掉連結。
-// • 新增的那一筆：任務＝主題照標題、內容照備註、截止照這一筆的開始時間；會議＝主題、開始時間、長度（全日＝60 分鐘）、備註照這一筆，
-//   不重複、不另外提醒（提醒照我的行事曆這一筆的設定，同一件事不會響兩次），也不寫進 Apple 行事曆。
+// • 新增的那一筆：任務＝主題照標題、內容照備註、截止照這一筆的開始時間；會議＝主題、開始時間、長度、備註照這一筆，
+//   不設週期、不另外提醒（提醒照我的行事曆這一筆的設定，同一件事不會響兩次），也不寫進 Apple 行事曆。
+//   重複的行程照「今天起下一次」的日子建（不然週會從一月開始，建出來的任務一出生就逾期）；
+//   全日的：任務截止排在那天 23:59、會議排在那天 09:00 一小時（全日事件身上藏著的時分使用者看不到，不拿來用）。
+// • 今天時間軸（靈動島、今天小工具、手錶）：我的行事曆一筆連著一場部屬會議、而且同一個時間，只留我的行事曆那一筆
+//   （TodayAgenda；拿掉的是帶部屬名字的那一個，App Group 只會少字、不會多字）。
 // • 隱私：只在 App 內頁。我的行事曆事件的標題、備註一個字都沒加（它們會進通知、Apple 行事曆），部屬名字不會跟著出去；
 //   通知、小工具、手錶、鎖定畫面、靈動島、App Group 都沒碰。完整備份、「個人」匯出跟我的行事曆一起走。
 //
@@ -185,12 +189,40 @@ extension LifeStore {
         return personalEvents.filter { ids.contains($0.id) }.sorted { $0.date < $1.date }
     }
 
-    /// 照我的行事曆這一筆幫部屬新增一件任務（主題＝標題、內容＝備註、截止＝開始時間）。回傳新任務的 id；人不在了回 nil
+    /// 能不能幫這位部屬新增（還在、沒轉出；存檔前再確認一次，挑的時候在職、存的時候可能已經轉出了）
+    func canCreateCalendarLinkedItem(for subordinateId: UUID) -> Bool {
+        subordinates.contains(where: { $0.id == subordinateId }) && !isArchived(subordinateId)
+    }
+
+    /// 新增的那一筆要用哪一天哪個時間：重複的行程用今天起的下一次（一年內找不到就用第一次）；全日的回那天 00:00
+    static func calendarLinkAnchor(for e: PersonalEvent, now: Date = Date(), calendar cal: Calendar = .current) -> Date {
+        var start = e.date
+        if e.recurrence != .none {
+            let today = cal.startOfDay(for: now)
+            for offset in 0...400 {
+                guard let day = cal.date(byAdding: .day, value: offset, to: today) else { break }
+                if e.occurs(on: day, calendar: cal) {
+                    start = e.occurrenceDate(on: day, calendar: cal)
+                    break
+                }
+            }
+        }
+        return e.durationMinutes > 0 ? start : cal.startOfDay(for: start)
+    }
+
+    /// 照我的行事曆這一筆幫部屬新增一件任務（主題＝標題、內容＝備註、截止＝開始時間；全日＝那天 23:59）。回傳新任務的 id；人不在了、轉出了回 nil。
+    /// @MainActor：Apple 提醒事項同步（syncReminderForSubordinateTask）只能在主執行緒叫
+    @MainActor
     func addSubordinateTask(fromEvent e: PersonalEvent, subordinateId: UUID, now: Date = Date()) -> UUID? {
-        guard var sub = subordinates.first(where: { $0.id == subordinateId }) else { return nil }
+        guard canCreateCalendarLinkedItem(for: subordinateId),
+              var sub = subordinates.first(where: { $0.id == subordinateId }) else { return nil }
+        let cal = Calendar.current
+        let anchor = Self.calendarLinkAnchor(for: e, now: now, calendar: cal)
+        let due = e.durationMinutes > 0 ? anchor
+            : (cal.date(bySettingHour: 23, minute: 59, second: 0, of: anchor) ?? anchor)
         let task = SubordinateTask(topic: e.title.trimmingCharacters(in: .whitespacesAndNewlines),
                                    content: e.note.trimmingCharacters(in: .whitespacesAndNewlines),
-                                   date: now, dueDate: e.date)
+                                   date: now, dueDate: due)
         sub.tasks.append(task)
         update(sub)
         // Apple 提醒事項同步（開著才動作；同部屬卡片新增任務）
@@ -198,11 +230,17 @@ extension LifeStore {
         return task.id
     }
 
-    /// 照我的行事曆這一筆幫部屬新增一場會議（主題、開始時間、長度、備註照這一筆；不重複、不另外提醒）
+    /// 照我的行事曆這一筆幫部屬新增一場會議（主題、開始時間、長度、備註照這一筆；全日＝那天 09:00 一小時；不設週期、不另外提醒）
+    @MainActor
     func addSubordinateMeeting(fromEvent e: PersonalEvent, subordinateId: UUID, now: Date = Date()) -> UUID? {
-        guard var sub = subordinates.first(where: { $0.id == subordinateId }) else { return nil }
+        guard canCreateCalendarLinkedItem(for: subordinateId),
+              var sub = subordinates.first(where: { $0.id == subordinateId }) else { return nil }
+        let cal = Calendar.current
+        let anchor = Self.calendarLinkAnchor(for: e, now: now, calendar: cal)
+        let start = e.durationMinutes > 0 ? anchor
+            : (cal.date(bySettingHour: 9, minute: 0, second: 0, of: anchor) ?? anchor)
         let meeting = SubordinateMeeting(topic: e.title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                         date: e.date,
+                                         date: start,
                                          durationMinutes: e.durationMinutes > 0 ? e.durationMinutes : 60,
                                          note: e.note.trimmingCharacters(in: .whitespacesAndNewlines),
                                          createdAt: now)

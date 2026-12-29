@@ -6600,8 +6600,6 @@ struct SubordinateItemCard: View {
             AnyView(ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     cardBody(forExport: false)
-                    // [v25.707] 我的行事曆哪幾筆連著這一件（只顯示；放在 cardBody 外面，匯出的圖、文字不帶）
-                    if let itemId = calendarBacklinkItemId { CalendarBacklinkBlock(itemId: itemId) }
                 }
                 .padding()
                 // [v1] 淡入 + 向上進場動畫，對齊本檔案其餘卡片規格
@@ -6655,15 +6653,6 @@ struct SubordinateItemCard: View {
         }
     }
 
-    /// [v25.707] 我的行事曆連得到的只有任務、會議
-    private var calendarBacklinkItemId: UUID? {
-        switch ref {
-        case .task(_, let t): return t.id
-        case .meeting(_, let m): return m.id
-        default: return nil
-        }
-    }
-
     private var navTitle: String {
         switch ref {
         case .task: return "任務"
@@ -6704,6 +6693,8 @@ struct SubordinateItemCard: View {
             }
             AnyView(ownerBlock(subId: subId, accent: .cyan))
             taskStatusRow(t)
+            // [v25.707] 我的行事曆哪幾筆連著這一件（只顯示；匯出的圖、文字不帶）
+            if !forExport { CalendarBacklinkBlock(itemId: t.id) }
             // [v25.590 轉組織 v1a-1] 「11/2 交接自 王小明（原訂 10/20）・備註：…」（有才出現；出圖不放、分享文字不加，
             // judge §4.6）。要退回這一件：刪這一行
             // [v25.591 轉組織 v1a-2] 改叫 previewLine(task:)（兼任分身照 sideRoleLink.taskId）。要退回這一件：改回 previewLine(itemId: t.id, …)
@@ -6743,6 +6734,8 @@ struct SubordinateItemCard: View {
             titleBlock(icon: "person.3.fill", color: .indigo, title: m.topic.isEmpty ? "未命名會議" : m.topic,
                        forExport: forExport)
             AnyView(ownerBlock(subId: subId, accent: .indigo))
+            // [v25.707] 我的行事曆哪幾筆連著這一場（只顯示；匯出的圖、文字不帶；放在場次前面，週期會議場次很多也看得到）
+            if !forExport { CalendarBacklinkBlock(itemId: m.id) }
             // [v25.591 轉組織 v1a-2] 新會議、整場交過來的會議：同任務那一行「11/2 交接自 王小明・備註：…」（會議列膠囊有 💬 時看得到備註；
             // 出圖不放）。要退回這一件：刪這一行
             OrgMoveReceivedPreviewLine(text: OrgMoveCardData.previewLine(itemId: m.id, holderId: subId, hidden: forExport))

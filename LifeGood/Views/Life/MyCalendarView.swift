@@ -2242,6 +2242,10 @@ struct PersonalEventEditor: View {
     @State private var linkDraft: CalendarLinkDraft = .none
     @State private var openedLinkDraft: CalendarLinkDraft = .none
     @State private var linkPicker: CalendarLinkPickerMode?
+    /// 使用者動過「連結部屬」（挑過、拿掉過）：挑回打開時的同一件也照寫（打開之後別台拿掉了，這裡才不會因為「看起來一樣」就不寫）
+    @State private var linkEdited = false
+    /// 存檔前發現要幫忙新增的那位已經轉出或不在了：說明，不存
+    @State private var linkProblem: String?
 
     /// [v25.614] 打開那一刻就填好：新增時第一格就是你按的那一種（〔新增事務〕不先閃「會議」），編輯舊的一筆第一眼就有字。
     /// 以前在 onAppear 才填（第一拍是預設的會議、空白，下一拍才換）。Apple 行事曆那幾個要讀設定、行事曆清單，照舊在 onAppear
@@ -2329,8 +2333,10 @@ struct PersonalEventEditor: View {
                     editorSectionHeader("基本資訊", icon: kind.icon)
                 }
 
-                // [v25.707] 連結部屬任務、部屬會議，或存檔時幫部屬新增一筆
-                AnyView(linkSection)
+                // [v25.707] 連結部屬任務、部屬會議，或存檔時幫部屬新增一筆（手下沒有部屬、也沒連著東西就不出現）
+                if !lifeStore.activeSubordinates.isEmpty || linkDraft != .none {
+                    AnyView(linkSection)
+                }
 
                 Section {
                     if durationMinutes == 0 {
@@ -2442,8 +2448,18 @@ struct PersonalEventEditor: View {
             .sheet(item: $linkPicker) { mode in
                 CalendarLinkPickerSheet(mode: mode, eventKind: kind, eventDate: date, current: linkDraft) { picked in
                     linkDraft = picked
+                    linkEdited = true
                 }
                 .appStores()
+            }
+            .onChange(of: linkDraft) { _, _ in linkEdited = true }
+            .alert("沒辦法幫這位部屬新增", isPresented: Binding(
+                get: { linkProblem != nil },
+                set: { if !$0 { linkProblem = nil } }
+            )) {
+                Button("好") { linkProblem = nil }
+            } message: {
+                Text(linkProblem ?? "")
             }
             .onAppear {
                 // [v25.614] 其他欄位 init 就填好了（編輯舊的一筆、新增的類型和日期）；這裡只剩要讀設定、行事曆清單的 Apple 行事曆
@@ -2482,7 +2498,8 @@ struct PersonalEventEditor: View {
         } header: {
             editorSectionHeader("連結部屬", icon: "link", tint: .indigo)
         } footer: {
-            Text(CalendarLinkRows.footer(linkDraft))
+            Text(CalendarLinkRows.footer(linkDraft, store: lifeStore, allDay: durationMinutes == 0,
+                                         repeats: recurrence != .none))
         }
     }
 
@@ -2490,7 +2507,7 @@ struct PersonalEventEditor: View {
     /// 這一次存檔中間再被叫一次也不會多建一筆
     @MainActor
     private func applyLink(to event: PersonalEvent) {
-        guard linkDraft != openedLinkDraft else { return }
+        guard linkEdited || linkDraft != openedLinkDraft else { return }
         switch linkDraft {
         case .none:
             lifeStore.clearCalendarLink(eventId: event.id)
@@ -2505,6 +2522,7 @@ struct PersonalEventEditor: View {
             linkDraft = .existing(kind: k, subordinateId: s, itemId: id)
         }
         openedLinkDraft = linkDraft
+        linkEdited = false
     }
 
     @ViewBuilder
@@ -2739,6 +2757,11 @@ struct PersonalEventEditor: View {
     private func save() {
         let trimmedTitle = title.trimmingCharacters(in: .whitespaces)
         guard !trimmedTitle.isEmpty, !isSaving else { return }
+        // [v25.707] 要幫忙新增的那位：挑的時候在職，存的時候可能已經轉出、被刪了——先說，不存（事件也先不存，免得存了一半）
+        if case .create(_, let s) = linkDraft, !lifeStore.canCreateCalendarLinkedItem(for: s) {
+            linkProblem = "這位部屬已經轉出或不在名單上了。請在「連結部屬」換人，或按〔不新增了〕再存。"
+            return
+        }
         isSaving = true
         Task { await performSave(trimmedTitle: trimmedTitle) }
     }

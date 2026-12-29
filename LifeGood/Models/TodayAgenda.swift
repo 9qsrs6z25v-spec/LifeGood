@@ -44,6 +44,14 @@ enum TodayAgenda {
 
         var out: [Item] = []
 
+        // [v25.707] 我的行事曆的一筆連著一場部屬會議、而且同一個時間：只留我的行事曆那一筆（同一件事不出現兩次；
+        // 拿掉的是帶部屬名字的那一個）。要退回這一件：刪這一段和下面迴圈裡的 linkedHere 那一行
+        var linkedStarts: [UUID: [Date]] = [:]
+        for event in store.personalEvents where event.durationMinutes > 0 && event.occurs(on: day, calendar: cal) {
+            guard let link = store.calendarLink(for: event.id), link.kind == .meeting, let mid = link.itemId else { continue }
+            linkedStarts[mid, default: []].append(event.occurrenceDate(on: day, calendar: cal))
+        }
+
         // 1) 部屬會議
         // [v25.470] 旅遊期間不收部屬會議（使用者：代理人會處理）。
         // 只擋部屬會議——個人事件與系統行事曆是自己的事，旅行中照樣要看得到。
@@ -55,6 +63,8 @@ enum TodayAgenda {
                     for occ in meeting.expandedOccurrences(from: from, horizon: dayEnd) {
                         guard !occ.isCancelled else { continue }
                         guard occ.date >= dayStart, occ.date < dayEnd else { continue }
+                        let linkedHere = linkedStarts[meeting.id]?.contains { abs($0.timeIntervalSince(occ.date)) < 60 } ?? false
+                        guard !linkedHere else { continue }
                         let stop = TimelineStop(
                             id: stopId("m", meeting.id, occ.date),
                             title: meeting.topic,

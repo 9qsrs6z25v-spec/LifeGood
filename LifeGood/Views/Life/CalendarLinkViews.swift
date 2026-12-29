@@ -20,11 +20,28 @@ enum CalendarLinkFormat {
     }
     private static let mdFmt = fmt("M/d (E)")
     private static let mdhmFmt = fmt("M/d (E) HH:mm")
-    private static let ymdFmt = fmt("yyyy/M/d")
+    private static let ymdEFmt = fmt("yyyy/M/d (E)")
+    private static let ymdhmFmt = fmt("yyyy/M/d (E) HH:mm")
+    private static let gregorian = Calendar(identifier: .gregorian)
 
-    static func md(_ d: Date) -> String { mdFmt.string(from: d) }
-    static func mdhm(_ d: Date) -> String { mdhmFmt.string(from: d) }
-    static func ymd(_ d: Date) -> String { ymdFmt.string(from: d) }
+    /// 今年的不寫年份，別年的寫（週期會議第一場在去年、截止在明年，才不會看成今年）
+    private static func thisYear(_ d: Date) -> Bool {
+        gregorian.component(.year, from: d) == gregorian.component(.year, from: Date())
+    }
+    static func md(_ d: Date) -> String { thisYear(d) ? mdFmt.string(from: d) : ymdEFmt.string(from: d) }
+    static func mdhm(_ d: Date) -> String { thisYear(d) ? mdhmFmt.string(from: d) : ymdhmFmt.string(from: d) }
+
+    /// 週期會議用哪一場：preferFuture＝從 ref 起的下一場（卡片上顯示用）；否則離 ref 最近的那一場（挑選頁照這一筆的日子排用）。
+    /// 不是週期的就是會議本身的時間
+    static func occurrence(_ m: SubordinateMeeting, near ref: Date, preferFuture: Bool) -> Date {
+        guard m.rule != nil else { return m.date }
+        let occs = m.expandedOccurrences(from: ref.addingTimeInterval(-200 * 86_400),
+                                         horizon: ref.addingTimeInterval(400 * 86_400))
+            .filter { !$0.isCancelled }
+            .map(\.date)
+        if preferFuture, let next = occs.filter({ $0 >= ref }).min() { return next }
+        return occs.min(by: { abs($0.timeIntervalSince(ref)) < abs($1.timeIntervalSince(ref)) }) ?? m.date
+    }
 
     static func name(_ s: Subordinate) -> String {
         let n = s.name.trimmingCharacters(in: .whitespaces)
@@ -50,10 +67,10 @@ enum CalendarLinkFormat {
         return "沒有截止日"
     }
 
-    /// 會議那一行：「12/30 (二) 14:00」，週期會議加「・週期」
-    static func meetingStatus(_ m: SubordinateMeeting) -> String {
-        let repeats = m.rule != nil || m.recurrence != nil
-        return mdhm(m.date) + (repeats ? "・週期" : "")
+    /// 會議那一行：「12/30 (二) 14:00」；週期會議寫下一場（挑選頁寫離這一筆最近的那一場）＋「・週期」
+    static func meetingStatus(_ m: SubordinateMeeting, near ref: Date = Date(), preferFuture: Bool = true) -> String {
+        guard m.rule != nil else { return mdhm(m.date) }
+        return mdhm(occurrence(m, near: ref, preferFuture: preferFuture)) + "・週期"
     }
 
     /// 一件連著的事的兩行字（標題、「○○・部屬任務・截止 12/30」）
@@ -64,7 +81,7 @@ enum CalendarLinkFormat {
         case .meeting(let sub, let m):
             return (meetingTitle(m), "\(name(sub))・部屬會議・\(meetingStatus(m))")
         case .missing(let k):
-            return ("這件\(k.label)已經刪除", "可以在編輯頁拿掉連結")
+            return ("這件\(k.label)已經刪除", "在我的行事曆按〔編輯〕可以換一件或拿掉連結")
         }
     }
 
@@ -103,7 +120,7 @@ struct CalendarLinkRows: View {
                 Label("幫部屬新增一筆任務或會議", systemImage: "plus.circle")
             }
         case .existing(let kind, let subId, let itemId):
-            let target = resolved(kind: kind, subId: subId, itemId: itemId)
+            let target = Self.resolved(kind: kind, subId: subId, itemId: itemId, store: lifeStore)
             linkedRow(target)
             Button { onPick(.existing) } label: {
                 Label("換一件", systemImage: "arrow.triangle.2.circlepath")
@@ -113,11 +130,12 @@ struct CalendarLinkRows: View {
             }
         case .create(let kind, let subId):
             createRow(kind: kind, subId: subId)
+            // 已經寫了「部屬」：膠囊只寫任務、會議（特大字級時「部屬任務」會被截掉）
             Picker("新增成", selection: Binding(
                 get: { kind },
                 set: { draft = .create(kind: $0, subordinateId: subId) }
             )) {
-                ForEach(CalendarLinkKind.allCases) { k in Text(k.label).tag(k) }
+                ForEach(CalendarLinkKind.allCases) { k in Text(k.shortLabel).tag(k) }
             }
             .pickerStyle(.segmented)
             Button { onPick(.create) } label: {
@@ -129,28 +147,40 @@ struct CalendarLinkRows: View {
         }
     }
 
-    /// 段落底下的說明（編輯頁的 footer 用）
-    static func footer(_ draft: CalendarLinkDraft) -> String {
+    /// 段落底下的說明（編輯頁的 footer 用）。allDay／repeats：這一筆是全日、有重複（新增的那一件用哪個時間要講清楚）
+    static func footer(_ draft: CalendarLinkDraft, store: LifeStore, allDay: Bool, repeats: Bool) -> String {
         switch draft {
         case .none:
             return "連起來之後，在事件卡片點一下就能打開那件部屬任務或會議。"
-        case .existing:
+        case .existing(let kind, let subId, let itemId):
+            if case .missing = resolved(kind: kind, subId: subId, itemId: itemId, store: store) {
+                return "連著的那一件已經刪除，可以換一件或拿掉連結。"
+            }
             return "只是連起來，部屬那一件不會被改。"
         case .create(let kind, _):
+            let when: String
+            if kind == .task {
+                when = allDay ? "截止排在那天 23:59" : "截止照開始時間"
+            } else {
+                when = allDay ? "排在那天 09:00、1 小時" : "時間、長度照這一筆"
+            }
+            let next = repeats ? "；重複的行程照今天起的下一次" : ""
             return kind == .task
-                ? "按〔新增〕〔儲存〕時建好：主題照標題、內容照備註、截止照開始時間。"
-                : "按〔新增〕〔儲存〕時建好：主題、時間、長度、備註照這一筆；不重複、不另外提醒（提醒照這一筆的設定）。"
+                ? "按〔新增〕或〔儲存〕時建好：主題照標題、內容照備註、\(when)\(next)。"
+                : "按〔新增〕或〔儲存〕時建好：主題、備註照這一筆，\(when)\(next)；不設週期、不另外提醒（提醒照這一筆的設定），部屬事項裡也看得到這一場。"
         }
     }
 
-    private func resolved(kind: CalendarLinkKind, subId: UUID, itemId: UUID) -> CalendarLinkTarget {
+    static func resolved(kind: CalendarLinkKind, subId: UUID, itemId: UUID, store: LifeStore) -> CalendarLinkTarget {
         let link = CalendarEventLink(id: itemId, kindRaw: kind.rawValue, subordinateId: subId, itemId: itemId)
-        return lifeStore.calendarLinkTarget(link) ?? .missing(kind: kind)
+        return store.calendarLinkTarget(link) ?? .missing(kind: kind)
     }
 
     private func linkedRow(_ target: CalendarLinkTarget) -> some View {
-        let l = CalendarLinkFormat.lines(target)
+        var l = CalendarLinkFormat.lines(target)
         let missing: Bool = { if case .missing = target { return true } else { return false } }()
+        // 已經在編輯頁了：不叫人「去編輯頁」
+        if missing { l.detail = "按下面〔換一件〕或〔拿掉連結〕" }
         return HStack(spacing: 10) {
             Image(systemName: missing ? "exclamationmark.circle" : target.kind.icon)
                 .font(.system(size: 15, weight: .semibold))
@@ -180,7 +210,7 @@ struct CalendarLinkRows: View {
                 .foregroundStyle(Color.green)
                 .frame(width: 24)
                 .accessibilityHidden(true)
-            Text("儲存時幫 \(who) 新增一筆\(kind.label)")
+            Text("存檔時幫 \(who) 新增一筆\(kind.label)")
                 .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -253,9 +283,12 @@ struct CalendarLinkPickerSheet: View {
                 }
             case .meeting:
                 for m in sub.meetings {
+                    // 週期會議照離這一筆最近的那一場排、也寫那一場（不是第一場）
+                    let near = CalendarLinkFormat.occurrence(m, near: eventDate, preferFuture: false)
                     out.append(Row(id: m.id, subId: sub.id, title: CalendarLinkFormat.meetingTitle(m),
-                                   detail: "\(who)・\(CalendarLinkFormat.meetingStatus(m))", done: false,
-                                   distance: abs(m.date.timeIntervalSince(eventDate)),
+                                   detail: "\(who)・\(CalendarLinkFormat.meetingStatus(m, near: eventDate, preferFuture: false))",
+                                   done: false,
+                                   distance: abs(near.timeIntervalSince(eventDate)),
                                    searchText: [who, m.topic, m.note].joined(separator: " ")))
                 }
             }
@@ -268,12 +301,29 @@ struct CalendarLinkPickerSheet: View {
         }
     }
 
-    private var people: [Subordinate] {
-        lifeStore.activeSubordinates
-            .filter { passes([$0.name, $0.jobTitle, $0.department].joined(separator: " ")) }
+    /// 課別顯示名：優先用連動的部門資料，沒有才用自己填的文字；兩邊都空＝未分課別（同 AddSubItemSheet.deptTitle）
+    private func deptTitle(_ sub: Subordinate) -> String {
+        if let did = sub.departmentId, let d = lifeStore.departments.first(where: { $0.id == did }) {
+            let n = d.name.isEmpty ? d.code : d.name
+            if !n.isEmpty { return n }
+        }
+        let raw = sub.department.trimmingCharacters(in: .whitespaces)
+        return raw.isEmpty ? "未分課別" : raw
+    }
+
+    /// 照課別分組（未分課別排最後），組內照姓名；用 localizedStandardCompare，中文姓名才不會像亂排
+    private var peopleGroups: [(title: String, people: [Subordinate])] {
+        var buckets: [String: [Subordinate]] = [:]
+        for sub in lifeStore.activeSubordinates
+        where passes([sub.name, sub.jobTitle, sub.department, sub.plantArea, deptTitle(sub)].joined(separator: " ")) {
+            buckets[deptTitle(sub), default: []].append(sub)
+        }
+        return buckets
+            .map { (title: $0.key,
+                    people: $0.value.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) }
             .sorted { a, b in
-                if a.department != b.department { return a.department < b.department }
-                return a.name < b.name
+                if (a.title == "未分課別") != (b.title == "未分課別") { return b.title == "未分課別" }
+                return a.title.localizedStandardCompare(b.title) == .orderedAscending
             }
     }
 
@@ -292,7 +342,7 @@ struct CalendarLinkPickerSheet: View {
             List {
                 Section {
                     Picker("類型", selection: $kind) {
-                        ForEach(CalendarLinkKind.allCases) { k in Text(k.label).tag(k) }
+                        ForEach(CalendarLinkKind.allCases) { k in Text(k.shortLabel).tag(k) }
                     }
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
@@ -349,21 +399,22 @@ struct CalendarLinkPickerSheet: View {
                     .buttonStyle(.plain)
                 }
             } header: {
-                Text(query.isEmpty ? "離這一筆的日子近的在前" : "搜尋結果")
+                Text(query.isEmpty
+                     ? (kind == .task ? "沒做完的在前，再照離這一筆的日子排" : "離這一筆的日子近的在前")
+                     : "搜尋結果")
             } footer: {
                 if all.count > Self.listLimit {
                     Text("還有 \(all.count - Self.listLimit) 筆沒列出來，用上面的搜尋找。")
                 } else {
-                    Text("只列目前手下的部屬。都不是？")
+                    Text("只列目前手下部屬的\(kind.label)。")
                 }
             }
-            if all.count <= Self.listLimit {
-                Section {
-                    Button {
-                        withAnimation { mode = .create; query = "" }
-                    } label: {
-                        Label("改成幫部屬新增一筆\(kind.shortLabel)", systemImage: "plus.circle")
-                    }
+            // 列不完的時候也要找得到：都不是就改成新增一筆
+            Section {
+                Button {
+                    withAnimation { mode = .create; query = "" }
+                } label: {
+                    Label("都不是？改成幫部屬新增一筆\(kind.shortLabel)", systemImage: "plus.circle")
                 }
             }
         }
@@ -402,28 +453,34 @@ struct CalendarLinkPickerSheet: View {
 
     @ViewBuilder
     private var peopleList: some View {
-        let list = people
-        if list.isEmpty {
+        let groups = peopleGroups
+        if groups.isEmpty {
             Section {
                 Text(query.isEmpty ? "目前手下還沒有部屬" : "找不到符合的部屬")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+            } footer: {
+                Text("存檔時會幫挑的那一位新增一筆\(kind.label)。已轉出的同仁不列。")
             }
         } else {
-            Section {
-                ForEach(list) { s in
-                    Button {
-                        onDone(.create(kind: kind, subordinateId: s.id))
-                        dismiss()
-                    } label: {
-                        personRow(s)
+            ForEach(Array(groups.enumerated()), id: \.element.title) { i, g in
+                Section {
+                    ForEach(g.people) { s in
+                        Button {
+                            onDone(.create(kind: kind, subordinateId: s.id))
+                            dismiss()
+                        } label: {
+                            personRow(s)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                } header: {
+                    Text(g.title)
+                } footer: {
+                    if i == groups.count - 1 {
+                        Text("存檔時會幫挑的那一位新增一筆\(kind.label)。已轉出的同仁不列。")
+                    }
                 }
-            } header: {
-                Text("存這一筆時幫這位新增一筆\(kind.label)")
-            } footer: {
-                Text("已轉出的同仁不列。")
             }
         }
         Section {
@@ -436,7 +493,7 @@ struct CalendarLinkPickerSheet: View {
     }
 
     private func personRow(_ s: Subordinate) -> some View {
-        let sub = [s.jobTitle, s.department]
+        let sub = [s.jobTitle, s.plantArea]
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .joined(separator: "・")
@@ -494,9 +551,8 @@ struct CalendarLinkedItemBlock: View {
                 }
             }()
             VStack(alignment: .leading, spacing: 8) {
-                Label("連結的\(target.kind.label)", systemImage: "link")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.secondary)
+                // 標頭照卡片上「詳細資訊」「備註」那一種（色條＋圖示＋粗體字）
+                CalendarLinkSectionHeader(title: "連結的\(target.kind.label)", icon: "link", tint: .indigo)
                 Button {
                     if let ref { open = CalendarLinkOpen(ref: ref) }
                 } label: {
@@ -526,8 +582,8 @@ struct CalendarLinkedItemBlock: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .padding(12)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -552,9 +608,7 @@ struct CalendarBacklinkBlock: View {
         let events = lifeStore.calendarEvents(linkedTo: itemId)
         if !events.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Label("我的行事曆連著這一件", systemImage: "calendar")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.secondary)
+                CalendarLinkSectionHeader(title: "我的行事曆連著這一件", icon: "calendar", tint: .green)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(events.enumerated()), id: \.element.id) { i, e in
                         if i > 0 { Divider().padding(.leading, 44) }
@@ -580,7 +634,8 @@ struct CalendarBacklinkBlock: View {
                     }
                 }
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-                Text("在我的行事曆點那一筆可以修改或拿掉連結。")
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator).opacity(0.12), lineWidth: 0.75))
+                Text("在我的行事曆點那一筆、按〔編輯〕可以修改或拿掉連結。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -590,5 +645,29 @@ struct CalendarBacklinkBlock: View {
     private func eventDetail(_ e: PersonalEvent) -> String {
         let when = e.durationMinutes > 0 ? CalendarLinkFormat.mdhm(e.date) : CalendarLinkFormat.md(e.date) + "・全日"
         return "\(e.kind.rawValue)・\(when)" + (e.recurrence != .none ? "・\(e.recurrence.rawValue)" : "")
+    }
+}
+
+/// 卡片上一塊的標頭：4pt 漸層色條＋圖示＋粗體字（同我的行事曆事件卡片的 cardSectionHeader）
+struct CalendarLinkSectionHeader: View {
+    let title: String
+    let icon: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Capsule()
+                .fill(LinearGradient(colors: [tint, tint.opacity(0.55)], startPoint: .top, endPoint: .bottom))
+                .frame(width: 4, height: 16)
+                .accessibilityHidden(true)
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.subheadline.weight(.bold))
+            Spacer(minLength: 0)
+        }
+        .accessibilityAddTraits(.isHeader)
     }
 }
