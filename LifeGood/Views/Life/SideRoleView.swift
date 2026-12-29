@@ -272,9 +272,15 @@ struct SideRoleHubView: View {
     @State private var viewingRole: LifeMilestone?
     @State private var dormantExpanded = false
     @State private var heroAppeared = false
+    // [v25.706] 全域搜尋（SideRoleSearchViews.swift）：搜尋字、類型膠囊、點一筆要打開的那一頁
+    @State private var query = ""
+    @State private var searchKind: SideRoleSearchHit.Kind?
+    @State private var searchOpen: SideRoleSearchOpen?
 
     private var roles: [LifeMilestone] { lifeStore.sideRoleWorkspaces }
     private var dormant: [LifeMilestone] { lifeStore.dormantSideRoles }
+    /// 有打字（空白不算）才換成搜尋結果
+    private var isSearching: Bool { !SideRoleSearch.tokens(query).isEmpty }
 
     // ⚠️ MainTabView 沒有任何 NavigationStack，每個管理頁都必須自己帶一個
     //（比照 SubordinateView / GradeTitleView / OrganizationView 的既有寫法）。
@@ -285,20 +291,30 @@ struct SideRoleHubView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 12) {
-                    heroCard
-                    if roles.isEmpty {
-                        emptyState
+                    if isSearching {
+                        // [v25.706] 搜尋中：看板、職務卡換成全部職務的搜尋結果（照職務分卡）
+                        SideRoleGlobalSearchResults(query: query, kind: $searchKind) { searchOpen = $0 }
                     } else {
-                        ForEach(roles) { role in
-                            Button { viewingRole = role } label: { roleCard(role) }
-                                .buttonStyle(.plain)
-                                .padding(.horizontal, 16)
+                        heroCard
+                        if roles.isEmpty {
+                            emptyState
+                        } else {
+                            ForEach(roles) { role in
+                                Button { viewingRole = role } label: { roleCard(role) }
+                                    .buttonStyle(.plain)
+                                    .padding(.horizontal, 16)
+                            }
                         }
+                        if !dormant.isEmpty { dormantSection }
                     }
-                    if !dormant.isEmpty { dormantSection }
                 }
                 .padding(.vertical, 8)
             }
+            .scrollDismissesKeyboard(.interactively)
+            // [v25.706] 一直顯示在標題下面（不用先往下拉才看得到）；還沒打字時給常用分類、人名、這個月
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "搜尋全部兼任職務")
+            .searchSuggestions { searchSuggestionRows }
             .navigationTitle("兼任職務")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -316,6 +332,27 @@ struct SideRoleHubView: View {
             .sheet(item: $viewingRole) { role in
                 SideRoleWorkspaceView(roleId: role.id)
                     .appStores()
+            }
+            // [v25.706] 搜尋結果點進去：那一筆的編輯頁、決議卡片、成員明細，或帶著搜尋字的管理頁
+            .sheet(item: $searchOpen) { open in
+                SideRoleSearchDestination(open: open)
+                    .appStores()
+            }
+        }
+    }
+
+    /// [v25.706] 搜尋欄點開、還沒打字時的建議（點一下填進搜尋欄）
+    @ViewBuilder
+    private var searchSuggestionRows: some View {
+        if query.isEmpty {
+            let s = SideRoleSearch.suggestions(roles: roles + dormant)
+            Label("這個月（\(s.month)）", systemImage: "calendar")
+                .searchCompletion(s.month)
+            ForEach(s.categories, id: \.self) { c in
+                Label(c, systemImage: "tag").searchCompletion(c)
+            }
+            ForEach(s.people, id: \.self) { p in
+                Label(p, systemImage: "person").searchCompletion(p)
             }
         }
     }
@@ -542,6 +579,16 @@ struct SideRoleWorkspaceView: View {
     /// 不然搜到決議卻只落在工作區頂端，還得自己捲下去找）
     var initialResolutionId: UUID? = nil
 
+    /// [v25.706] 從兼任職務頁的搜尋點職務名稱進來：搜尋欄先填好那幾個字（只看符合的）。
+    /// 參數順序照原本的屬性，既有的 SideRoleWorkspaceView(roleId:allowSubordinateJump:)、(roleId:initialResolutionId:) 不用改
+    init(roleId: UUID, allowSubordinateJump: Bool = true, initialResolutionId: UUID? = nil,
+         initialQuery: String = "") {
+        self.roleId = roleId
+        self.allowSubordinateJump = allowSubordinateJump
+        self.initialResolutionId = initialResolutionId
+        _query = State(initialValue: initialQuery)
+    }
+
     @EnvironmentObject var lifeStore: LifeStore
     @EnvironmentObject var subscription: SubscriptionManager
     @Environment(\.dismiss) private var dismiss
@@ -557,8 +604,8 @@ struct SideRoleWorkspaceView: View {
     @State private var viewingResolution: SideRoleResolution?
     @State private var showCopyResult: String?
     @State private var showEditRole = false
-    /// 工作區內搜尋：過濾五個區塊的項目（空字串＝不過濾）
-    @State private var query = ""
+    /// 工作區內搜尋：過濾五個區塊的項目（空字串＝不過濾）。[v25.706] 初始值由 init 給（兼任職務頁搜尋帶進來的字）
+    @State private var query: String
     /// 點分類膠囊設定的篩選（nil＝不過濾）。作用於待辦與重大決議；
     /// 沒有分類概念的區塊（日期/成員/會議）在分類篩選中整區暫時收起。
     @State private var filterCategory: String?
@@ -1033,16 +1080,14 @@ struct SideRoleWorkspaceView: View {
 
     private func taskPasses(_ t: SideRoleTask, in role: LifeMilestone) -> Bool {
         let names = SideRoleFormat.assigneeNames(t, in: role)
-        guard matches([t.content, t.note, names,
-                       t.categories.joined(separator: " ")]) else { return false }
+        guard matches(SideRoleSearch.doc(task: t, in: role)) else { return false }
         if let c = filterCategory, !t.categories.contains(c) { return false }
         if let p = filterPerson, !names.contains(p) { return false }
         return true
     }
 
     private func resolutionPasses(_ r: SideRoleResolution) -> Bool {
-        guard matches([r.title, r.content, r.site,
-                       r.categories.joined(separator: " "), r.initiator]) else { return false }
+        guard matches(SideRoleSearch.doc(resolution: r)) else { return false }
         if let c = filterCategory, !r.categories.contains(c) { return false }
         if let p = filterPerson, r.initiator != p { return false }
         return true
@@ -1050,22 +1095,21 @@ struct SideRoleWorkspaceView: View {
 
     private func meetingPasses(_ mt: SideRoleMeeting) -> Bool {
         guard filterCategory == nil else { return false }   // 會議沒有分類
-        guard matches([mt.topic, mt.decisions, mt.note,
-                       mt.attendees.joined(separator: "、")]) else { return false }
+        guard matches(SideRoleSearch.doc(meeting: mt)) else { return false }
         if let p = filterPerson, !mt.attendees.contains(p) { return false }
         return true
     }
 
     private func memberPasses(_ m: SideRoleMember) -> Bool {
         guard filterCategory == nil else { return false }   // 成員沒有分類
-        guard matches([m.name, m.dutyInRole, m.contact, m.note]) else { return false }
+        guard matches(SideRoleSearch.doc(member: m)) else { return false }
         if let p = filterPerson, m.name.trimmingCharacters(in: .whitespaces) != p { return false }
         return true
     }
 
     private func keyDatePasses(_ k: SideRoleKeyDate) -> Bool {
         guard filterCategory == nil, filterPerson == nil else { return false }   // 日期沒有分類也沒有人
-        return matches([k.title, k.note])
+        return matches(SideRoleSearch.doc(keyDate: k))
     }
 
     /// 點分類膠囊／人名膠囊：同值再點一次＝取消
@@ -1082,11 +1126,12 @@ struct SideRoleWorkspaceView: View {
         }
     }
 
-    /// 工作區內搜尋的比對（空查詢一律通過）
-    private func matches(_ fields: [String]) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return true }
-        return fields.contains { $0.localizedCaseInsensitiveContains(q) }
+    /// 工作區內搜尋的比對（空查詢一律通過）。
+    /// [v25.706] 改用兼任職務頁全域搜尋同一套（SideRoleSearchViews.swift）：空白分開的每個字都要有、
+    /// 全形半形不分、日期照年月日比（2025/3、3/15）、決議流水號也找得到。從兼任職務頁點進來筆數才會一樣。
+    /// 要退回這一件：改回比對 [String] 欄位、各 xxxPasses 改回原本的欄位清單
+    private func matches(_ d: SideRoleSearch.Doc) -> Bool {
+        SideRoleSearch.matches(d, tokens: SideRoleSearch.tokens(query))
     }
 
     private func taskSection(_ role: LifeMilestone) -> some View {
