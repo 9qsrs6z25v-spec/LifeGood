@@ -182,6 +182,31 @@ extension LifeStore {
         calendarEventLinks = list
     }
 
+    /// [v25.708] 評分：部屬 id → 那一年被我的行事曆連著的任務、會議件數。
+    /// • 計給那一件現在的負責人（被移交了算新的人）；同一件被好幾筆連著只算一次；連著的那一件被刪了不算。
+    /// • 行事曆那一筆要算在那一年（ScoreYear.eventActive：不重複看開始那天、重複看那一年還在不在排）；事件被刪了不算。
+    /// • 應做未作為（缺失）的任務不算：連著缺失不該變成加分。
+    /// year＝nil：不分年度
+    func calendarLinkCredits(year: Int?) -> [UUID: Int] {
+        let live = calendarEventLinks.filter { $0.isLive }
+        guard !live.isEmpty else { return [:] }
+        let events = Dictionary(personalEvents.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var items: [UUID: Set<UUID>] = [:]
+        for link in live {
+            guard let e = events[link.id] else { continue }
+            if let y = year, !ScoreYear.eventActive(e, in: y) { continue }
+            switch calendarLinkTarget(link) {
+            case .task(let sub, let t)? where !t.isDereliction:
+                items[sub.id, default: []].insert(t.id)
+            case .meeting(let sub, let m)?:
+                items[sub.id, default: []].insert(m.id)
+            default:
+                continue
+            }
+        }
+        return items.mapValues { $0.count }
+    }
+
     /// 連著這一件部屬任務／會議的我的行事曆事件（事件被刪掉的不算；照開始時間排）
     func calendarEvents(linkedTo itemId: UUID) -> [PersonalEvent] {
         let ids = Set(calendarEventLinks.filter { $0.isLive && $0.itemId == itemId }.map { $0.id })

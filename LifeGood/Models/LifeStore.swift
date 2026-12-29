@@ -2961,7 +2961,10 @@ class LifeStore: ObservableObject {
         var itemCredits: [UUID: Int] = [:]
         /// [v25.674] 部屬 id → 那一年掛名、有開的會議場數（週期會議展開一次就好，不用每個分數都重新展開）
         var held: [UUID: Int] = [:]
+        /// [v25.708] 部屬 id → 那一年被我的行事曆連著的任務、會議件數（LifeStore.calendarLinkCredits）
+        var calendarLinks: [UUID: Int] = [:]
         func mention(_ id: UUID) -> Int { mentions[id] ?? 0 }
+        func calendarLinked(_ id: UUID) -> Int { calendarLinks[id] ?? 0 }
         func sideRoleDone(_ id: UUID) -> Int { sideRoles[id]?.done ?? 0 }
         func sideRoleTotal(_ id: UUID) -> Int { sideRoles[id]?.total ?? 0 }
         func itemDone(_ id: UUID) -> Int { itemCredits[id] ?? 0 }
@@ -2969,11 +2972,11 @@ class LifeStore: ObservableObject {
         func potential(_ s: Subordinate) -> Int { s.potentialScore(year: year) }
         func proactivity(_ s: Subordinate) -> Int {
             s.proactivityScore(year: year, mentionedCount: mention(s.id), sideRoleDone: sideRoleDone(s.id), itemDone: itemDone(s.id),
-                               heldMeetings: held[s.id])
+                               calendarLinked: calendarLinked(s.id), heldMeetings: held[s.id])
         }
         func overall(_ s: Subordinate) -> Int {
             s.overallScore(year: year, mentionedCount: mention(s.id), sideRoleDone: sideRoleDone(s.id), itemDone: itemDone(s.id),
-                           heldMeetings: held[s.id])
+                           calendarLinked: calendarLinked(s.id), heldMeetings: held[s.id])
         }
     }
 
@@ -2982,7 +2985,8 @@ class LifeStore: ObservableObject {
         var held: [UUID: Int] = [:]
         for s in subordinates { held[s.id] = s.meetings.filter { $0.heldIn(year: year) }.count }
         return ScoreContext(year: year, mentions: mentionedCounts(year: year), sideRoles: sideRoleTaskCounts(year: year),
-                            itemCredits: meetingItemCredits(year: year), held: held)
+                            itemCredits: meetingItemCredits(year: year), held: held,
+                            calendarLinks: calendarLinkCredits(year: year))   // [v25.708] 我的行事曆連結
     }
 
     /// [v25.334] 會議議程項目的完成分歸屬（使用者定義）：

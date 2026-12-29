@@ -3396,6 +3396,7 @@ struct ScoreWeightSettingsView: View {
     @AppStorage("score_act_side_role") private var actSideRole = 3
     @AppStorage("score_act_leave_per8h") private var actLeavePer8h = 2
     @AppStorage("score_act_overdue") private var actOverdue = 0
+    @AppStorage("score_act_calendar_link") private var actCalendarLink = 1   // [v25.708] 我的行事曆連結
     // 潛力
     @AppStorage("score_pot_base") private var potBase = 80
     @AppStorage("score_pot_ach") private var potAch = 3
@@ -3417,11 +3418,12 @@ struct ScoreWeightSettingsView: View {
                 weightRow("完成報告", value: $actReport, range: 0...20, sign: "+")
                 weightRow("被 @ 標註", value: $actMention, range: 0...20, sign: "+")
                 weightRow("完成兼任待辦", value: $actSideRole, range: 0...20, sign: "+")
+                weightRow("我的行事曆連結（每件）", value: $actCalendarLink, range: 0...20, sign: "+")
                 weightRow("請假每 8 小時", value: $actLeavePer8h, range: 0...20, sign: "−")
             } header: {
                 Text("主動性")
             } footer: {
-                Text("喪假／公假／病假不列入請假扣分。議程項目的分數計給項目指派的負責人（多人各計一次）；沒指派才計給會議掛名的負責人。")
+                Text("喪假／公假／病假不列入請假扣分。議程項目的分數計給項目指派的負責人（多人各計一次）；沒指派才計給會議掛名的負責人。我的行事曆的事務、會議連到部屬任務或會議時，計給那一件現在的負責人，同一件被好幾筆連著只算一次，缺失任務不算；0＝連結不加分。")
             }
             Section {
                 weightRow("每項逾期", value: $actOverdue, range: 0...20, sign: "−")
@@ -3476,14 +3478,14 @@ struct ScoreWeightSettingsView: View {
     private func resetAll() {
         let keys = ["score_act_base", "score_act_task", "score_act_item", "score_act_meeting_owner", "score_act_report",
                     "score_act_mention", "score_act_side_role", "score_act_leave_per8h",
-                    "score_act_overdue",
+                    "score_act_overdue", "score_act_calendar_link",
                     "score_pot_base", "score_pot_ach", "score_pot_pro", "score_pot_imp",
                     "score_pot_con", "score_pot_fault", "score_pot_miss_minor",
                     "score_pot_miss_normal", "score_pot_miss_severe"]
         for k in keys { UserDefaults.standard.removeObject(forKey: k) }
         // @AppStorage 已快取的值也要拉回出廠值，畫面才會即時跳回
         actBase = 60; actTask = 3; actItem = 1; actMeetingOwner = 1; actReport = 3
-        actMention = 2; actSideRole = 3; actLeavePer8h = 2; actOverdue = 0
+        actMention = 2; actSideRole = 3; actLeavePer8h = 2; actOverdue = 0; actCalendarLink = 1
         potBase = 80; potAch = 3; potPro = 2; potImp = 1
         potCon = 2; potFault = 3; potMissMinor = 1; potMissNormal = 2; potMissSevere = 4
     }

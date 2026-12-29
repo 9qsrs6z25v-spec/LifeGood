@@ -36,6 +36,8 @@ enum ScoreWeights {
     /// 逾期 Offset：每一項逾期未完成（任務＋報告）固定扣 X 分。
     /// 預設 0＝不扣（維持既有行為）；設了之後逾期的影響一目了然，不用另外算。
     static var actOverdue: Int    { intValue("score_act_overdue", 0) }
+    /// [v25.708] 我的行事曆的事務、會議連到部屬任務／會議：每連著一件，那一件現在的負責人加這個分數（同一件被好幾筆連著只算一次）
+    static var actCalendarLink: Int { intValue("score_act_calendar_link", 1) }
 }
 
 // MARK: - [v25.674] 評分年度
@@ -61,6 +63,16 @@ enum ScoreYear {
     static var current: Int { calendar.component(.year, from: Date()) }
     static func of(_ d: Date) -> Int { calendar.component(.year, from: d) }
     static func contains(_ d: Date, _ year: Int) -> Bool { of(d) == year }
+
+    /// [v25.708] 我的行事曆一筆事件算不算在 year 那一年（行事曆連結加分用）：不重複＝開始那天在那一年；
+    /// 重複＝那一年裡還在排（開始在那一年底以前、沒有結束日或結束日在那一年初以後）
+    static func eventActive(_ e: PersonalEvent, in year: Int) -> Bool {
+        if e.recurrence == .none { return contains(e.date, year) }
+        let b = bounds(year)
+        if e.date >= b.end { return false }
+        if let end = e.recurrenceEndDate, end < b.start { return false }
+        return true
+    }
     /// 那一年的 1/1 00:00 到隔年 1/1 00:00
     static func bounds(_ year: Int) -> (start: Date, end: Date) {
         let s: Date = calendar.date(from: DateComponents(year: year, month: 1, day: 1)) ?? Date.distantPast
@@ -362,7 +374,9 @@ extension Subordinate {
     ///   與 sideRoleDone 一樣刻意不給預設值：漏傳會靜默算成 0。
     /// [v25.674] 只算 year 那一年的（ScoreYear）；mentionedCount、sideRoleDone、itemDone 也要是那一年的（LifeStore.makeScoreContext(year:)）
     /// heldMeetings：那一年掛名的會議場數（ScoreContext 整批算好一次傳進來，週期會議不用每次重新展開）；nil＝這裡自己算
-    func proactivityScore(year: Int, mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int, heldMeetings: Int? = nil) -> Int {
+    /// [v25.708] calendarLinked：那一年被我的行事曆連著的任務、會議件數（LifeStore.calendarLinkCredits；同 sideRoleDone 刻意不給預設值）
+    func proactivityScore(year: Int, mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int, calendarLinked: Int,
+                          heldMeetings: Int? = nil) -> Int {
         // 連到兼任待辦的紀錄跳過：那是「同一件事的另一面」，已由 sideRoleDone
         // 以 +3 計過一次。不跳的話同一件事會被計兩次分（本職 +3／+1 再加兼任 +3）。
         // [v25.294] 任務可帶自訂分數（可正可負）；沒自訂的跟隨全域權重
@@ -384,6 +398,7 @@ extension Subordinate {
         score += Double(completedReports * ScoreWeights.actReport)   // 每完成一份報告
         score += Double(mentionedCount * ScoreWeights.actMention)    // 每被標註一項
         score += Double(sideRoleDone * ScoreWeights.actSideRole)     // 每完成一項兼任待辦（與本職任務同權重）
+        score += Double(calendarLinked * ScoreWeights.actCalendarLink) // [v25.708] 每一件被我的行事曆連著的任務、會議
         score -= leaveHours / 8 * Double(ScoreWeights.actLeavePer8h) // 每請假 8 小時
         // 逾期 Offset：每項逾期未完成固定扣 X 分（預設 0＝不扣）；[v25.674] 只算那一年到期的
         score -= Double(overdueCount(year: year) * ScoreWeights.actOverdue)
@@ -391,10 +406,11 @@ extension Subordinate {
     }
 
     /// 綜合分數＝潛力與主動性的平均（部屬列表左側顯示用）
-    func overallScore(year: Int, mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int, heldMeetings: Int? = nil) -> Int {
+    func overallScore(year: Int, mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int, calendarLinked: Int,
+                      heldMeetings: Int? = nil) -> Int {
         Int(((Double(potentialScore(year: year))
               + Double(proactivityScore(year: year, mentionedCount: mentionedCount, sideRoleDone: sideRoleDone, itemDone: itemDone,
-                                        heldMeetings: heldMeetings)))
+                                        calendarLinked: calendarLinked, heldMeetings: heldMeetings)))
              / 2).rounded())
     }
 
@@ -431,7 +447,8 @@ extension Subordinate {
     }
 
     /// 主動性評分的計算明細（分組條目 + 加減分）
-    func proactivityBreakdown(year: Int, mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int) -> [(label: String, points: Int)] {
+    func proactivityBreakdown(year: Int, mentionedCount: Int = 0, sideRoleDone: Int, itemDone: Int,
+                              calendarLinked: Int) -> [(label: String, points: Int)] {
         var items: [(String, Int)] = [("基礎分", ScoreWeights.actBase)]
         // 連到兼任待辦的紀錄跳過：那是「同一件事的另一面」，已由 sideRoleDone
         // 以 +3 計過一次。不跳的話同一件事會被計兩次分（本職 +3／+1 再加兼任 +3）。
@@ -454,6 +471,10 @@ extension Subordinate {
         if completedReports > 0 { items.append(("完成報告 ×\(completedReports)", completedReports * ScoreWeights.actReport)) }
         if mentionedCount > 0 { items.append(("被標註 ×\(mentionedCount)", mentionedCount * ScoreWeights.actMention)) }
         if sideRoleDone > 0 { items.append(("完成兼任待辦 ×\(sideRoleDone)", sideRoleDone * ScoreWeights.actSideRole)) }
+        // [v25.708] 權重調成 0 就不列（同逾期 Offset）
+        if calendarLinked > 0 && ScoreWeights.actCalendarLink > 0 {
+            items.append(("我的行事曆連結 ×\(calendarLinked)", calendarLinked * ScoreWeights.actCalendarLink))
+        }
         if leaveHours > 0 {
             let h = leaveHours.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(leaveHours))" : String(format: "%.1f", leaveHours)
             items.append(("請假 \(h) 小時", -Int((leaveHours / 8 * Double(ScoreWeights.actLeavePer8h)).rounded())))
@@ -596,6 +617,8 @@ struct TalentMatrixView: View {
         let sideRoleCounts: [UUID: (done: Int, total: Int)]
         /// [v25.334] 部屬 id → 名下已完成議程項目數（看項目指派）
         let itemCredits: [UUID: Int]
+        /// [v25.708] 部屬 id → 被我的行事曆連著的任務、會議件數
+        let calendarLinks: [UUID: Int]
         let scores: [UUID: Int]
         let xRange: ClosedRange<Double>
         let xMid: Double
@@ -613,7 +636,8 @@ struct TalentMatrixView: View {
         let potentialScores = Dictionary(members.map { ($0.id, sctx.potential($0)) }, uniquingKeysWith: { first, _ in first })
         let yRange = domain(members.map { potentialScores[$0.id] ?? 0 })
         return AxisContext(
-            year: sctx.year, mentionCounts: sctx.mentions, sideRoleCounts: sctx.sideRoles, itemCredits: sctx.itemCredits, scores: scores, xRange: range, xMid: (range.lowerBound + range.upperBound) / 2,
+            year: sctx.year, mentionCounts: sctx.mentions, sideRoleCounts: sctx.sideRoles, itemCredits: sctx.itemCredits,
+            calendarLinks: sctx.calendarLinks, scores: scores, xRange: range, xMid: (range.lowerBound + range.upperBound) / 2,
             potentialScores: potentialScores, yRange: yRange, yMid: (yRange.lowerBound + yRange.upperBound) / 2
         )
     }
@@ -1327,7 +1351,8 @@ struct TalentMatrixView: View {
                     // [v25.674] 都是 ctx.year 那一年的
                     breakdownGroup("主動性（日常・\(String(ctx.year)) 年）", color: .blue, total: proactivity(m, ctx), items: m.proactivityBreakdown(year: ctx.year, mentionedCount: ctx.mentionCounts[m.id] ?? 0,
                                                                   sideRoleDone: ctx.sideRoleCounts[m.id]?.done ?? 0,
-                                                                  itemDone: ctx.itemCredits[m.id] ?? 0))
+                                                                  itemDone: ctx.itemCredits[m.id] ?? 0,
+                                                                  calendarLinked: ctx.calendarLinks[m.id] ?? 0))
                     breakdownGroup("潛力（評分・\(String(ctx.year)) 年）", color: .indigo, total: potential(m, ctx), items: m.potentialBreakdown(year: ctx.year))
                 }
                 .padding(.vertical, 4)

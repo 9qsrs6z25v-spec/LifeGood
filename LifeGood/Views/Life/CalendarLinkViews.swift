@@ -151,12 +151,12 @@ struct CalendarLinkRows: View {
     static func footer(_ draft: CalendarLinkDraft, store: LifeStore, allDay: Bool, repeats: Bool) -> String {
         switch draft {
         case .none:
-            return "連起來之後，在事件卡片點一下就能打開那件部屬任務或會議。"
+            return "連起來之後，在事件卡片點一下就能打開那件部屬任務或會議。" + bonusNote
         case .existing(let kind, let subId, let itemId):
             if case .missing = resolved(kind: kind, subId: subId, itemId: itemId, store: store) {
                 return "連著的那一件已經刪除，可以換一件或拿掉連結。"
             }
-            return "只是連起來，部屬那一件不會被改。"
+            return "只是連起來，部屬那一件不會被改。" + bonusNote
         case .create(let kind, _):
             let when: String
             if kind == .task {
@@ -169,6 +169,12 @@ struct CalendarLinkRows: View {
                 ? "按〔新增〕或〔儲存〕時建好：主題照標題、內容照備註、\(when)\(next)。"
                 : "按〔新增〕或〔儲存〕時建好：主題、備註照這一筆，\(when)\(next)；不設週期、不另外提醒（提醒照這一筆的設定），部屬事項裡也看得到這一場。"
         }
+    }
+
+    /// [v25.708] 連結的加分（評分權重調成 0 就不提）
+    private static var bonusNote: String {
+        let w = ScoreWeights.actCalendarLink
+        return w > 0 ? "負責的部屬主動性 +\(w)（同一件只算一次；進階設定的評分權重可以調）。" : ""
     }
 
     static func resolved(kind: CalendarLinkKind, subId: UUID, itemId: UUID, store: LifeStore) -> CalendarLinkTarget {

@@ -729,6 +729,8 @@ enum AppPreferenceSync {
         "score_act_base", "score_act_task", "score_act_item", "score_act_meeting_owner",
         "score_act_report", "score_act_mention", "score_act_side_role",
         "score_act_leave_per8h", "score_act_overdue",
+        // [v25.708] 我的行事曆連結的加分（兩台算出來的分數才一樣）
+        "score_act_calendar_link",
         "score_pot_base", "score_pot_ach", "score_pot_pro", "score_pot_imp",
         "score_pot_con", "score_pot_fault", "score_pot_miss_minor",
         "score_pot_miss_normal", "score_pot_miss_severe",
