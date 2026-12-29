@@ -276,11 +276,12 @@ struct SideRoleHubView: View {
     @State private var query = ""
     @State private var searchKind: SideRoleSearchHit.Kind?
     @State private var searchOpen: SideRoleSearchOpen?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var roles: [LifeMilestone] { lifeStore.sideRoleWorkspaces }
     private var dormant: [LifeMilestone] { lifeStore.dormantSideRoles }
     /// 有打字（空白不算）才換成搜尋結果
-    private var isSearching: Bool { !SideRoleSearch.tokens(query).isEmpty }
+    private var isSearching: Bool { !SideRoleSearch.terms(query).isEmpty }
 
     // ⚠️ MainTabView 沒有任何 NavigationStack，每個管理頁都必須自己帶一個
     //（比照 SubordinateView / GradeTitleView / OrganizationView 的既有寫法）。
@@ -315,6 +316,10 @@ struct SideRoleHubView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: "搜尋全部兼任職務")
             .searchSuggestions { searchSuggestionRows }
+            // 搜完（取消、清空）就把類型膠囊放回「全部」：下次搜別的字不會一打開就只看某一類
+            .onChange(of: isSearching) { _, searching in
+                if !searching { searchKind = nil }
+            }
             .navigationTitle("兼任職務")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -407,11 +412,12 @@ struct SideRoleHubView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .opacity(heroAppeared ? 1 : 0)
-        .offset(y: heroAppeared ? 0 : 20)
+        .offset(y: heroAppeared || reduceMotion ? 0 : 20)
         .onAppear {
             withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) { heroAppeared = true }
         }
-        .onDisappear { heroAppeared = false }
+        // [v25.706] 打字搜尋時看板會先收起來：那時不重設，搜完回來不會每次都重播一次滑進來
+        .onDisappear { if !isSearching { heroAppeared = false } }
     }
 
     private var upcomingKeyDateCount: Int {
@@ -681,6 +687,7 @@ struct SideRoleWorkspaceView: View {
                     AnyView(header(role))
                     // 搜尋/篩選中補常駐匯出列（搜尋時導覽列被系統收合、右上角分享鈕會隱藏）
                     if hasActiveFilter {
+                        AnyView(queryBanner)
                         AnyView(filterBanner)
                         AnyView(searchExportBar(role))
                     }
@@ -1071,11 +1078,40 @@ struct SideRoleWorkspaceView: View {
         }
     }
 
+    /// [v25.706] 搜尋中把搜尋字寫在頁面上：搜尋欄往上捲就收起來了，從兼任職務頁帶字進來時也看得出正在搜什麼
+    @ViewBuilder
+    private var queryBanner: some View {
+        if !SideRoleSearch.terms(query).isEmpty {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.indigo)
+                    .accessibilityHidden(true)
+                Text("搜尋「\(query.trimmingCharacters(in: .whitespacesAndNewlines))」")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { query = "" }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜尋")
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 16)
+        }
+    }
+
     // MARK: 篩選判定（搜尋字 + 分類膠囊 + 人名，三者同時成立才通過）
 
+    /// [v25.706] 搜尋字用跟比對同一套切法（只打空白、換行不算在搜）
     private var hasActiveFilter: Bool {
         filterCategory != nil || filterPerson != nil
-            || !query.trimmingCharacters(in: .whitespaces).isEmpty
+            || !SideRoleSearch.terms(query).isEmpty
     }
 
     private func taskPasses(_ t: SideRoleTask, in role: LifeMilestone) -> Bool {
@@ -1131,7 +1167,7 @@ struct SideRoleWorkspaceView: View {
     /// 全形半形不分、日期照年月日比（2025/3、3/15）、決議流水號也找得到。從兼任職務頁點進來筆數才會一樣。
     /// 要退回這一件：改回比對 [String] 欄位、各 xxxPasses 改回原本的欄位清單
     private func matches(_ d: SideRoleSearch.Doc) -> Bool {
-        SideRoleSearch.matches(d, tokens: SideRoleSearch.tokens(query))
+        SideRoleSearch.matches(d, terms: SideRoleSearch.terms(query))
     }
 
     private func taskSection(_ role: LifeMilestone) -> some View {
@@ -1147,7 +1183,7 @@ struct SideRoleWorkspaceView: View {
                           onAdd: { editingTask = SideRoleTask() },
                           isCollapsed: hasActiveFilter ? nil : $collapseTasks) {
             if tasks.isEmpty {
-                emptyRow("還沒有待辦事項")
+                emptyRow(hasActiveFilter ? "沒有符合的待辦" : "還沒有待辦事項")
             } else {
                 let shown = hasActiveFilter ? tasks : Array(tasks.prefix(taskLimit))
                 ForEach(shown) { task in
@@ -1229,7 +1265,7 @@ struct SideRoleWorkspaceView: View {
                           onAdd: { editingKeyDate = SideRoleKeyDate() },
                           isCollapsed: hasActiveFilter ? nil : $collapseDates) {
             if dates.isEmpty {
-                emptyRow("還沒有重要日期。加進來的日期會同時顯示在「我的行事曆」上。")
+                emptyRow(hasActiveFilter ? "沒有符合的重要日期" : "還沒有重要日期。加進來的日期會同時顯示在「我的行事曆」上。")
             } else {
                 let shown = hasActiveFilter ? dates : Array(dates.prefix(dateLimit))
                 ForEach(shown) { kd in
@@ -1310,7 +1346,7 @@ struct SideRoleWorkspaceView: View {
                 .buttonStyle(.plain)
             }
             if members.isEmpty {
-                emptyRow("還沒有成員")
+                emptyRow(hasActiveFilter ? "沒有符合的成員" : "還沒有成員")
             } else {
                 let shown = hasActiveFilter ? members : Array(members.prefix(memberLimit))
                 ForEach(shown) { m in
@@ -1395,7 +1431,7 @@ struct SideRoleWorkspaceView: View {
                           onAdd: { editingMeeting = SideRoleMeeting() },
                           isCollapsed: hasActiveFilter ? nil : $collapseMeetings) {
             if meetings.isEmpty {
-                emptyRow("還沒有會議紀錄")
+                emptyRow(hasActiveFilter ? "沒有符合的會議紀錄" : "還沒有會議紀錄")
             } else {
                 let shown = hasActiveFilter ? meetings : Array(meetings.prefix(meetingLimit))
                 ForEach(shown) { mt in
@@ -1452,7 +1488,7 @@ struct SideRoleWorkspaceView: View {
                           onAdd: { editingResolution = SideRoleResolution() },
                           isCollapsed: hasActiveFilter ? nil : $collapseResolutions) {
             if resolutions.isEmpty {
-                emptyRow("還沒有重大決議。定案的事放這裡，之後在「我的行事曆」搜尋得到。")
+                emptyRow(hasActiveFilter ? "沒有符合的重大決議" : "還沒有重大決議。定案的事放這裡，之後在「我的行事曆」搜尋得到。")
             } else if hasActiveFilter {
                 // [v25.356] 重大決議刻意不給左滑刪除：決議是定案紀錄，誤刪的代價太高。
                 // 要刪請點進決議 → 編輯 → 最下方的「刪除此決議」。
@@ -3498,7 +3534,7 @@ struct SideRoleMemberDetailView: View {
                             .foregroundStyle(.secondary)
                         Text("找不到這位成員")
                             .font(.subheadline.weight(.semibold))
-                        Text("他可能已經從名單裡移除了。")
+                        Text("這位成員可能已經從名單裡移除了。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3636,7 +3672,7 @@ struct SideRoleMemberDetailView: View {
     private func taskBox(_ tasks: [SideRoleTask]) -> some View {
         box(title: "負責的待辦", icon: "checklist", trailing: "\(tasks.count)") {
             if tasks.isEmpty {
-                emptyRow("還沒有指派給他的待辦。到「待辦」區塊編輯任一則，在「負責成員」勾選即可。")
+                emptyRow("還沒有指派給這位成員的待辦。到「待辦」區塊編輯任一則，在「負責成員」勾選即可。")
             } else {
                 ForEach(tasks) { t in
                     Button {
@@ -3689,7 +3725,7 @@ struct SideRoleMemberDetailView: View {
     private func meetingBox(_ meetings: [SideRoleMeeting]) -> some View {
         box(title: "出席的會議", icon: "text.bubble.fill", trailing: "\(meetings.count)") {
             if meetings.isEmpty {
-                emptyRow("還沒有他出席的會議紀錄（依會議的出席者姓名比對）。")
+                emptyRow("還沒有這位成員出席的會議紀錄（依會議的出席者姓名比對）。")
             } else {
                 ForEach(meetings) { mt in
                     VStack(alignment: .leading, spacing: 3) {
