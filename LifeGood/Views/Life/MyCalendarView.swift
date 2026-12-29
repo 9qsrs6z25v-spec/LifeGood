@@ -838,7 +838,10 @@ struct MyCalendarView: View {
             let baseDetail: String = pe.durationMinutes > 0
                 ? "\(pe.durationMinutes) 分鐘"
                 : "全日"
-            let withNote = pe.note.isEmpty ? baseDetail : "\(baseDetail) · \(pe.note)"
+            // [v25.707] 連著部屬任務、會議：放在備註前面（備註很長也看得到）
+            let linked = CalendarLinkFormat.caption(lifeStore.calendarLinkTarget(for: pe.id))
+            let withLink = linked.map { "\(baseDetail) · \($0)" } ?? baseDetail
+            let withNote = pe.note.isEmpty ? withLink : "\(withLink) · \(pe.note)"
             events.append(CalendarEvent(
                 id: "pe-\(pe.id.uuidString)-\(calendar.startOfDay(for: day).timeIntervalSince1970)",
                 type: pe.kind == .meeting ? .meeting : .task,
@@ -2235,6 +2238,10 @@ struct PersonalEventEditor: View {
     @State private var locationExpandedSuggestions: Bool = false
     @State private var locationDebounceTask: Task<Void, Never>?
     @State private var locationDebouncedQuery: String = ""
+    /// [v25.707] 連結部屬任務、部屬會議（或存檔時幫部屬新增一筆）：表單上的、打開那一刻的（沒動就不寫，別台剛改的不會被蓋回去）、挑選頁
+    @State private var linkDraft: CalendarLinkDraft = .none
+    @State private var openedLinkDraft: CalendarLinkDraft = .none
+    @State private var linkPicker: CalendarLinkPickerMode?
 
     /// [v25.614] 打開那一刻就填好：新增時第一格就是你按的那一種（〔新增事務〕不先閃「會議」），編輯舊的一筆第一眼就有字。
     /// 以前在 onAppear 才填（第一拍是預設的會議、空白，下一拍才換）。Apple 行事曆那幾個要讀設定、行事曆清單，照舊在 onAppear
@@ -2258,6 +2265,10 @@ struct PersonalEventEditor: View {
             _location = State(initialValue: e.location)
             _syncToAppleCalendar = State(initialValue: e.syncToAppleCalendar)
             _selectedAppleCalendarId = State(initialValue: e.appleCalendarId)
+            // [v25.707] 這一筆連著哪一件（init 拿不到環境物件；AppStores.life 就是 .appStores() 放進來的那一份）
+            let draft = AppStores.life.calendarLinkDraft(for: e.id)
+            _linkDraft = State(initialValue: draft)
+            _openedLinkDraft = State(initialValue: draft)
         } else {
             _kind = State(initialValue: initialKind)
             _date = State(initialValue: Self.newEventDate(on: initialDate))
@@ -2317,6 +2328,9 @@ struct PersonalEventEditor: View {
                 } header: {
                     editorSectionHeader("基本資訊", icon: kind.icon)
                 }
+
+                // [v25.707] 連結部屬任務、部屬會議，或存檔時幫部屬新增一筆
+                AnyView(linkSection)
 
                 Section {
                     if durationMinutes == 0 {
@@ -2424,6 +2438,13 @@ struct PersonalEventEditor: View {
             } message: {
                 Text("請至 iOS 設定 → LifeGood → 通知 開啟，否則無法收到提醒。")
             }
+            // [v25.707] 挑既有的部屬任務／會議、挑要幫誰新增（掛在 Form 根層：掛在 Section 上會把這一頁一起收掉）
+            .sheet(item: $linkPicker) { mode in
+                CalendarLinkPickerSheet(mode: mode, eventKind: kind, eventDate: date, current: linkDraft) { picked in
+                    linkDraft = picked
+                }
+                .appStores()
+            }
             .onAppear {
                 // [v25.614] 其他欄位 init 就填好了（編輯舊的一筆、新增的類型和日期）；這裡只剩要讀設定、行事曆清單的 Apple 行事曆
                 if editing == nil {
@@ -2452,6 +2473,38 @@ struct PersonalEventEditor: View {
             // 避免 300ms 防抖期間關閉表單後，Task 仍在背景驅動地點搜尋（對齊 AddExpenseView 的修復）
             .onDisappear { locationDebounceTask?.cancel() }
         }
+    }
+
+    /// [v25.707] 「連結部屬」那一段（內容在 CalendarLinkViews.swift）
+    private var linkSection: some View {
+        Section {
+            CalendarLinkRows(draft: $linkDraft) { mode in linkPicker = mode }
+        } header: {
+            editorSectionHeader("連結部屬", icon: "link", tint: .indigo)
+        } footer: {
+            Text(CalendarLinkRows.footer(linkDraft))
+        }
+    }
+
+    /// [v25.707] 存了事件之後才寫連結（沒動就不寫）。〔幫部屬新增〕照這一筆建好那一件再連上；建好之後表單改成「連著那一件」，
+    /// 這一次存檔中間再被叫一次也不會多建一筆
+    @MainActor
+    private func applyLink(to event: PersonalEvent) {
+        guard linkDraft != openedLinkDraft else { return }
+        switch linkDraft {
+        case .none:
+            lifeStore.clearCalendarLink(eventId: event.id)
+        case .existing(let k, let s, let i):
+            lifeStore.setCalendarLink(eventId: event.id, kind: k, subordinateId: s, itemId: i)
+        case .create(let k, let s):
+            let newId = k == .task
+                ? lifeStore.addSubordinateTask(fromEvent: event, subordinateId: s)
+                : lifeStore.addSubordinateMeeting(fromEvent: event, subordinateId: s)
+            guard let id = newId else { return }
+            lifeStore.setCalendarLink(eventId: event.id, kind: k, subordinateId: s, itemId: id)
+            linkDraft = .existing(kind: k, subordinateId: s, itemId: id)
+        }
+        openedLinkDraft = linkDraft
     }
 
     @ViewBuilder
@@ -2733,6 +2786,8 @@ struct PersonalEventEditor: View {
         } else {
             lifeStore.personalEvents.append(event)
         }
+        // [v25.707] 連結部屬任務、會議（新增的部屬會議不另外提醒；下面整批重排時一起算進去）
+        applyLink(to: event)
 
         // 排程提醒（會自動覆蓋舊的）
         if reminder != .none {
@@ -2763,6 +2818,8 @@ struct PersonalEventEditor: View {
             appleCal.delete(eventIdentifier: ekId)
         }
         lifeStore.personalEvents.removeAll { $0.id == e.id }
+        // [v25.707] 事件刪了，連結改成墓碑（部屬那一件留著）
+        lifeStore.clearCalendarLink(eventId: e.id)
         // [v25.455] 鬧鐘沒有「按來源 id 取消」這種介面（排的時候 id 是現場產生的），
         // 整批重排才會把這一筆的鬧鐘清掉。
         let remaining = lifeStore.personalEvents
@@ -2945,6 +3002,8 @@ struct CalendarEventCard: View {
                 VStack(alignment: .leading, spacing: 16) {
                     titleBlock
                     if !fields.isEmpty { infoCard }
+                    // [v25.707] 連著的部屬任務、會議（點了打開那一件的卡片；匯出的圖、文字不帶）
+                    if case .personalEvent(let e) = item, !isRemoved { CalendarLinkedItemBlock(eventId: e.id) }
                     if canEditNote || !noteText.isEmpty { noteBlock }
                     if case .appleEvent(_, _, _, let date) = item { openInCalendarButton(date) }
                 }

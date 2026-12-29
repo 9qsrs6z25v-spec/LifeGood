@@ -98,6 +98,9 @@ final class CloudSyncManager: ObservableObject {
         // [v25.705] 員工 One on One（OneOnOne.swift；單獨一個鍵：Subordinate 沒收不認得的欄位，還沒更新的 iPhone／iPad 存一次部屬會洗掉新欄位；
         // 這個鍵它不認得、不會碰。收到增量更新時 LifeStore.reloadFromCloud 照 id＋updatedAt 合併；最上層是陣列，第一次同步〔合併〕走 mergeBlob 照 id 合）
         OneOnOneRecord.syncKey,
+        // [v25.707] 我的行事曆 ↔ 部屬任務、會議（CalendarEventLinks.swift；單獨一個鍵：PersonalEvent 沒收不認得的欄位，還沒更新的 iPhone／iPad
+        // 存一次行事曆會洗掉新欄位；這個鍵它不認得、不會碰。增量更新照 id＋updatedAt 合併；最上層是陣列，第一次同步〔合併〕走 mergeBlob 照 id 合）
+        CalendarEventLink.syncKey,
         // [v25.568] 給網頁版的財富數字（WealthWebFacts：App 算好寫的，網頁版照讀；App 自己不讀。只有合計、暱稱、後 4 碼，沒有完整號碼、有效期限）
         "life_wealth_facts_v1",
         // 股票每週市值快照（英雄卡背景折線）：同步安全性依賴「先拉後推」順序——

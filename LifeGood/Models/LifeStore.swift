@@ -104,6 +104,9 @@ class LifeStore: ObservableObject {
     /// [v25.705] 員工 One on One（OneOnOne.swift，鍵 life_one_on_ones_v1；談一次一筆，刪掉留墓碑）。
     /// 刪部屬時不動這裡（同職能評分：找不到人就不列）。要退回：刪這個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料裡標 [v25.705] 的那幾行
     @Published var oneOnOneTalks: [OneOnOneRecord] = [] { didSet { if !isLoading { save() } } }
+    /// [v25.707] 我的行事曆的事務／會議連到哪一件部屬任務、部屬會議（CalendarEventLinks.swift，鍵 life_calendar_event_links_v1；
+    /// 一個事件一筆，id＝PersonalEvent.id，拿掉連結留墓碑）。要退回：刪這個屬性與 ownedKeys、reloadFromCloud、save、load、清除全部資料裡標 [v25.707] 的那幾行
+    @Published var calendarEventLinks: [CalendarEventLink] = [] { didSet { if !isLoading { save() } } }
 
     /// [v25.553] 只放記憶體的遞增數字：workouts、workoutPrefs、healthProfile 一改就加一（不存檔、不發通知；
     /// 那三個本身是 @Published，畫面會重畫，重畫時讀到新的數字，.task(id:) 才重算一次）
@@ -160,6 +163,8 @@ class LifeStore: ObservableObject {
         IncomeLink.syncKey,
         // [v25.705] 員工 One on One（OneOnOneRecord.syncKey）
         OneOnOneRecord.syncKey,
+        // [v25.707] 我的行事曆 ↔ 部屬任務、部屬會議（CalendarEventLink.syncKey）
+        CalendarEventLink.syncKey,
         // [v25.599] 職能雷達 v1a-1：職能項目設定、評分（CompetencySetupBook.syncKey、CompetencyRatingBook.syncKey）
         "life_competency_setup_v1", "life_competency_ratings_v1"
     ]
@@ -288,6 +293,9 @@ class LifeStore: ObservableObject {
         // [v25.705] 員工 One on One：照 id＋updatedAt 各取後改的（刪掉的墓碑比舊的那份新就贏）
         let oneOnOnesKeyTouched = (note.userInfo?["keys"] as? [String])?.contains(OneOnOneRecord.syncKey) ?? false
         let oneOnOnesBefore = oneOnOneTalks
+        // [v25.707] 我的行事曆 ↔ 部屬任務、會議：照 id＋updatedAt 各取後改的（拿掉連結的墓碑比舊的那份新就贏）
+        let calendarLinksKeyTouched = (note.userInfo?["keys"] as? [String])?.contains(CalendarEventLink.syncKey) ?? false
+        let calendarLinksBefore = calendarEventLinks
         // [v25.593 轉組織 v2 驗證] 拉下來之後「誰是已轉出」變了（另一台套用、復原、回到我的部屬）就照在職的重排會議通知：
         // load()／合併都在 isLoading 裡，orgMoves 的 didSet 不會排（brief §1-11「iCloud 合併」那一條原本走不到）。
         // 要退回這一件：刪這一行與檔尾那個 if
@@ -416,6 +424,14 @@ class LifeStore: ObservableObject {
             let merged = OneOnOneRecord.merged(oneOnOneTalks, oneOnOnesBefore)
             if merged != oneOnOneTalks {
                 oneOnOneTalks = merged
+                save()
+            }
+        }
+        // [v25.707] 我的行事曆 ↔ 部屬任務、會議：雲端那份併上本機剛才那份；合出來不一樣（本機有它沒有的）就存回去、推上去
+        if calendarLinksKeyTouched {
+            let merged = CalendarEventLink.merged(calendarEventLinks, calendarLinksBefore)
+            if merged != calendarEventLinks {
+                calendarEventLinks = merged
                 save()
             }
         }
@@ -9082,6 +9098,7 @@ class LifeStore: ObservableObject {
             cardRewards: cardRewards,   // [v25.702] 信用卡的哩程／紅利換算
             incomeLinks: incomeLinks,   // [v25.703] 收入關聯房子、車子＋照片
             oneOnOneTalks: oneOnOneTalks,   // [v25.705] 員工 One on One
+            calendarEventLinks: calendarEventLinks,   // [v25.707] 我的行事曆 ↔ 部屬任務、會議
             competencyRatings: competencyRatings    // [v25.599] 職能雷達 v1a-1
         )
         saveQueue.async {
@@ -9138,6 +9155,9 @@ class LifeStore: ObservableObject {
             // [v25.705] 員工 One on One：同上，空的、而且這台從來沒有這個鍵就不寫
             if !snap.oneOnOneTalks.isEmpty || ud.object(forKey: OneOnOneRecord.syncKey) != nil,
                let d = try? encoder.encode(snap.oneOnOneTalks) { ud.set(d, forKey: OneOnOneRecord.syncKey) }
+            // [v25.707] 我的行事曆 ↔ 部屬任務、會議：同上，空的、而且這台從來沒有這個鍵就不寫
+            if !snap.calendarEventLinks.isEmpty || ud.object(forKey: CalendarEventLink.syncKey) != nil,
+               let d = try? encoder.encode(snap.calendarEventLinks) { ud.set(d, forKey: CalendarEventLink.syncKey) }
             CloudSyncManager.shared.pushAll()
         }
     }
@@ -9259,6 +9279,10 @@ class LifeStore: ObservableObject {
         if let oo = lossyDecodeArray([OneOnOneRecord].self, key: OneOnOneRecord.syncKey, decoder: decoder) {
             oneOnOneTalks = oo
         }
+        // [v25.707] 我的行事曆 ↔ 部屬任務、會議（逐筆容錯：壞一筆只丟那筆）
+        if let cl = lossyDecodeArray([CalendarEventLink].self, key: CalendarEventLink.syncKey, decoder: decoder) {
+            calendarEventLinks = cl
+        }
         // [v25.669] 讀進來的就是存著的那份：之後整份變成 0 筆的存檔照這個數字擋
         persistedItemCount = majorItemCount
     }
@@ -9358,6 +9382,7 @@ class LifeStore: ObservableObject {
         cardRewards = []   // [v25.702] 信用卡的哩程／紅利換算
         incomeLinks = []   // [v25.703] 收入關聯房子、車子＋照片
         oneOnOneTalks = []   // [v25.705] 員工 One on One
+        calendarEventLinks = []   // [v25.707] 我的行事曆 ↔ 部屬任務、會議
         OrgMoveReminderLater.clearAll()  // [v25.596] 轉組織 v3：自動套用時沒動的提醒事項（只在這台）
         FriendSuggestMemory.clearAll()  // [v25.636] 朋友頁建議卡「不要再提」的名字（只在這台）
         companySites.removeAll()

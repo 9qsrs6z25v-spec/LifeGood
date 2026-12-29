@@ -6600,6 +6600,8 @@ struct SubordinateItemCard: View {
             AnyView(ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     cardBody(forExport: false)
+                    // [v25.707] 我的行事曆哪幾筆連著這一件（只顯示；放在 cardBody 外面，匯出的圖、文字不帶）
+                    if let itemId = calendarBacklinkItemId { CalendarBacklinkBlock(itemId: itemId) }
                 }
                 .padding()
                 // [v1] 淡入 + 向上進場動畫，對齊本檔案其餘卡片規格
@@ -6650,6 +6652,15 @@ struct SubordinateItemCard: View {
                     cardAppeared = true
                 }
             }
+        }
+    }
+
+    /// [v25.707] 我的行事曆連得到的只有任務、會議
+    private var calendarBacklinkItemId: UUID? {
+        switch ref {
+        case .task(_, let t): return t.id
+        case .meeting(_, let m): return m.id
+        default: return nil
         }
     }
 

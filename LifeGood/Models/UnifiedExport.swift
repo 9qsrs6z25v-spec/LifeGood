@@ -170,6 +170,9 @@ struct UnifiedExport: Codable {
         var equipmentAlarmSubjects: [EquipmentAlarmSubject]?
         /// [v25.705] 員工 One on One（OneOnOneRecord）。舊備份沒有，所以是 Optional；跟部屬一起走（完整備份、「職涯」）
         var oneOnOneTalks: [OneOnOneRecord]?
+        /// [v25.707] 我的行事曆的事務／會議連到哪一件部屬任務、會議（CalendarEventLink）。舊備份沒有，所以是 Optional；
+        /// 跟我的行事曆一起走（完整備份、「個人」）
+        var calendarEventLinks: [CalendarEventLink]?
         /// [v25.599] 職能雷達 v1a-1：職能項目設定、評分（CompetencySetupBook、CompetencyRatingBook）。舊備份沒有，所以是 Optional；
         /// 跟部屬一起走（完整備份、「職涯」）
         var competencySetup: CompetencySetupBook?
@@ -275,6 +278,8 @@ struct UnifiedExport: Codable {
                 equipmentAlarmSubjects: scope.carriesCareer ? life.equipmentAlarmSubjects : nil,
                 // [v25.705] 員工 One on One 跟部屬一起走（完整備份、「職涯」）
                 oneOnOneTalks: scope.carriesCareer ? life.oneOnOneTalks : nil,
+                // [v25.707] 我的行事曆 ↔ 部屬任務、會議跟我的行事曆一起走（完整備份、「個人」）
+                calendarEventLinks: scope.carriesPersonal ? life.calendarEventLinks : nil,
                 // [v25.599] 職能雷達 v1a-1：職能項目設定、評分跟部屬一起走（完整備份、「職涯」）
                 competencySetup: scope.carriesCareer ? life.competencySetup : nil,
                 competencyRatings: scope.carriesCareer ? life.competencyRatings : nil
@@ -1093,6 +1098,7 @@ enum UnifiedImporter {
                     life.schedules = payload.life.schedules
                     if let hp = payload.life.healthProfile { life.healthProfile = hp }
                     if let events = payload.life.personalEvents { life.personalEvents = events }
+                    if let cl = payload.life.calendarEventLinks { life.calendarEventLinks = cl }   // [v25.707] 舊備份沒有（nil）就不動本機的
                     if let ft = payload.life.familyTasks { life.familyTasks = ft }
                     // [v25.552] 運動紀錄：舊備份沒有這個欄位（nil）就不動本機的，免得還原舊備份把運動清光
                     if let w = payload.life.workouts { life.workouts = w }
@@ -1331,6 +1337,11 @@ enum UnifiedImporter {
                     let newEvents = mergeItems(existing: life.personalEvents, incoming: events)
                     life.personalEvents.append(contentsOf: newEvents)
                     result.personalEvents = newEvents.count
+                }
+                // [v25.707] 我的行事曆 ↔ 部屬任務、會議：照 id＋updatedAt 合併（同 iCloud；拿掉連結的墓碑比舊的那份新就贏）
+                if let cl = payload.life.calendarEventLinks {
+                    let merged = CalendarEventLink.merged(life.calendarEventLinks, cl)
+                    if merged != life.calendarEventLinks { life.calendarEventLinks = merged }
                 }
 
                 if let people = payload.life.orgPeople {
