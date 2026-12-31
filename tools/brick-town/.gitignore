@@ -1,0 +1,9 @@
+node/node_modules/
+node/package-lock.json
+town.html
+brick-town.html
+harness.html
+mac_out/
+shots/
+test_mac/*.png
+dev/bundle.json
