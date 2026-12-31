@@ -3123,6 +3123,14 @@ struct AddSubItemSheet: View {
     @State private var emptyPulseTask: Task<Void, Never>?
     /// [v25.396] 部屬一多，從頭捲到尾找人很花時間
     @State private var query = ""
+    /// [v25.709] 幫部屬請假：上一次挑的那一位（只記在這台、只記 id；挑了就記，最後沒存也算——下次多半還是同一位）
+    @AppStorage("subAddPicker.lastLeaveSubId") private var lastLeaveSubIdRaw = ""
+
+    /// [v25.709] 一位部屬今年的請假（照人才矩陣「請假時數」同一套：今年的請假紀錄加總，沒填時數的一筆算 8 小時；假別都算）
+    struct LeaveTally {
+        var hours: Double = 0
+        var count: Int = 0
+    }
 
     var body: some View {
         if let subId = pickedSubId {
@@ -3156,7 +3164,31 @@ struct AddSubItemSheet: View {
 
     private var pickerList: some View {
         let groups = groupedSubordinates
+        // [v25.709] 幫部屬請假：最上面多兩段（搜尋時收起來，只看搜尋結果）——上一次挑的、今年請假時數最多的前三位；每一列都寫今年請假幾小時
+        let isLeave = kind == .leave
+        let tallies: [UUID: LeaveTally] = isLeave ? leaveTallies : [:]
+        let showQuick = isLeave && query.trimmingCharacters(in: .whitespaces).isEmpty
+        let last: Subordinate? = showQuick ? lastLeaveSub : nil
+        let top: [Subordinate] = showQuick ? topLeave(tallies) : []
         return List {
+            if let last {
+                Section {
+                    pickerRow(last, leave: tallies[last.id] ?? LeaveTally())
+                } header: {
+                    quickHeader("上一次", icon: "clock.arrow.circlepath")
+                }
+            }
+            if !top.isEmpty {
+                Section {
+                    ForEach(top) { sub in
+                        pickerRow(sub, leave: tallies[sub.id])
+                    }
+                } header: {
+                    quickHeader("今年請假時數最多", icon: "chart.bar.fill")
+                } footer: {
+                    Text("\(String(ScoreYear.current)) 年的請假紀錄加總（沒填時數的一筆算 8 小時），假別都算；只列今年有請假的。")
+                }
+            }
             if groups.isEmpty {
                 Text("找不到符合「\(query)」的部屬")
                     .font(.callout).foregroundStyle(.secondary)
@@ -3164,7 +3196,7 @@ struct AddSubItemSheet: View {
             ForEach(groups, id: \.title) { group in
                 Section {
                     ForEach(group.people) { sub in
-                        pickerRow(sub)
+                        pickerRow(sub, leave: isLeave ? (tallies[sub.id] ?? LeaveTally()) : nil)
                     }
                 } header: {
                     HStack(spacing: 6) {
@@ -3228,8 +3260,59 @@ struct AddSubItemSheet: View {
             }
     }
 
-    private func pickerRow(_ sub: Subordinate) -> some View {
+    /// [v25.709] 最上面那兩段的標題（同課別標題的字級，前面多一個小圖示）
+    private func quickHeader(_ title: String, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(kind.color)
+                .accessibilityHidden(true)
+            Text(title)
+        }
+    }
+
+    /// [v25.709] 今年每一位在職部屬的請假（一次算好整批往下傳，不是每一列各掃一次）
+    private var leaveTallies: [UUID: LeaveTally] {
+        let year = ScoreYear.current
+        var out: [UUID: LeaveTally] = [:]
+        for sub in lifeStore.activeSubordinates {
+            var t = LeaveTally()
+            for r in sub.records where r.type == .leave && ScoreYear.contains(r.date, year) {
+                t.hours += r.leaveHours ?? 8
+                t.count += 1
+            }
+            if t.count > 0 { out[sub.id] = t }
+        }
+        return out
+    }
+
+    /// [v25.709] 上一次挑的那一位（轉出、被刪了就不列）
+    private var lastLeaveSub: Subordinate? {
+        guard let id = UUID(uuidString: lastLeaveSubIdRaw) else { return nil }
+        return lifeStore.activeSubordinates.first { $0.id == id }
+    }
+
+    /// [v25.709] 今年請假時數最多的前三位（一樣多照姓名；今年沒請假的不列）
+    private func topLeave(_ tallies: [UUID: LeaveTally]) -> [Subordinate] {
+        Array(lifeStore.activeSubordinates
+            .filter { (tallies[$0.id]?.hours ?? 0) > 0 }
+            .sorted { a, b in
+                let ha = tallies[a.id]?.hours ?? 0, hb = tallies[b.id]?.hours ?? 0
+                if ha != hb { return ha > hb }
+                return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            }
+            .prefix(3))
+    }
+
+    /// [v25.709] 「24 小時」「4.5 小時」
+    private static func hoursText(_ h: Double) -> String {
+        h.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(h)) 小時" : String(format: "%.1f 小時", h)
+    }
+
+    /// leave：幫部屬請假時才有（今年請假幾小時、幾次；今年沒請假＝空的那一份）
+    private func pickerRow(_ sub: Subordinate, leave: LeaveTally? = nil) -> some View {
         Button {
+            if kind == .leave { lastLeaveSubIdRaw = sub.id.uuidString }   // [v25.709] 記下這次挑的
             pickedSubId = sub.id
         } label: {
             HStack(spacing: 12) {
@@ -3257,13 +3340,27 @@ struct AddSubItemSheet: View {
                     // [v25.520] 姓名過長改跑馬燈（原本會折行）
                     MarqueeText(sub.name.isEmpty ? "未命名" : sub.name)
                         .foregroundStyle(.primary)
-                    let subtitle = rowSubtitle(sub)
+                    let subtitle = rowSubtitle(sub, leave: leave)
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Spacer()
+                .layoutPriority(1)
+                Spacer(minLength: 4)
+                // [v25.709] 今年請假總時數（幫部屬請假時才有；今年沒請假不放）
+                if let leave, leave.hours > 0 {
+                    Text(Self.hoursText(leave.hours))
+                        .font(.caption.weight(.bold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(kind.color.opacity(0.13), in: Capsule())
+                        .foregroundStyle(kind.color)
+                        .accessibilityLabel("今年請假 \(Self.hoursText(leave.hours))")
+                }
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }
@@ -3271,11 +3368,15 @@ struct AddSubItemSheet: View {
     }
 
     /// 字串在 ViewBuilder 外組好。課別已經是區塊標題了，這裡改列職稱與廠區。
-    private func rowSubtitle(_ sub: Subordinate) -> String {
-        [sub.jobTitle, sub.plantArea]
+    /// [v25.709] 幫部屬請假：後面多「今年請假 3 次」（今年沒請假寫「今年還沒請假」）
+    private func rowSubtitle(_ sub: Subordinate, leave: LeaveTally? = nil) -> String {
+        var parts = [sub.jobTitle, sub.plantArea]
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        if let leave {
+            parts.append(leave.count > 0 ? "今年請假 \(leave.count) 次" : "今年還沒請假")
+        }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: 空狀態（雙圈脈衝，對齊 SubordinateEquipmentView.emptyState 規格）
