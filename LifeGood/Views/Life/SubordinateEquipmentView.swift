@@ -2528,9 +2528,21 @@ struct EquipmentTimelineQuickAddSheet: View {
         kind == .alarm ? lifeStore.alarmSubjectSuggestions(equipmentId: equipmentId) : []
     }
 
-    /// [v25.697] 警報多了主旨和膠囊：可以往上拉高（PM 照舊半高）
+    /// [v25.710] PM 停機、完成復機的內容膠囊（這台寫過的、同系統別台寫過的、常用的；復機多一顆「這次停機寫的」）
+    private var pmSuggestions: [EquipmentPMSuggestion] {
+        let phase: PMPhase
+        switch kind {
+        case .pmShutdown: phase = .shutdown
+        case .pmRestored: phase = .restored
+        case .alarm: return []
+        }
+        guard let eq = lifeStore.equipmentPool.first(where: { $0.id == equipmentId }) else { return [] }
+        return EquipmentPMText.suggestions(equipment: eq, pool: lifeStore.equipmentPool, phase: phase)
+    }
+
+    /// [v25.697] 警報多了主旨和膠囊：可以往上拉高（[v25.710] PM 也有膠囊了，一樣可以拉高）
     private var detents: Set<PresentationDetent> {
-        kind == .alarm ? [.medium, .large] : [.medium]
+        [.medium, .large]
     }
 
     private var equipmentName: String {
@@ -2574,13 +2586,25 @@ struct EquipmentTimelineQuickAddSheet: View {
                         TextField("內容（經過、數值、處理方向，選填）", text: $text, axis: .vertical)
                             .lineLimit(1...4)
                     } else {
-                        TextField("保養內容／項目（選填）", text: $text, axis: .vertical)
-                            .lineLimit(1...4)
+                        // [v25.710] PM 的內容膠囊：點一下帶入、可以點好幾顆（用「、」接起來）、再點一下拿掉
+                        VStack(alignment: .leading, spacing: 6) {
+                            TextField("保養內容／項目（選填）", text: $text, axis: .vertical)
+                                .lineLimit(1...4)
+                            let chips = pmSuggestions
+                            if !chips.isEmpty {
+                                PMNoteChips(suggestions: chips, text: $text, tint: tint)
+                                    .padding(.bottom, 2)
+                            }
+                        }
                     }
                 } footer: {
                     switch kind {
-                    case .pmShutdown: Text("記錄機台停機開始保養的時間點；保養結束後再快速新增一筆「PM 完成復機」，時間軸就能直觀切分停機區間。")
-                    case .pmRestored: Text("記錄保養完成、機台恢復運轉的時間點。")
+                    case .pmShutdown:
+                        Text("記錄機台停機開始保養的時間點；保養結束後再快速新增一筆「PM 完成復機」，時間軸就能直觀切分停機區間。"
+                             + (pmSuggestions.isEmpty ? "" : "膠囊是這台、同系統的機台寫過的和常用的內容，點一下帶入，可以點好幾顆，再點一下拿掉。"))
+                    case .pmRestored:
+                        Text("記錄保養完成、機台恢復運轉的時間點。"
+                             + (pmSuggestions.isEmpty ? "" : "第一顆有暫停記號的是這次停機時寫的內容；其他膠囊是寫過的和常用的，點一下帶入，可以點好幾顆。"))
                     case .alarm:
                         Text(subjectSuggestions.isEmpty
                              ? "警報會照既有流程自動掛任務給機台負責人。"
@@ -2626,6 +2650,188 @@ struct EquipmentTimelineQuickAddSheet: View {
     }
 }
 
+
+// MARK: - [v25.710] PM 停機、完成復機的內容膠囊
+
+/// 一顆 PM 內容膠囊
+struct EquipmentPMSuggestion: Identifiable, Hashable {
+    enum Source: Hashable {
+        /// 這次停機寫的（記復機時才有：還沒復機的那一筆停機）
+        case openShutdown
+        /// 這台寫過的
+        case thisMachine
+        /// 同系統的別台寫過的
+        case sameSystem
+        /// 常用（這台、同系統都還沒寫過幾次時補上）
+        case builtin
+    }
+    let text: String
+    /// 寫過幾次（常用的、這次停機的＝0，不顯示）
+    let count: Int
+    let source: Source
+    var id: String { EquipmentPMText.key(text) }
+}
+
+/// PM 內容膠囊從哪裡來、怎麼排（不另外存東西：都是從機台的 PM 紀錄算出來的）
+enum EquipmentPMText {
+    /// 最多幾顆
+    static let limit = 10
+    /// 太長的（整段說明）不當膠囊
+    static let maxLength = 30
+    /// 這台、同系統加起來少於這幾顆才補常用的
+    static let builtinFillBelow = 4
+    static let builtinShutdown = ["定期保養", "月保養", "季保養", "年保養", "更換耗材", "更換零件"]
+    static let builtinRestored = ["保養完成", "測試正常", "恢復運轉", "交回產線"]
+
+    /// 比對用：去頭尾空白、不分大小寫
+    static func key(_ s: String) -> String {
+        s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// 能不能當膠囊：有字、一行、不太長
+    private static func usable(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !t.isEmpty && !t.contains("\n") && t.count <= maxLength
+    }
+
+    /// 停機的膠囊也收沒標階段的舊 PM（舊資料「保養內容」寫的就是保養項目）；復機只收復機的
+    private static func phaseMatches(_ r: EquipmentPMRecord, _ phase: PMPhase) -> Bool {
+        phase == .shutdown ? (r.phase == .shutdown || r.phase == nil) : r.phase == .restored
+    }
+
+    /// 一串紀錄照內容合併：寫過幾次多的在前，一樣多新的在前
+    private static func tally(_ records: [EquipmentPMRecord], phase: PMPhase) -> [(text: String, count: Int)] {
+        var order: [String] = []
+        var textOf: [String: String] = [:]
+        var countOf: [String: Int] = [:]
+        var latest: [String: Date] = [:]
+        for r in records.sorted(by: { $0.date > $1.date }) where phaseMatches(r, phase) && usable(r.note) {
+            let t = r.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            let k = key(t)
+            if countOf[k] == nil { order.append(k); textOf[k] = t; latest[k] = r.date }
+            countOf[k, default: 0] += 1
+        }
+        return order
+            .sorted { a, b in
+                let ca = countOf[a] ?? 0, cb = countOf[b] ?? 0
+                if ca != cb { return ca > cb }
+                return (latest[a] ?? .distantPast) > (latest[b] ?? .distantPast)
+            }
+            .compactMap { k in textOf[k].map { (text: $0, count: countOf[k] ?? 1) } }
+    }
+
+    /// 這台還沒復機的那一筆停機（最後一筆停機比最後一筆復機晚）
+    static func openShutdown(_ eq: ManagedEquipment) -> EquipmentPMRecord? {
+        let lastShutdown = eq.pmRecords.filter { $0.phase == .shutdown }.max { $0.date < $1.date }
+        let lastRestored = eq.pmRecords.filter { $0.phase == .restored }.max { $0.date < $1.date }
+        guard let s = lastShutdown else { return nil }
+        if let r = lastRestored, r.date >= s.date { return nil }
+        return s
+    }
+
+    static func suggestions(equipment eq: ManagedEquipment, pool: [ManagedEquipment],
+                            phase: PMPhase) -> [EquipmentPMSuggestion] {
+        var out: [EquipmentPMSuggestion] = []
+        var seen = Set<String>()
+        func add(_ text: String, _ count: Int, _ source: EquipmentPMSuggestion.Source) {
+            let k = key(text)
+            guard !k.isEmpty, !seen.contains(k), out.count < limit else { return }
+            seen.insert(k)
+            out.append(EquipmentPMSuggestion(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                             count: count, source: source))
+        }
+        // 1) 記復機：這次停機寫的放第一顆（多半就是這次保養的項目）
+        if phase == .restored, let open = openShutdown(eq), usable(open.note) {
+            add(open.note, 0, .openShutdown)
+        }
+        // 2) 這台寫過的
+        for t in tally(eq.pmRecords, phase: phase) { add(t.text, t.count, .thisMachine) }
+        // 3) 同系統的別台寫過的（系統沒填就不找）
+        let system = eq.system.trimmingCharacters(in: .whitespaces)
+        if !system.isEmpty {
+            let others = pool.filter { $0.id != eq.id && $0.system.trimmingCharacters(in: .whitespaces) == system }
+            for t in tally(others.flatMap { $0.pmRecords }, phase: phase) { add(t.text, t.count, .sameSystem) }
+        }
+        // 4) 還很少：補常用的
+        if out.count < builtinFillBelow {
+            for t in (phase == .shutdown ? builtinShutdown : builtinRestored) { add(t, 0, .builtin) }
+        }
+        return out
+    }
+
+    /// 內容切成一項一項（用「、」分開；點膠囊就是加、拿一項）
+    static func parts(_ text: String) -> [String] {
+        text.components(separatedBy: "、")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+}
+
+/// PM 內容膠囊：點一下把這一項加進內容（內容有字就用「、」接在後面），再點一下拿掉這一項。
+/// 打的字不會被換掉：只加、拿膠囊那一項
+struct PMNoteChips: View {
+    let suggestions: [EquipmentPMSuggestion]
+    @Binding var text: String
+    let tint: Color
+
+    var body: some View {
+        FlexibleChipWrap(items: suggestions) { s in chip(s) }
+    }
+
+    private func isOn(_ s: EquipmentPMSuggestion) -> Bool {
+        EquipmentPMText.parts(text).contains { EquipmentPMText.key($0) == s.id }
+    }
+
+    private func toggle(_ s: EquipmentPMSuggestion) {
+        var items = EquipmentPMText.parts(text)
+        if let i = items.firstIndex(where: { EquipmentPMText.key($0) == s.id }) {
+            items.remove(at: i)
+            text = items.joined(separator: "、")
+        } else if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            text = s.text
+        } else {
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines) + "、" + s.text
+        }
+    }
+
+    private func chip(_ s: EquipmentPMSuggestion) -> some View {
+        let on = isOn(s)
+        return Button {
+            toggle(s)
+        } label: {
+            HStack(spacing: 3) {
+                if s.source == .openShutdown {
+                    Image(systemName: "pause.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .accessibilityHidden(true)
+                }
+                Text(AlarmSubjectChips.short(s.text))
+                    .lineLimit(1)
+                if s.count > 1 {
+                    Text("×\(s.count)")
+                        .font(.system(size: 10, weight: .bold))
+                        .opacity(0.7)
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(on ? tint.opacity(0.16) : Color(.tertiarySystemFill), in: Capsule())
+            .foregroundStyle(on ? tint : Color.secondary)
+            .overlay(Capsule().stroke(on ? tint.opacity(0.4) : .clear, lineWidth: 1))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(accessibilityText(s))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func accessibilityText(_ s: EquipmentPMSuggestion) -> String {
+        switch s.source {
+        case .openShutdown: return "這次停機寫的：\(s.text)"
+        case .builtin: return "常用：\(s.text)"
+        case .thisMachine, .sameSystem: return s.count > 1 ? "\(s.text)，寫過 \(s.count) 次" : s.text
+        }
+    }
+}
 
 // MARK: - [v25.697] 警報主旨的膠囊
 
