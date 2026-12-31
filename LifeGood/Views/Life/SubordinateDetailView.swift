@@ -3125,8 +3125,11 @@ struct AddSubItemSheet: View {
     @State private var query = ""
     /// [v25.709] 幫部屬請假：上一次挑的那一位（只記在這台、只記 id；挑了就記，最後沒存也算——下次多半還是同一位）
     @AppStorage("subAddPicker.lastLeaveSubId") private var lastLeaveSubIdRaw = ""
+    /// [v25.709] 特大字級：時數膠囊放到名字下面（放右邊會把名字擠到剩兩個字）
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// [v25.709] 一位部屬今年的請假（照人才矩陣「請假時數」同一套：今年的請假紀錄加總，沒填時數的一筆算 8 小時；假別都算）
+    /// [v25.709] 一位部屬那一年的請假（照人才矩陣〔統計圖表〕「請假時數」同一套：那一年的請假紀錄加總，沒填時數的一筆算 8 小時；
+    /// 不分假別——跟評分扣分用的時數不同，那個不算病假、喪假、公假）
     struct LeaveTally {
         var hours: Double = 0
         var count: Int = 0
@@ -3175,7 +3178,7 @@ struct AddSubItemSheet: View {
                 Section {
                     pickerRow(last, leave: tallies[last.id] ?? LeaveTally())
                 } header: {
-                    quickHeader("上一次", icon: "clock.arrow.circlepath")
+                    quickHeader("上次選的", icon: "clock.arrow.circlepath")
                 }
             }
             if !top.isEmpty {
@@ -3184,9 +3187,9 @@ struct AddSubItemSheet: View {
                         pickerRow(sub, leave: tallies[sub.id])
                     }
                 } header: {
-                    quickHeader("今年請假時數最多", icon: "chart.bar.fill")
+                    quickHeader("\(yearLabel)請假時數最多", icon: "chart.bar.fill")
                 } footer: {
-                    Text("\(String(ScoreYear.current)) 年的請假紀錄加總（沒填時數的一筆算 8 小時），假別都算；只列今年有請假的。")
+                    Text("\(String(leaveYear)) 年的請假時數加總，不分假別：病假、喪假、公假也算，跟人才矩陣〔統計圖表〕的「請假時數」一樣，會比評分算進去的請假時數多。沒填時數的一筆算 8 小時。")
                 }
             }
             if groups.isEmpty {
@@ -3271,9 +3274,14 @@ struct AddSubItemSheet: View {
         }
     }
 
-    /// [v25.709] 今年每一位在職部屬的請假（一次算好整批往下傳，不是每一列各掃一次）
+    /// [v25.709] 算哪一年：請假那一天的那一年（我的行事曆選著的那一天；1/2 補記去年 12/30 的假，看的是去年的時數）
+    private var leaveYear: Int { ScoreYear.of(initialDate ?? Date()) }
+    /// 「今年」；不是今年寫「2026 年」
+    private var yearLabel: String { leaveYear == ScoreYear.current ? "今年" : "\(String(leaveYear)) 年" }
+
+    /// [v25.709] 那一年每一位在職部屬的請假（一次算好整批往下傳，不是每一列各掃一次）
     private var leaveTallies: [UUID: LeaveTally] {
-        let year = ScoreYear.current
+        let year = leaveYear
         var out: [UUID: LeaveTally] = [:]
         for sub in lifeStore.activeSubordinates {
             var t = LeaveTally()
@@ -3304,14 +3312,34 @@ struct AddSubItemSheet: View {
             .prefix(3))
     }
 
-    /// [v25.709] 「24 小時」「4.5 小時」
+    /// [v25.709] 「24 小時」「4.5 小時」（先四捨五入到 0.1：時數是秒數換算的，加起來可能差一點點，不要印成 8.0）
     private static func hoursText(_ h: Double) -> String {
-        h.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(h)) 小時" : String(format: "%.1f 小時", h)
+        let r = (h * 10).rounded() / 10
+        return r.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(r)) 小時" : String(format: "%.1f 小時", r)
+    }
+
+    /// [v25.709] 「今年請假 3 次」「今年還沒請假」（不是今年就寫那一年）
+    private func leaveLine(_ t: LeaveTally) -> String {
+        t.count > 0 ? "\(yearLabel)請假 \(t.count) 次" : "\(yearLabel)還沒請假"
+    }
+
+    /// [v25.709] 時數膠囊（VoiceOver 前面已經唸過「今年請假 3 次」，這裡只唸「共 24 小時」）
+    private func hoursCapsule(_ t: LeaveTally) -> some View {
+        Text(Self.hoursText(t.hours))
+            .font(.caption.weight(.bold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(kind.color.opacity(0.13), in: Capsule())
+            .foregroundStyle(kind.color)
+            .accessibilityLabel("共 \(Self.hoursText(t.hours))")
     }
 
     /// leave：幫部屬請假時才有（今年請假幾小時、幾次；今年沒請假＝空的那一份）
     private func pickerRow(_ sub: Subordinate, leave: LeaveTally? = nil) -> some View {
-        Button {
+        let ax = typeSize.isAccessibilitySize
+        return Button {
             if kind == .leave { lastLeaveSubIdRaw = sub.id.uuidString }   // [v25.709] 記下這次挑的
             pickedSubId = sub.id
         } label: {
@@ -3340,25 +3368,23 @@ struct AddSubItemSheet: View {
                     // [v25.520] 姓名過長改跑馬燈（原本會折行）
                     MarqueeText(sub.name.isEmpty ? "未命名" : sub.name)
                         .foregroundStyle(.primary)
-                    let subtitle = rowSubtitle(sub, leave: leave)
+                    let subtitle = rowSubtitle(sub)
                     if !subtitle.isEmpty {
+                        // 幫部屬請假：職稱、廠區一行（請假次數另外一行，不會在「今年請／假」中間斷開）；任務、會議、報告照舊
                         Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(leave == nil ? nil : (ax ? 3 : 1))
+                    }
+                    // [v25.709] 那一年請假幾次；特大字級時時數膠囊也放這裡
+                    if let leave {
+                        Text(leaveLine(leave)).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(ax ? 3 : 1)
+                        if ax && leave.count > 0 { hoursCapsule(leave) }
                     }
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 4)
-                // [v25.709] 今年請假總時數（幫部屬請假時才有；今年沒請假不放）
-                if let leave, leave.hours > 0 {
-                    Text(Self.hoursText(leave.hours))
-                        .font(.caption.weight(.bold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(kind.color.opacity(0.13), in: Capsule())
-                        .foregroundStyle(kind.color)
-                        .accessibilityLabel("今年請假 \(Self.hoursText(leave.hours))")
-                }
+                // [v25.709] 那一年請假總時數（幫部屬請假時才有；那一年沒請假不放）
+                if let leave, leave.count > 0, !ax { hoursCapsule(leave) }
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
@@ -3368,15 +3394,11 @@ struct AddSubItemSheet: View {
     }
 
     /// 字串在 ViewBuilder 外組好。課別已經是區塊標題了，這裡改列職稱與廠區。
-    /// [v25.709] 幫部屬請假：後面多「今年請假 3 次」（今年沒請假寫「今年還沒請假」）
-    private func rowSubtitle(_ sub: Subordinate, leave: LeaveTally? = nil) -> String {
-        var parts = [sub.jobTitle, sub.plantArea]
+    private func rowSubtitle(_ sub: Subordinate) -> String {
+        [sub.jobTitle, sub.plantArea]
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        if let leave {
-            parts.append(leave.count > 0 ? "今年請假 \(leave.count) 次" : "今年還沒請假")
-        }
-        return parts.joined(separator: " · ")
+            .joined(separator: " · ")
     }
 
     // MARK: 空狀態（雙圈脈衝，對齊 SubordinateEquipmentView.emptyState 規格）
