@@ -345,21 +345,35 @@ struct AddExpenseView: View {
 
     private var isEditing: Bool { editingExpense != nil }
 
-    /// [v25.711] 要不要找附近去過的店：新增變動支出、而且不是從某個地方帶著分類／名稱／行程進來的
-    ///（車子卡、房屋卡、行程某一站、補記差額各有自己要記的東西；刷卡記一筆、小工具照樣有）
+    /// [v25.711] 要不要找附近去過的店：新增變動支出，而且不是從某個地方帶著名稱、車子、房子、行程進來的
+    ///（車子卡、房屋卡、行程某一站、補記差額各有自己要記的東西）；補記別天的（漏記的支出）不找——現在附近的店跟那一天無關。
+    /// 刷卡記一筆、小工具照樣有；小工具先選了分類的，那一類排前面（nearbyPreferred）
     private var nearbyEnabled: Bool {
         guard !isEditing, expenseType == .variable else { return false }
         guard let p = preset else { return true }
-        return p.variableCategory == nil && p.title == nil && p.linkedTripPlanId == nil
+        if let d = p.date, !Calendar.current.isDateInToday(d) { return false }
+        return p.title == nil && p.linkedTripPlanId == nil
             && p.linkedVehicleId == nil && p.linkedRealEstateId == nil && p.assetLink == nil
+            && p.vehicleExpenseCategory == nil && p.realEstateExpenseCategory == nil
             && p.showVehicleSection != true
     }
 
-    /// [v25.711] 附近去過的店那一段：還沒填店名、還沒選地點才出現（點了一家、自己打了字就收起來；按名稱欄的 ✕ 清掉又會回來）
+    /// [v25.711] 小工具先選了分類：那一類的店排前面
+    private var nearbyPreferred: VariableCategory? { preset?.variableCategory }
+
+    /// [v25.711] 還沒開始填：第一次找到附近的店時才放上去（NearbyPlacesTracker.canStart）
+    private var nearbyCanStart: Bool {
+        amountText.isEmpty && !amountFieldFocused
+            && placeQueryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// [v25.711] 附近去過的店那一段：店名那一欄空著、還沒選地點才出現（點了一家、自己打了字就收起來；
+    /// 按店名欄的 ✕ 清掉又會回來——汽車、房地產看的是地點那一列，名稱欄會自動命名，不看它）。
+    /// 股票、儲蓄險這種沒有地點的關聯資產不出現
     private var showNearbySection: Bool {
         nearbyEnabled && !nearbyPlaces.isEmpty && placeLatitude == nil
-            && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && placeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && selectedAssetLink != .stock && selectedAssetLink != .insurance
+            && placeQueryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     private var isInsurance: Bool { expenseType == .fixed && selectedFixedCategory == .insurance }
     private var isSavingsInsurance: Bool { isInsurance && selectedInsuranceSubCategory == .savings }
@@ -916,7 +930,7 @@ struct AddExpenseView: View {
             AnyView(Form {
                 // [v25.711] 最上面：500 公尺內去過的店（點一下帶入店名、地址、分類，再填金額就好）
                 if showNearbySection {
-                    AnyView(NearbyVisitedSection(places: nearbyPlaces) { applyNearby($0) })
+                    AnyView(NearbyVisitedSection(places: nearbyPlaces, compact: sheetDetent != .large) { applyNearby($0) })
                 }
                 // 美化 v2：即時金額預覽卡（金額 > 0 時 spring 滑入）
                 if (Double(amountText) ?? 0) > 0 {
@@ -1072,7 +1086,8 @@ struct AddExpenseView: View {
                                                }))
                 })))
             // [v25.711] 表單出現、位置到了（位置常比畫面晚到）就找附近去過的店
-            .modifier(NearbyPlacesTracker(enabled: nearbyEnabled, expenses: store.expenses, places: $nearbyPlaces))
+            .modifier(NearbyPlacesTracker(enabled: nearbyEnabled, canStart: nearbyCanStart, expenses: store.expenses,
+                                          preferred: nearbyPreferred, places: $nearbyPlaces))
             .onAppear {
                 // [v25.660] 整段只在第一次出現時做：表單上面蓋過全螢幕畫面（掃發票、照片區的拍照）再收起來，
                 // onAppear 會再跑一次——再跑會把 preset 的分類、金額、名稱蓋回去（使用者改過的、掃發票帶的都不見）、
@@ -1661,7 +1676,8 @@ struct AddExpenseView: View {
         .onAppear {
             LocationProvider.shared.requestIfNeeded()
             restaurantCompleter.setRegion(LocationProvider.shared.searchRegion)
-            if !placeQueryText.isEmpty { restaurantCompleter.queryFragment = placeQueryText }
+            // [v25.711] 已經有座標（點了附近去過的店、編輯舊的一筆）就不拿店名去搜 Apple 地圖：要改才打字，打字時照舊會搜
+            if !placeQueryText.isEmpty && !hasResolvedPlace { restaurantCompleter.queryFragment = placeQueryText }
             cachedPastSuggestions = computePastSuggestions()
         }
         .onChange(of: placeQueryText) { _, newValue in
@@ -1690,7 +1706,7 @@ struct AddExpenseView: View {
         }
         .onChange(of: locationProvider.lastLocation) { _, _ in
             restaurantCompleter.setRegion(LocationProvider.shared.searchRegion)
-            if !placeQueryText.isEmpty { restaurantCompleter.queryFragment = placeQueryText }
+            if !placeQueryText.isEmpty && !hasResolvedPlace { restaurantCompleter.queryFragment = placeQueryText }   // [v25.711] 同上
         }
     }
 
@@ -1931,24 +1947,39 @@ struct AddExpenseView: View {
     /// 先換分類再寫店名：汽車、房地產的店名在地點列（placeName），其餘在名稱欄（title）——placeQuery 照換好的分類綁
     private func applyNearby(_ p: NearbyVisitedPlace) {
         let before = placeQueryText
+        // 店名欄原本在不在、是不是另一欄（點了之後同一個欄位還在，才會收到一次「字變了」；欄位換了就不會收到）
+        let hadField = supportsPlacePicker
+        let wasSeparate = usesSeparatePlaceField
         switch p.category {
         case .vehicle:
             selectedVariableCategory = .vehicle
-            if let vid = p.vehicleId, financeStore.vehicles.contains(where: { $0.id == vid }) { pickVehicle(vid) }
+            if let vid = p.vehicleId, financeStore.vehicles.contains(where: { $0.id == vid }) {
+                pickVehicle(vid)
+            } else if selectedAssetLink != .none {
+                selectedAssetLink = .none   // 那台車不在了：不要留著別的關聯資產（股票、儲蓄險）
+            }
             if let vc = p.vehicleCategory { selectedVehicleExpenseCategory = vc }
         case .realEstate:
             selectedVariableCategory = .realEstate
+            // 上次那一筆連著房子、房子還在：一起連上（名稱照「項目 N：房名-類別」重新算、支出類別才存得進去；同車子）
+            if let rid = p.realEstateId, financeStore.realEstates.contains(where: { $0.id == rid }) {
+                realEstateLinkExisting = true
+                selectedRealEstateLinkId = rid
+                selectedAssetLink = .realEstate
+            } else if selectedAssetLink != .none {
+                selectedAssetLink = .none
+            }
             if let rc = p.realEstateCategory { selectedRealEstateExpenseCategory = rc }
         default:
             selectedVariableCategory = p.category
+            // 一般分類：不要留著別的關聯資產（股票會擋住存檔、汽車會多一段關聯汽車）
+            if selectedAssetLink != .none { selectedAssetLink = .none }
         }
         // 仍在飛行中的 Apple 候選 resolve 要作廢（同 applySuggestion）
         placeSelectionToken += 1
         placeQuery.wrappedValue = p.name
-        // 汽車、房地產的名稱欄是另一欄：空著就帶上次那一筆的名稱（名稱是必填；連了車子會自己換成「車名-分類」）
-        if usesSeparatePlaceField && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !p.title.isEmpty {
-            title = p.title
-        }
+        // 名稱欄不抄上次那一筆的名稱：汽車、房地產的名稱是自動命名（「車名-分類」「項目 N：房名-類別」），
+        // 抄過來會留著舊車名、舊的項目號碼；沒連上的話存檔時名稱空著會自己補分類名
         placeAddress = p.address
         placeLatitude = p.latitude
         placeLongitude = p.longitude
@@ -1956,8 +1987,18 @@ struct AddExpenseView: View {
         placeScopeStamp = placeScopeKey
         expandedSuggestions = false
         titleFieldFocused = false
-        // 店名欄的字換了：擋掉這一次的搜尋＋清地點（不然剛帶入的座標會被 onChange(placeQueryText) 清掉）
-        if placeQueryText != before { suppressNextCompleterUpdate = true }
+        // 店名欄的字換了、而且還是同一個欄位：擋掉這一次的搜尋＋清地點（不然剛帶入的座標會被 onChange(placeQueryText) 清掉）。
+        // 欄位換了（飲食的名稱欄 → 汽車的地點列）新的那一欄不會收到這一次，擋了反而會吃掉下一次真的打字
+        if hadField && usesSeparatePlaceField == wasSeparate && placeQueryText != before {
+            suppressNextCompleterUpdate = true
+        }
+        // 只剩金額：跳到金額欄、叫出數字鍵盤（汽車還沒選車的先讓人選車）
+        if amountText.isEmpty && (p.category != .vehicle || selectedVehicleId != nil) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                amountFieldFocused = true
+            }
+        }
     }
 
     /// 套用使用者選擇的候選
