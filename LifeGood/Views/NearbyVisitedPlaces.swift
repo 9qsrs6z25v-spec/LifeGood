@@ -40,6 +40,8 @@ struct NearbyVisitedPlace: Identifiable, Equatable {
     let realEstateCategory: RealEstateExpenseCategory?
     let vehicleId: UUID?
     let realEstateId: UUID?
+    /// [v25.712] 這家店最近一次的那一筆（帶入上次的付款、金額、同行的人）
+    let expenseId: UUID
 }
 
 enum NearbyVisitedPlaces {
@@ -142,7 +144,8 @@ enum NearbyVisitedPlaces {
                 vehicleCategory: e.vehicleExpenseCategory,
                 realEstateCategory: e.realEstateExpenseCategory,
                 vehicleId: e.linkedVehicleId,
-                realEstateId: e.linkedRealEstateId)
+                realEstateId: e.linkedRealEstateId,
+                expenseId: e.id)
         }
     }
 
