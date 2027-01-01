@@ -317,6 +317,8 @@ struct AddExpenseView: View {
     /// [v2 小工具] 自動聚焦只做一次：onAppear 再跑一次（從別的畫面回來）時不要又把鍵盤叫出來
     @State private var didAutoFocusAmount = false
     @State private var suppressNextCompleterUpdate = false
+    /// [v25.711] 附近去過的店（NearbyVisitedPlaces.swift；表單出現、位置到了才算，打字不重算）
+    @State private var nearbyPlaces: [NearbyVisitedPlace] = []
 
     // MARK: [v25.660] 掃電子發票（新增變動支出才有）
     /// 按了〔掃描電子發票〕（InvoiceScanSheets 接手後放回 false）
@@ -342,6 +344,23 @@ struct AddExpenseView: View {
     // MARK: - 條件判斷
 
     private var isEditing: Bool { editingExpense != nil }
+
+    /// [v25.711] 要不要找附近去過的店：新增變動支出、而且不是從某個地方帶著分類／名稱／行程進來的
+    ///（車子卡、房屋卡、行程某一站、補記差額各有自己要記的東西；刷卡記一筆、小工具照樣有）
+    private var nearbyEnabled: Bool {
+        guard !isEditing, expenseType == .variable else { return false }
+        guard let p = preset else { return true }
+        return p.variableCategory == nil && p.title == nil && p.linkedTripPlanId == nil
+            && p.linkedVehicleId == nil && p.linkedRealEstateId == nil && p.assetLink == nil
+            && p.showVehicleSection != true
+    }
+
+    /// [v25.711] 附近去過的店那一段：還沒填店名、還沒選地點才出現（點了一家、自己打了字就收起來；按名稱欄的 ✕ 清掉又會回來）
+    private var showNearbySection: Bool {
+        nearbyEnabled && !nearbyPlaces.isEmpty && placeLatitude == nil
+            && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && placeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     private var isInsurance: Bool { expenseType == .fixed && selectedFixedCategory == .insurance }
     private var isSavingsInsurance: Bool { isInsurance && selectedInsuranceSubCategory == .savings }
     private var isLoan: Bool { expenseType == .fixed && selectedFixedCategory == .loan }
@@ -895,6 +914,10 @@ struct AddExpenseView: View {
     var body: some View {
         NavigationStack {
             AnyView(Form {
+                // [v25.711] 最上面：500 公尺內去過的店（點一下帶入店名、地址、分類，再填金額就好）
+                if showNearbySection {
+                    AnyView(NearbyVisitedSection(places: nearbyPlaces) { applyNearby($0) })
+                }
                 // 美化 v2：即時金額預覽卡（金額 > 0 時 spring 滑入）
                 if (Double(amountText) ?? 0) > 0 {
                     AnyView(Section {
@@ -1048,6 +1071,8 @@ struct AddExpenseView: View {
                                                    if d.isHosted { clearPaymentForHosted() }
                                                }))
                 })))
+            // [v25.711] 表單出現、位置到了（位置常比畫面晚到）就找附近去過的店
+            .modifier(NearbyPlacesTracker(enabled: nearbyEnabled, expenses: store.expenses, places: $nearbyPlaces))
             .onAppear {
                 // [v25.660] 整段只在第一次出現時做：表單上面蓋過全螢幕畫面（掃發票、照片區的拍照）再收起來，
                 // onAppear 會再跑一次——再跑會把 preset 的分類、金額、名稱蓋回去（使用者改過的、掃發票帶的都不見）、
@@ -1900,6 +1925,39 @@ struct AddExpenseView: View {
         }
 
         return output
+    }
+
+    /// [v25.711] 點了附近去過的店：分類（汽車再帶車子、支出類別；房地產帶支出類別）、店名、地址、座標一起帶入，只剩金額要填。
+    /// 先換分類再寫店名：汽車、房地產的店名在地點列（placeName），其餘在名稱欄（title）——placeQuery 照換好的分類綁
+    private func applyNearby(_ p: NearbyVisitedPlace) {
+        let before = placeQueryText
+        switch p.category {
+        case .vehicle:
+            selectedVariableCategory = .vehicle
+            if let vid = p.vehicleId, financeStore.vehicles.contains(where: { $0.id == vid }) { pickVehicle(vid) }
+            if let vc = p.vehicleCategory { selectedVehicleExpenseCategory = vc }
+        case .realEstate:
+            selectedVariableCategory = .realEstate
+            if let rc = p.realEstateCategory { selectedRealEstateExpenseCategory = rc }
+        default:
+            selectedVariableCategory = p.category
+        }
+        // 仍在飛行中的 Apple 候選 resolve 要作廢（同 applySuggestion）
+        placeSelectionToken += 1
+        placeQuery.wrappedValue = p.name
+        // 汽車、房地產的名稱欄是另一欄：空著就帶上次那一筆的名稱（名稱是必填；連了車子會自己換成「車名-分類」）
+        if usesSeparatePlaceField && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !p.title.isEmpty {
+            title = p.title
+        }
+        placeAddress = p.address
+        placeLatitude = p.latitude
+        placeLongitude = p.longitude
+        placeFill.markFilled(name: p.name, address: p.address ?? "")
+        placeScopeStamp = placeScopeKey
+        expandedSuggestions = false
+        titleFieldFocused = false
+        // 店名欄的字換了：擋掉這一次的搜尋＋清地點（不然剛帶入的座標會被 onChange(placeQueryText) 清掉）
+        if placeQueryText != before { suppressNextCompleterUpdate = true }
     }
 
     /// 套用使用者選擇的候選

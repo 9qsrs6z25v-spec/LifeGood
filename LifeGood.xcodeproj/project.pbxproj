@@ -119,6 +119,7 @@
 		A01B000001000006 /* VariableExpenseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000006 /* VariableExpenseView.swift */; };
 		A01B000001000007 /* FixedExpenseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000007 /* FixedExpenseView.swift */; };
 		A01B000001000008 /* AddExpenseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000008 /* AddExpenseView.swift */; };
+		A01B000001001714 /* NearbyVisitedPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001714 /* NearbyVisitedPlaces.swift */; };
 		A01B000001000009 /* ChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001000009 /* ChartView.swift */; };
 		A01B00000100000D /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A00000100000D /* SettingsView.swift */; };
 		A01B000001001697 /* FloatingAddMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01A000001001697 /* FloatingAddMenu.swift */; };
@@ -641,6 +642,7 @@
 		A01A000001000006 /* VariableExpenseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VariableExpenseView.swift; sourceTree = "<group>"; };
 		A01A000001000007 /* FixedExpenseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixedExpenseView.swift; sourceTree = "<group>"; };
 		A01A000001000008 /* AddExpenseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddExpenseView.swift; sourceTree = "<group>"; };
+		A01A000001001714 /* NearbyVisitedPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyVisitedPlaces.swift; sourceTree = "<group>"; };
 		A01A000001000009 /* ChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartView.swift; sourceTree = "<group>"; };
 		A01A00000100000D /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A01A000001001697 /* FloatingAddMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingAddMenu.swift; sourceTree = "<group>"; };
@@ -1366,6 +1368,7 @@
 				A01A000001000006 /* VariableExpenseView.swift */,
 				A01A000001000007 /* FixedExpenseView.swift */,
 				A01A000001000008 /* AddExpenseView.swift */,
+				A01A000001001714 /* NearbyVisitedPlaces.swift */,
 				A01A000001000009 /* ChartView.swift */,
 				A01A00000100001C /* IncomeView.swift */,
 				A01A00000100001D /* AddIncomeView.swift */,
@@ -1967,6 +1970,7 @@
 				A01B000001000006 /* VariableExpenseView.swift in Sources */,
 				A01B000001000007 /* FixedExpenseView.swift in Sources */,
 				A01B000001000008 /* AddExpenseView.swift in Sources */,
+				A01B000001001714 /* NearbyVisitedPlaces.swift in Sources */,
 				A01B000001000009 /* ChartView.swift in Sources */,
 				A01B00000100000D /* SettingsView.swift in Sources */,
 				A01B000001001697 /* FloatingAddMenu.swift in Sources */,
@@ -2631,7 +2635,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1463;
+				CURRENT_PROJECT_VERSION = 1464;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -2652,7 +2656,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.710;
+				MARKETING_VERSION = 25.711;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -2696,7 +2700,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1463;
+				CURRENT_PROJECT_VERSION = 1464;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -2711,7 +2715,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 25.710;
+				MARKETING_VERSION = 25.711;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
