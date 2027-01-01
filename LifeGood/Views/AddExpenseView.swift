@@ -325,8 +325,17 @@ struct AddExpenseView: View {
     @State private var autoPaymentKey: String?
     /// 上次在這家店的金額（欄位還是這個字才標「上次的金額」；打字會整個換掉）
     @State private var lastVisitAmount: String?
-    /// 上一家店帶進來的同行的人
+    /// 上一家店帶進來的同行人員
     @State private var autoMembers: Set<String>?
+    /// 打開表單時的付款（換到一家沒有能用付款的店時放回去）
+    @State private var openPayment: PaymentSnap?
+    /// 上一家店帶進來的付款（還是這個＝沒改過，金額下面那一行列出「付款」）
+    @State private var lastVisitPaymentKey: String?
+    /// 帶入上次金額之前的幣別（〔清掉〕、換一家店時放回去）
+    @State private var currencyBeforeVisit: String?
+    /// 上一家店帶進來的節稅項目、禮金種類
+    @State private var autoTaxSub: TaxSavingSubCategory?
+    @State private var autoSocialSub: SocialSubCategory?
 
     // MARK: [v25.660] 掃電子發票（新增變動支出才有）
     /// 按了〔掃描電子發票〕（InvoiceScanSheets 接手後放回 false）
@@ -1109,7 +1118,10 @@ struct AddExpenseView: View {
                 applyPreset()
                 applyLastPayment()
                 // [v25.712] 自動帶的付款（上次用的）：選了去過的店時可以換成那家店的；刷卡記一筆帶進來的不算自動
-                if preset?.paymentCardId == nil && preset?.paymentBankId == nil { autoPaymentKey = paymentKey }
+                if preset?.paymentCardId == nil && preset?.paymentBankId == nil {
+                    autoPaymentKey = paymentKey
+                    openPayment = paymentSnap
+                }
                 focusAmountIfRequested()
                 captureInvoiceBaseline()
                 // 依進階開關決定初始 sheet 高度（須在 loadEditing 後再算，因為它可能會打開進階模式）
@@ -1321,10 +1333,11 @@ struct AddExpenseView: View {
                 TextField(isMortgage ? "每月房貸金額" : (isCarLoan ? "每月車貸金額" : (isSavingsInsurance ? "保費金額" : "金額")), text: $amountText)
                     .keyboardType(.decimalPad)
                     .focused($amountFieldFocused)
-                    // [v25.712] 還是上次在這家的金額：橘色，看得出來不是這次打的
-                    .foregroundStyle(amountIsLastVisit ? Color.orange : Color.primary)
+                    // [v25.712] 還是上次在這家的金額：橘色，看得出來不是這次打的（VoiceOver 也唸出來）
+                    .foregroundStyle(amountIsLastVisit ? Self.lastVisitTint : Color.primary)
+                    .accessibilityHint(amountIsLastVisit ? "上次在這家的金額，直接打新的數字會整個換掉" : "")
                 // 計算機：先算再填（例：多筆發票加總、帳單分攤），結果直接帶入金額
-                CalcFieldButton(text: $amountText, accent: expenseType == .variable ? .orange : .blue)
+                CalcFieldButton(text: calcAmountBinding, accent: expenseType == .variable ? .orange : .blue)   // [v25.712] 算出來的照一般帶入
                 // [v25.660] 掃電子發票（新增變動支出才有）：讀發票下方兩個 QR Code，只填空的欄位
                 if expenseType == .variable && editingExpense == nil {
                     InvoiceScanFieldButton {
@@ -1334,9 +1347,9 @@ struct AddExpenseView: View {
                 }
             }
 
-            // [v25.712] 上次在這家的金額：說一聲，免得沒改就存
-            if amountIsLastVisit {
-                AnyView(lastVisitAmountRow)
+            // [v25.712] 從上次帶入、還沒改過的欄位：列出來請人核對（免得沒改就存）
+            if !lastVisitFilledFields.isEmpty {
+                AnyView(lastVisitRow)
             }
 
             // [v25.660] 掃到的發票：讀到什麼、哪些欄位是發票帶進來的、付款沿用哪一個、AI 判斷到哪
@@ -2036,6 +2049,23 @@ struct AddExpenseView: View {
 
     // MARK: - [v25.712] 選了去過的店：帶入上次在那家店的資訊
 
+    /// 付款的樣子（打開表單時記一份：換到一家沒有能用付款的店時放回去）
+    private struct PaymentSnap: Equatable {
+        var card: UUID?
+        var bank: UUID?
+        var currency: String
+    }
+
+    private var paymentSnap: PaymentSnap {
+        PaymentSnap(card: selectedCreditCardMilestoneId, bank: selectedBankMilestoneId, currency: selectedBankCurrency)
+    }
+
+    private func restorePayment(_ s: PaymentSnap) {
+        selectedCreditCardMilestoneId = s.card
+        selectedBankMilestoneId = s.bank
+        selectedBankCurrency = s.currency
+    }
+
     /// 現在的付款（比對「是不是自動帶的」用）
     private var paymentKey: String {
         "\(selectedCreditCardMilestoneId?.uuidString ?? "")|\(selectedBankMilestoneId?.uuidString ?? "")|\(selectedBankCurrency)"
@@ -2047,28 +2077,62 @@ struct AddExpenseView: View {
         return amountText == auto
     }
 
-    /// 「上次在這家的金額」那一行：打新的數字會整個換掉；〔清掉〕
-    private var lastVisitAmountRow: some View {
-        HStack(spacing: 6) {
+    /// 上次帶進來、還沒改過的欄位（金額下面那一行列出來，請人核對）
+    private var lastVisitFilledFields: [String] {
+        var out: [String] = []
+        if amountIsLastVisit { out.append("金額") }
+        if let k = lastVisitPaymentKey, k == paymentKey { out.append("付款") }
+        if let m = autoMembers, !m.isEmpty, m == selectedDiningMembers { out.append("同行人員") }
+        return out
+    }
+
+    /// 上次帶進來的字色：淺色模式用深一點的橘（白底上看得清楚），深色模式用系統橘
+    private static let lastVisitTint = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor.systemOrange : UIColor(red: 0.70, green: 0.35, blue: 0.0, alpha: 1)
+    })
+
+    /// 「從上次帶入：金額、付款，請核對」；金額還是上次的才有〔清掉金額〕
+    private var lastVisitRow: some View {
+        let fields = lastVisitFilledFields
+        let text = "從上次在這家帶入：" + fields.joined(separator: "、") + "，請核對"
+            + (amountIsLastVisit ? "；直接打新的金額會整個換掉" : "")
+        return HStack(spacing: 6) {
             Image(systemName: "clock.arrow.circlepath")
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(Self.lastVisitTint)
                 .accessibilityHidden(true)
-            Text("上次在這家的金額，直接打新的數字會整個換掉")
+            Text(text)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button("清掉") {
-                lastVisitAmount = nil
-                amountText = ""
+            if amountIsLastVisit {
+                Button("清掉") { clearLastVisitAmount() }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("清掉上次的金額")
+                    .accessibilityInputLabels(["清掉", "清掉上次的金額"])
             }
-            .font(.caption.weight(.semibold))
-            .buttonStyle(.borderless)
         }
     }
 
-    /// 金額欄還是上次的金額時打字：接在後面的那幾個字換掉整段（像全選之後打字）；刪字、用計算機就照一般改。改過一次就不再標「上次」
+    /// 〔清掉〕：金額清空、幣別放回帶入之前的
+    private func clearLastVisitAmount() {
+        lastVisitAmount = nil
+        amountText = ""
+        if let c = currencyBeforeVisit { selectedCurrencyCode = c }
+        currencyBeforeVisit = nil
+    }
+
+    /// 計算機用的金額：算出來的結果照一般帶入（不當成「接在上次的金額後面打字」）
+    private var calcAmountBinding: Binding<String> {
+        Binding(get: { amountText }, set: { new in
+            lastVisitAmount = nil
+            amountText = new
+        })
+    }
+
+    /// 金額欄還是上次的金額時打字：接在後面的那幾個字換掉整段（像全選之後打字）；刪字就照一般改。改過一次就不再標「上次」
     private func overwriteLastVisitAmount(old: String, new: String) {
         guard let auto = lastVisitAmount, old == auto, new != auto else { return }
         lastVisitAmount = nil
@@ -2077,48 +2141,68 @@ struct AddExpenseView: View {
         }
     }
 
-    /// 選了以前去過的店（附近去過的店、名稱欄的「之前去過」）：照那家店最近一次的那一筆帶入付款、金額、子分類、同行的人。
+    /// 選了以前去過的店（附近去過的店、名稱欄的「之前去過」）：照那家店最近一次的那一筆帶入付款、金額、子分類、同行人員。
+    /// expenseId＝nil（選了 Apple 地圖的候選）：只把上一家店自動帶進來、還沒改過的收回去。
     /// • 照片、日期、備註不帶；分帳不帶（誰付多少照這次的預設）。
-    /// • 已經自己改過的欄位不蓋：付款不是自動帶的、金額自己打過、同行的人自己選過，那一欄就不動。
-    /// • 上次是別人請客（0 元）：金額、付款都不帶（照現在的）；同行的人照帶。
-    /// • 那張卡停用了、那個帳戶收起來了：付款照現在的；名單裡已經沒有的人不帶。
+    /// • 已經自己改過的欄位不蓋：付款不是自動帶的、金額自己打過、同行人員自己選過或改過誰付多少，那一欄就不動。
+    /// • 上次是別人請客（0 元）：金額、付款不帶；同行人員照帶。
+    /// • 那張卡停用了、那個帳戶收起來了：付款回到打開表單時的；名單裡已經沒有的人不帶。
+    /// • 基本模式看不到同行人員、禮金種類：不帶（不然存了看不到的東西）；金額帶自己那一份（上次有人要還錢的話）
     private func applyLastVisit(_ expenseId: UUID?) {
-        guard !isEditing, expenseType == .variable, let id = expenseId,
-              let e = store.expenses.first(where: { $0.id == id }) else { return }
-        let split: ExpenseSplit? = ExpenseSplitStore.shared.index.split(for: e)
-        let hosted: Bool = (split?.isHosted ?? false) || e.amount <= 0
+        guard !isEditing, expenseType == .variable else { return }
+        let e: Expense? = expenseId.flatMap { id in store.expenses.first(where: { $0.id == id }) }
+        let split: ExpenseSplit? = e.flatMap { ExpenseSplitStore.shared.index.split(for: $0) }
+        let hosted: Bool = e.map { $0.amount <= 0 || (split?.isHosted ?? false) } ?? true
 
-        // 付款
-        if !hosted, let auto = autoPaymentKey, auto == paymentKey {
-            if let cid = e.linkedCreditCardMilestoneId {
-                if let card = creditCardMilestones.first(where: { $0.id == cid }) {
-                    selectedCreditCardMilestoneId = card.id
-                    selectedBankMilestoneId = card.linkedBankMilestoneId
-                    selectedBankCurrency = "NT$"
+        // 付款（還是自動帶的才動）
+        if let auto = autoPaymentKey, auto == paymentKey {
+            var applied = false
+            if let e, !hosted {
+                if let cid = e.linkedCreditCardMilestoneId {
+                    if let card = creditCardMilestones.first(where: { $0.id == cid }) {
+                        selectedCreditCardMilestoneId = card.id
+                        selectedBankMilestoneId = card.linkedBankMilestoneId
+                        selectedBankCurrency = "NT$"
+                        applied = true
+                    }
+                } else if let bid = e.linkedBankMilestoneId {
+                    let facts = lifeStore.wealthFacts(expense: store, finance: financeStore)
+                    if let acc = bankChoices(facts).first(where: { $0.id == bid }) {
+                        let want: String = e.linkedBankCurrency ?? "NT$"
+                        let codes = bankChoiceCodes(acc)
+                        pickBank(acc.id, code: codes.contains(want) ? want : (codes.first ?? "NT$"))
+                        applied = true
+                    }
+                } else {
+                    clearPaymentForHosted()   // 上次在這家沒選付款（付現）：照那家店的
+                    applied = true
                 }
-            } else if let bid = e.linkedBankMilestoneId {
-                let facts = lifeStore.wealthFacts(expense: store, finance: financeStore)
-                if let acc = bankChoices(facts).first(where: { $0.id == bid }) {
-                    let want: String = e.linkedBankCurrency ?? "NT$"
-                    let codes = bankChoiceCodes(acc)
-                    pickBank(acc.id, code: codes.contains(want) ? want : (codes.first ?? "NT$"))
-                }
-            } else {
-                clearPaymentForHosted()   // 上次在這家沒選付款（付現）：照那家店的
             }
+            // 這家店沒有能用的（別人請客、卡停用、帳戶收起來）：回到打開表單時的
+            if !applied, let open = openPayment { restorePayment(open) }
             autoPaymentKey = paymentKey
+            lastVisitPaymentKey = applied ? paymentKey : nil
         }
 
-        // 金額（照那一筆的幣別還原；現在選了別的外幣、跟那一筆不同就不帶，免得數字跟幣別對不上）
-        let amountFree: Bool = amountText.trimmingCharacters(in: .whitespaces).isEmpty || amountIsLastVisit
-        if !hosted && amountFree {
+        // 金額：上一家店帶的先收回（幣別也放回去），再照這一家的帶
+        if amountIsLastVisit {
+            lastVisitAmount = nil
+            amountText = ""
+            if let c = currencyBeforeVisit { selectedCurrencyCode = c }
+            currencyBeforeVisit = nil
+        }
+        if let e, !hosted, amountText.trimmingCharacters(in: .whitespaces).isEmpty {
+            // 基本模式不記分帳：上次有人要還錢的話，帶自己那一份
+            let own: Double = advancedMode ? e.amount : ExpenseSplitStore.shared.index.ownAmount(e)
             var code: String = "NT$"
-            var value: Double = e.amount
+            var value: Double = own
             if e.currencyCode != "NT$", let rate = store.currencyRates.first(where: { $0.code == e.currencyCode }), rate.rate > 0 {
                 code = e.currencyCode
-                value = e.amount / rate.rate
+                value = own / rate.rate
             }
-            if selectedCurrencyCode == code || selectedCurrencyCode == "NT$" {
+            // 現在選了別的外幣、跟那一筆不同就不帶（數字跟幣別會對不上）
+            if value > 0 && (selectedCurrencyCode == code || selectedCurrencyCode == "NT$") {
+                currencyBeforeVisit = selectedCurrencyCode == code ? nil : selectedCurrencyCode
                 selectedCurrencyCode = code
                 let text = ExpenseAmountEdit.fieldText(value)
                 lastVisitAmount = text
@@ -2126,25 +2210,35 @@ struct AddExpenseView: View {
             }
         }
 
-        // 子分類（社交的禮金／紅包、節稅的捐款這類）：還是預設的才換
-        if e.variableCategory == selectedVariableCategory {
-            if selectedVariableCategory == .social, let ss = e.socialSubCategory, selectedSocialSubCategory == .birthdayGift {
-                selectedSocialSubCategory = ss
-            }
-            if selectedVariableCategory == .taxSaving, let ts = e.taxSavingSubCategory, selectedTaxSavingSubCategory == .donation {
+        // 子分類：節稅項目（一直看得到）、禮金種類（進階模式才看得到）。還是預設的、或上一家店帶的才換
+        if let e, e.variableCategory == selectedVariableCategory {
+            if selectedVariableCategory == .taxSaving, let ts = e.taxSavingSubCategory,
+               selectedTaxSavingSubCategory == (autoTaxSub ?? .donation) {
                 selectedTaxSavingSubCategory = ts
+                autoTaxSub = ts
+            }
+            if advancedMode, selectedVariableCategory == .social, let ss = e.socialSubCategory,
+               selectedSocialSubCategory == (autoSocialSub ?? .birthdayGift) {
+                selectedSocialSubCategory = ss
+                autoSocialSub = ss
             }
         }
 
-        // 同行的人（這個分類有同行人員才帶；名單裡已經沒有的人不帶）
-        let membersFree: Bool = selectedDiningMembers.isEmpty || selectedDiningMembers == (autoMembers ?? [])
-        if Self.memberCategories.contains(selectedVariableCategory) && membersFree {
-            var allowed = Set(diningGroups.flatMap { $0.people.map(\.name) })
-            if !splitMeName.isEmpty { allowed.insert(splitMeName) }
-            let names = SplitPeople.loadedMembers(diningMember: e.diningMember, split: split).intersection(allowed)
+        // 同行人員（進階模式、這個分類有同行人員才帶；改過誰付多少就不動；名單裡已經沒有的人不帶）
+        let membersFree: Bool = splitDraft == nil
+            && (selectedDiningMembers.isEmpty || selectedDiningMembers == (autoMembers ?? []))
+        if advancedMode && Self.memberCategories.contains(selectedVariableCategory) && membersFree {
+            var names: Set<String> = []
+            if let e {
+                var allowed = Set(socialRecipientGroups.flatMap { $0.people.map(\.name) })
+                allowed.formUnion(SplitPeople.recentCompanions(expenses: store.expenses, meName: splitMeName,
+                                                               now: Date(), calendar: .current))
+                if !splitMeName.isEmpty { allowed.insert(splitMeName) }
+                names = SplitPeople.loadedMembers(diningMember: e.diningMember, split: split).intersection(allowed)
+            }
             if !names.isEmpty || autoMembers != nil {
                 selectedDiningMembers = names
-                autoMembers = names
+                autoMembers = names.isEmpty ? nil : names
             }
         }
     }
@@ -2171,6 +2265,8 @@ struct AddExpenseView: View {
             applyLastVisit(item.expenseId)
             focusAmountAfterPick()
         case .apple:
+            // [v25.712] 換成一家沒記過帳的店：上一家店自動帶進來、還沒改過的收回去
+            applyLastVisit(nil)
             // 先帶 fallback，再呼叫 resolve 補完整地址 / 座標
             placeAddress = item.address
             placeLatitude = nil
@@ -4163,10 +4259,16 @@ struct AddExpenseView: View {
 
                 Text(previewAmountString(amount))
                     .font(.system(size: 26, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(amountIsLastVisit ? Self.lastVisitTint : Color.primary)   // [v25.712]
                     .contentTransition(.numericText())
                     .minimumScaleFactor(0.65)
                     .lineLimit(1)
+                // [v25.712] 還是上次在這家的金額：大字下面也說一聲
+                if amountIsLastVisit {
+                    Text("上次在這家的金額")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Self.lastVisitTint)
+                }
             }
 
             Spacer()
@@ -6125,10 +6227,15 @@ extension AddExpenseView {
 
         // 金額：空的（或還是上一張帶的）才填；幣別一起改回台幣，不然存檔時會乘匯率
         let amountNow = amountText.trimmingCharacters(in: .whitespaces)
-        if amountNow.isEmpty || amountNow == previous?.amount {
-            // 掃之前選的幣別記著（✕ 清掉金額時放回去）；換一張時沿用第一張之前的
+        // [v25.712] 還是上次在這家的金額（猜的）也算空的：發票上的才是真的
+        let wasLastVisit = amountIsLastVisit
+        if amountNow.isEmpty || wasLastVisit || amountNow == previous?.amount {
+            // 掃之前選的幣別記著（✕ 清掉金額時放回去）；換一張時沿用第一張之前的；上次的金額帶了外幣的，放回帶入之前的
             scan.filled.currencyBefore = (previous?.amount != nil && amountNow == previous?.amount)
-                ? (previous?.currencyBefore ?? selectedCurrencyCode) : selectedCurrencyCode
+                ? (previous?.currencyBefore ?? selectedCurrencyCode)
+                : (wasLastVisit ? (currencyBeforeVisit ?? selectedCurrencyCode) : selectedCurrencyCode)
+            lastVisitAmount = nil
+            currencyBeforeVisit = nil
             amountText = String(data.total)
             selectedCurrencyCode = "NT$"
             scan.filled.amount = amountText

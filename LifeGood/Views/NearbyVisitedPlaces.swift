@@ -323,6 +323,6 @@ struct NearbyVisitedRow: View {
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityHint("帶入店名、地址和分類，接著填金額")
+        .accessibilityHint("帶入店名、地址、分類，和上次在這家的付款、金額、同行人員")
     }
 }
