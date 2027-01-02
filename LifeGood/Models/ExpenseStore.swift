@@ -1223,5 +1223,7 @@ class ExpenseStore: ObservableObject {
         ExpenseKindStore.shared.clearAll()
         // [v25.634] 分帳那一包一起清（寫一包空的推上去）
         ExpenseSplitStore.shared.clearAll()
+        // [v25.713] 充電中（只存這支手機）一起清，照片一起刪
+        EVChargingStore.shared.clearAll()
     }
 }

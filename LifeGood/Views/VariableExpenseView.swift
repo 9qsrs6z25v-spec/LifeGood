@@ -57,6 +57,10 @@ struct VariableExpenseView: View {
     /// [v25.634] 誰還欠我入口（只有還沒還的總額大於 0 才出現）。跟看板一樣在 .task(id: store.modifyID) 裡算
     @State private var owed = SplitOwedSummary()
     @State private var owedSheet: SplitSheetToken? = nil
+    /// [v25.713] 最上面的「充電中」：點了補上結束的那一筆、要〔不記這次充電〕的那一筆（EVChargingSessions.swift）
+    @ObservedObject private var charging = EVChargingStore.shared
+    @State private var finishingCharge: EVChargingSession?
+    @State private var discardingCharge: EVChargingSession?
     @State private var debouncedSearchText: String = ""
     @State private var searchDebounceTask: Task<Void, Never>?
     @State private var cachedFilteredExpenses: [Expense] = []
@@ -129,6 +133,13 @@ struct VariableExpenseView: View {
     var body: some View {
         NavigationStack {
             AnyView(List {
+                // [v25.713] 充電中（插槍時先記的電費，還不算支出）：點一下補結束 %、度數、金額
+                if !charging.sessions.isEmpty {
+                    Section {
+                        EVChargingCards(style: .row, onOpen: { finishingCharge = $0 },
+                                        onDiscard: { discardingCharge = $0 })
+                    }
+                }
                 Section {
                     // [v25.526] 英雄卡（三格 KPI＋雙軌進度條＋超支小字）換成看板：天空＋市集
                     // （一家店一個分類，店面寬＝這個月那一類花多少），見 MoneyBoards.swift
@@ -221,7 +232,9 @@ struct VariableExpenseView: View {
                     .appStores()
             }
             // [v25.634] 詳情卡＋誰還欠我兩個 sheet 收成一個修飾器（body 25.633 是 19 層，多掛一個 .sheet 會變 20）
-            .modifier(VariableCardSheets(previewExpense: $previewExpense, owedSheet: $owedSheet))
+            // [v25.713] 充電中補上結束、〔不記這次充電〕也收在這一個修飾器裡（不多一層）
+            .modifier(VariableCardSheets(previewExpense: $previewExpense, owedSheet: $owedSheet,
+                                         finishingCharge: $finishingCharge, discardingCharge: $discardingCharge))
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
@@ -713,6 +726,8 @@ struct VariableExpenseView: View {
 fileprivate struct VariableCardSheets: ViewModifier {
     @Binding var previewExpense: Expense?
     @Binding var owedSheet: SplitSheetToken?
+    @Binding var finishingCharge: EVChargingSession?
+    @Binding var discardingCharge: EVChargingSession?
 
     func body(content: Content) -> some View {
         content
@@ -724,6 +739,7 @@ fileprivate struct VariableCardSheets: ViewModifier {
                 OwedListView(opensCards: true)
                     .appStores()
             }
+            .modifier(EVChargingSheets(finishing: $finishingCharge, discarding: $discardingCharge))
     }
 }
 

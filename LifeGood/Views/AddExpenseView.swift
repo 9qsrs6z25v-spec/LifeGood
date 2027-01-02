@@ -73,6 +73,9 @@ struct AddExpenseView: View {
     /// [v25.615] 房屋卡〔＋ 記一筆〕→ 稅費 才帶（預設 nil，既有呼叫端不用改）：按表單上方〔只繳這一次〕叫它，
     /// 房屋卡把 sheet 換成變動・房子「稅費」那張（oneTimeSwitchSection；只在新增、選了「稅費」時出現）
     var onSwitchToOneTime: (() -> Void)? = nil
+    /// [v25.713] 從記帳頁「充電中」卡片點進來：補上那一次充電（結束 %、度數、金額），按〔新增〕才變成正式的電費
+    ///（EVChargingSessions.swift；預設 nil，既有呼叫端不用改）
+    var chargingSession: EVChargingSession? = nil
 
     // MARK: - 基本欄位
 
@@ -336,6 +339,12 @@ struct AddExpenseView: View {
     /// 上一家店帶進來的節稅項目、禮金種類
     @State private var autoTaxSub: TaxSavingSubCategory?
     @State private var autoSocialSub: SocialSubCategory?
+    // [v25.713] 開始充電（EVChargingSessions.swift）
+    /// 這張表單正在補的那一筆充電中（卡片點進來、或車輛區按〔補那一次〕）；nil＝一般的記帳
+    @State private var activeCharging: EVChargingSession?
+    /// 同一台車已經有一筆充電中、又按〔開始充電〕：先問要不要換掉
+    @State private var chargingReplaceAsk: EVChargingSession?
+    @ObservedObject private var chargingStore = EVChargingStore.shared
 
     // MARK: [v25.660] 掃電子發票（新增變動支出才有）
     /// 按了〔掃描電子發票〕（InvoiceScanSheets 接手後放回 false）
@@ -1108,6 +1117,8 @@ struct AddExpenseView: View {
             // [v25.711] 表單出現、位置到了（位置常比畫面晚到）就找附近去過的店
             .modifier(NearbyPlacesTracker(enabled: nearbyEnabled, canStart: nearbyCanStart, expenses: store.expenses,
                                           preferred: nearbyPreferred, places: $nearbyPlaces))
+            // [v25.713] 同一台車已經有一筆充電中又按〔開始充電〕：先問要不要換掉
+            .modifier(EVChargingReplaceDialog(ask: $chargingReplaceAsk, onConfirm: { startCharging(replacing: true) }))
             .onAppear {
                 // [v25.660] 整段只在第一次出現時做：表單上面蓋過全螢幕畫面（掃發票、照片區的拍照）再收起來，
                 // onAppear 會再跑一次——再跑會把 preset 的分類、金額、名稱蓋回去（使用者改過的、掃發票帶的都不見）、
@@ -1122,6 +1133,8 @@ struct AddExpenseView: View {
                     autoPaymentKey = paymentKey
                     openPayment = paymentSnap
                 }
+                // [v25.713] 從「充電中」卡片點進來：帶回插槍時填的（起始 %、里程、日期，和那時候填好的充電站、付款…）
+                if let s = chargingSession { applyCharging(s, fromAppear: true) }
                 focusAmountIfRequested()
                 captureInvoiceBaseline()
                 // 依進階開關決定初始 sheet 高度（須在 loadEditing 後再算，因為它可能會打開進階模式）
@@ -1633,7 +1646,8 @@ struct AddExpenseView: View {
     /// dismiss() 完全不清理，這些照片會永久留在磁碟並被 CloudKit 備份同步上去，變成孤兒檔案。
     /// 比照 RenovationPhotoEditor.cancel() 同型寫法：只刪「原本沒有」的新增檔案，既有照片不動。
     private func cancelAddExpense() {
-        let originalPhotos = Set(editingExpense?.photoFileNames ?? [])
+        // [v25.713] 充電中那一筆的照片也是「打開時就有」的：取消不刪（那一筆還留著）
+        let originalPhotos = Set(editingExpense?.photoFileNames ?? []).union(activeCharging?.photoFileNames ?? [])
         for name in photoFileNames where !originalPhotos.contains(name) {
             Expense.deletePhoto(name)
         }
@@ -3634,6 +3648,8 @@ struct AddExpenseView: View {
                 Text("尚無車輛，請先在理財模式新增汽車")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
+                // [v25.713] 補那一次充電中：最上面說一聲
+                if activeCharging != nil { chargingFinishBanner }
                 Picker("選擇車輛", selection: $selectedVehicleId) {
                     Text("請選擇").tag(nil as UUID?)
                     ForEach(financeStore.vehicles) { v in
@@ -3665,31 +3681,7 @@ struct AddExpenseView: View {
                 // [v25.312] 電費類別的充電資訊：度數＋電量 %（皆選填），
                 // 供車輛卡片算每度電價、推估電池容量等 KPI 與趨勢圖
                 if selectedVehicleExpenseCategory == .electricity {
-                    HStack {
-                        Text("充電度數")
-                        Spacer()
-                        TextField("選填", text: $evKwhText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 90)
-                        Text("kWh").foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Text("電量")
-                        Spacer()
-                        TextField("從", text: $evFromText)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 52)
-                        Text("%").foregroundStyle(.secondary)
-                        Image(systemName: "arrow.right")
-                            .font(.caption2).foregroundStyle(.tertiary)
-                        TextField("到", text: $evToText)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 52)
-                        Text("%").foregroundStyle(.secondary)
-                    }
+                    evChargeInputRows
                 }
                 // [v25.539] 油錢：公升數（選填，決定 7）。有了它才算得出每公升、油耗；
                 // 每公升就寫在欄名下面，邊打邊看得到跟加油站的價錢對不對得上
@@ -3698,24 +3690,12 @@ struct AddExpenseView: View {
                 }
                 // [v25.539] 里程錶不再只給充電：油錢、保養、維修也記（決定 7），一年開多少、多久保養一次都靠它
                 if Self.odometerCategories.contains(selectedVehicleExpenseCategory) {
-                    HStack {
-                        Text("里程錶")
-                        Spacer()
-                        TextField("選填", text: $evOdoText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 130)
-                        Text("公里").foregroundStyle(.secondary)
-                    }
+                    odometerRow
                 }
-                if selectedVehicleExpenseCategory == .electricity, let perKwh = evPricePerKwhText {
-                    HStack {
-                        Text("每度電價").foregroundStyle(.secondary)
-                        Spacer()
-                        Text(perKwh)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.teal)
-                    }
+                if selectedVehicleExpenseCategory == .electricity {
+                    evPerKwhRow
+                    // [v25.713] 〔開始充電，充完再補〕（新增才有）
+                    if showsChargingStart { chargingStartRows }
                 }
             }
         } header: {
@@ -3727,6 +3707,302 @@ struct AddExpenseView: View {
 
     /// [v25.539] 里程錶可以記的支出類別（存在 evOdometer 這一欄，讀的時候用 Expense.odometer）
     private static let odometerCategories: Set<VehicleVariableCategory> = [.fuel, .electricity, .maintenance, .repair]
+
+    // MARK: - [v25.713] 電費那幾列（進階的車輛區、基本模式選了電費共用）、開始充電
+
+    /// 充電度數、電量 %（從 → 到）
+    @ViewBuilder
+    private var evChargeInputRows: some View {
+        HStack {
+            Text("充電度數")
+            Spacer()
+            TextField("選填", text: $evKwhText)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 90)
+            Text("kWh").foregroundStyle(.secondary)
+        }
+        HStack {
+            Text("電量")
+            Spacer()
+            TextField("從", text: $evFromText)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 52)
+                .accessibilityLabel("起始電量")
+            Text("%").foregroundStyle(.secondary)
+            Image(systemName: "arrow.right")
+                .font(.caption2).foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            TextField("到", text: $evToText)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 52)
+                .accessibilityLabel("結束電量")
+            Text("%").foregroundStyle(.secondary)
+        }
+    }
+
+    /// 里程錶一列：沒填時欄位裡寫這台車上次的里程（參考用）
+    private var odometerRow: some View {
+        HStack {
+            Text("里程錶")
+            Spacer()
+            TextField(lastOdometerKm.map { "上次 " + EVChargingText.km($0) } ?? "選填", text: $evOdoText)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 130)
+            Text("公里").foregroundStyle(.secondary)
+        }
+    }
+
+    /// 這台車記帳裡最近一次的里程錶讀數（VehicleOdometer：比前面還小的誤填不算）；正在改的這一筆不算
+    private var lastOdometerKm: Double? {
+        guard let vid = targetVehicleId else { return nil }
+        let editingId = editingExpense?.id
+        let list = store.expenses.filter { $0.linkedVehicleId == vid && $0.id != editingId }
+        return VehicleOdometer(expenses: list).latestKm
+    }
+
+    /// 每度電價（有度數、金額才有）
+    @ViewBuilder
+    private var evPerKwhRow: some View {
+        if let perKwh = evPricePerKwhText {
+            HStack {
+                Text("每度電價").foregroundStyle(.secondary)
+                Spacer()
+                Text(perKwh)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.teal)
+            }
+        }
+    }
+
+    /// 基本模式選了「汽車・電費」：也給度數、電量、里程和〔開始充電〕（以前只有從車子頁打開、或進階模式才看得到）
+    @ViewBuilder
+    private var basicChargeRows: some View {
+        if activeCharging != nil { chargingFinishBanner }
+        evChargeInputRows
+        odometerRow
+        evPerKwhRow
+        if showsChargingStart { chargingStartRows }
+    }
+
+    /// 〔開始充電〕只給新增的變動電費（改舊的那一筆不給）
+    private var showsChargingStart: Bool {
+        !isEditing && expenseType == .variable && selectedVehicleExpenseCategory == .electricity
+    }
+
+    private var chargingFromValue: Double? {
+        Double(evFromText.trimmingCharacters(in: .whitespaces)).flatMap { (0...100).contains($0) ? $0 : nil }
+    }
+
+    private var chargingOdoValue: Double? {
+        Double(evOdoText.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+    }
+
+    /// 起始電量、里程有填但不對（超過 100 %、0 公里、不是數字）
+    private var chargingInputBad: Bool {
+        let from = evFromText.trimmingCharacters(in: .whitespaces)
+        let odo = evOdoText.trimmingCharacters(in: .whitespaces)
+        return (!from.isEmpty && chargingFromValue == nil) || (!odo.isEmpty && chargingOdoValue == nil)
+    }
+
+    /// 選了車、起始電量或里程至少填一個、填的都對
+    private var canStartCharging: Bool {
+        showsChargingStart && targetVehicleId != nil && !chargingInputBad
+            && (chargingFromValue != nil || chargingOdoValue != nil)
+    }
+
+    /// 這台車另一筆充電中（不是正在補的這一筆）
+    private var chargingConflict: EVChargingSession? {
+        guard let vid = targetVehicleId else { return nil }
+        return chargingStore.sessions.first { $0.vehicleId == vid && $0.id != activeCharging?.id }
+    }
+
+    private var chargingStartCaption: String {
+        if targetVehicleId == nil { return "先選車，再填起始電量 % 或里程" }
+        if chargingInputBad { return "電量要在 0～100 %，里程要大於 0" }
+        if chargingFromValue == nil && chargingOdoValue == nil {
+            return activeCharging != nil ? "起始電量 % 或里程至少留一個，才能先存著" : "填起始電量 % 或里程就能先存，金額充完再補"
+        }
+        if activeCharging != nil {
+            return "充完了：填結束 %、度數、金額，按〔新增〕存成電費。還沒充完就按這顆，先存著、一樣不算支出"
+        }
+        return "先存起始電量、里程，還不算支出；充完到記帳頁最上面的「充電中」補結束 %、度數、金額"
+    }
+
+    /// 這台車還有一筆充電中（可以〔補那一次〕）＋〔開始充電，充完再補〕／〔還沒充完，先存著〕
+    @ViewBuilder
+    private var chargingStartRows: some View {
+        if let other = chargingConflict {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("這台車還有一筆充電中")
+                        .font(.subheadline)
+                    Text(EVChargingText.summary(other, now: Date()))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 6)
+                // 正在補別的那一筆時不給換（照片、欄位會混在一起）
+                if activeCharging == nil {
+                    Button("補那一次") { applyCharging(other) }
+                        .buttonStyle(.bordered)
+                        .tint(EVChargingStyle.tint)
+                }
+            }
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            Button { startCharging() } label: {
+                Label(activeCharging == nil ? "開始充電，充完再補" : "還沒充完，先存著", systemImage: "bolt.car.fill")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(EVChargingStyle.tint)
+            .disabled(!canStartCharging)
+            Text(chargingStartCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// 補那一次充電中：車輛區最上面一行
+    @ViewBuilder
+    private var chargingFinishBanner: some View {
+        if let s = activeCharging {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "bolt.car.fill")
+                    .foregroundStyle(EVChargingStyle.tint)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("補上這次充電")
+                        .font(.subheadline.weight(.semibold))
+                    Text(EVChargingText.summary(s, now: Date()) + "。填結束 %、度數、金額，按〔新增〕才算電費")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// 〔開始充電，充完再補〕／〔還沒充完，先存著〕：把現在填的存成一筆充電中（還不算支出），關掉表單。
+    /// 同一台車已經有另一筆：先問（replacing＝問過了）
+    private func startCharging(replacing: Bool = false) {
+        guard canStartCharging, let vid = targetVehicleId else { return }
+        if !replacing, let other = chargingConflict {
+            chargingReplaceAsk = other
+            return
+        }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespaces)
+        let trimmedPlace = placeName.trimmingCharacters(in: .whitespaces)
+        let trimmedNote = note.trimmingCharacters(in: .whitespaces)
+        let keepCoordinate = supportsPlacePicker && placeScopeMatches
+        // 上次在這家帶進來、沒改過的金額是猜的：不留
+        let typedAmount: Double? = amountIsLastVisit ? nil : Double(amountText).flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+        let card = selectedCreditCardMilestoneId
+        let session = EVChargingSession(
+            id: activeCharging?.id ?? generatedNewExpenseId,
+            vehicleId: vid,
+            startedAt: date,
+            fromPct: chargingFromValue,
+            odometer: chargingOdoValue,
+            title: (trimmedTitle.isEmpty || trimmedTitle == vehicleDefaultTitle) ? nil : trimmedTitle,
+            placeName: (usesSeparatePlaceField && !trimmedPlace.isEmpty) ? trimmedPlace : nil,
+            placeAddress: keepCoordinate ? placeAddress : nil,
+            placeLatitude: keepCoordinate ? placeLatitude : nil,
+            placeLongitude: keepCoordinate ? placeLongitude : nil,
+            cardId: card,
+            bankId: card == nil ? selectedBankMilestoneId : nil,
+            bankCurrency: (card == nil && selectedBankMilestoneId != nil) ? selectedBankCurrency : nil,
+            note: trimmedNote.isEmpty ? nil : trimmedNote,
+            photoFileNames: photoFileNames.isEmpty ? nil : photoFileNames,
+            amount: typedAmount,
+            currencyCode: typedAmount != nil ? selectedCurrencyCode : nil,
+            kwh: Double(evKwhText).flatMap { $0 > 0 && $0.isFinite ? $0 : nil },
+            toPct: Double(evToText).flatMap { (0...100).contains($0) ? $0 : nil },
+            updatedAt: Date()
+        )
+        // 補那一次時拿掉的照片（插槍時拍的）：先存著就刪（同存檔）
+        if activeCharging != nil {
+            let kept = Set(photoFileNames)
+            for name in loadedPhotoNames where !kept.contains(name) { Expense.deletePhoto(name) }
+        }
+        EVChargingStore.shared.save(session)
+        dismiss()
+    }
+
+    /// 帶回一筆充電中：卡片點進來（onAppear），或車輛區按〔補那一次〕。
+    /// 起始 %、里程、日期照那一筆；那時候填好的充電站、付款、備註、照片、名稱、金額、度數、結束 % 有才帶
+    /// fromAppear：表單剛打開（onAppear）。那時候畫面上還是一開始的名稱欄，地點列是這之後才長出來的，不會收到「字變了」
+    private func applyCharging(_ s: EVChargingSession, fromAppear: Bool = false) {
+        guard !isEditing, expenseType == .variable else { return }
+        activeCharging = s
+        // 存成電費那一筆用同一個 id（照片檔名跟著它）
+        generatedNewExpenseId = s.id
+        if financeStore.vehicles.contains(where: { $0.id == s.vehicleId }) {
+            selectedVariableCategory = .vehicle
+            pickVehicle(s.vehicleId)
+            selectedVehicleExpenseCategory = .electricity
+        }
+        date = s.startedAt
+        evFromText = s.fromPct.map { Self.editableNumber($0) } ?? ""
+        evOdoText = s.odometer.map { Self.editableNumber($0) } ?? ""
+        if let k = s.kwh { evKwhText = Self.editableNumber(k) }
+        if let t = s.toPct { evToText = Self.editableNumber(t) }
+        if let t = s.title, !t.isEmpty { title = t }
+        if let n = s.note, !n.isEmpty { note = n }
+        if let a = s.amount, a > 0 {
+            lastVisitAmount = nil
+            currencyBeforeVisit = nil
+            selectedCurrencyCode = s.currencyCode ?? "NT$"
+            amountText = ExpenseAmountEdit.fieldText(a)
+        }
+        // 充電站：跟 applyNearby 一樣帶名稱、地址、座標（座標蓋上現在這個分類的章）
+        if s.placeName != nil || s.placeLatitude != nil {
+            let before = placeName
+            placeSelectionToken += 1
+            placeName = s.placeName ?? ""
+            placeAddress = s.placeAddress
+            placeLatitude = s.placeLatitude
+            placeLongitude = s.placeLongitude
+            placeFill.markFilled(name: placeName, address: s.placeAddress ?? "")
+            placeScopeStamp = s.placeLatitude != nil ? placeScopeKey : ""
+            // 地點列本來就在、字真的換了才擋下一次的搜尋（不然會吃掉下一次真的打字）
+            if !fromAppear && usesSeparatePlaceField && placeName != before { suppressNextCompleterUpdate = true }
+        }
+        restoreChargingPayment(s)
+        // 照片：那一筆的照片是「打開時就有」的（取消不刪、存好才刪拿掉的）；表單裡新拍的接在後面
+        let mine = s.photoFileNames ?? []
+        photoFileNames = mine + photoFileNames.filter { !mine.contains($0) }
+        loadedPhotoNames = mine
+    }
+
+    /// 付款照插槍時的；那張卡停用了、帳戶收起來了就照現在的
+    private func restoreChargingPayment(_ s: EVChargingSession) {
+        if let cid = s.cardId {
+            guard let card = creditCardMilestones.first(where: { $0.id == cid }) else { return }
+            selectedCreditCardMilestoneId = card.id
+            selectedBankMilestoneId = card.linkedBankMilestoneId
+            selectedBankCurrency = "NT$"
+        } else if let bid = s.bankId {
+            let facts = lifeStore.wealthFacts(expense: store, finance: financeStore)
+            guard let acc = bankChoices(facts).first(where: { $0.id == bid }) else { return }
+            let want: String = s.bankCurrency ?? "NT$"
+            let codes = bankChoiceCodes(acc)
+            pickBank(acc.id, code: codes.contains(want) ? want : (codes.first ?? "NT$"))
+        } else {
+            clearPaymentForHosted()   // 插槍時沒選付款（付現）
+        }
+        // 照插槍時的＝自己選的：選了去過的店不換掉（applyLastVisit 只動自動帶的）
+        autoPaymentKey = nil
+        lastVisitPaymentKey = nil
+    }
 
     /// [v25.539] 加油的公升數一列；每公升放在欄名下面（「旁邊即時顯示」），一列放得下、不用多佔一行
     private var fuelLitersRow: some View {
@@ -3809,6 +4085,8 @@ struct AddExpenseView: View {
                     }
                 }
                 vehicleTaxKindPicker
+                // [v25.713] 電費：度數、電量、里程、〔開始充電，充完再補〕
+                if selectedVehicleExpenseCategory == .electricity { basicChargeRows }
             }
         } header: {
             sectionHeader(title: "汽車（連動理財模式）", accentColor: .teal)
@@ -4758,6 +5036,11 @@ struct AddExpenseView: View {
         // [v25.564] 新增的變動支出：記住這次的付款方式（下次新增帶入）
         if expenseType == .variable && !isEditing { rememberPayment() }
         if isEditing { store.update(expense) } else { store.add(expense) }
+        // [v25.713] 補完的那一筆充電中：存成電費了就拿掉（照片已經是這筆電費的，不刪）；先 dismiss，下一個 runloop 才寫
+        if !isEditing, let charge = activeCharging {
+            let chargeId = charge.id
+            DispatchQueue.main.async { EVChargingStore.shared.finish(chargeId) }
+        }
         // [v25.660] 記住這家店（賣方統編）這次記成什麼名字、分類，下次掃同一家直接帶（只存這支手機，不上 iCloud）。
         // AI 給的名稱不當成店名記；連了資產、或不是掃描能帶的分類（汽車、房地產……）整筆不記
         if expenseType == .variable && !isEditing, let scan = invoiceScan, !scan.isDuplicate,
@@ -4768,7 +5051,8 @@ struct AddExpenseView: View {
         }
         // [v25.626] 表單裡移除的「打開時就有」的照片：照片區只拿掉不刪檔（取消時那筆還指著它），存好了才刪，不留孤兒檔。
         // 依據是打開時的 loadedPhotoNames，不是現在的 editingExpense（表單開著時別處加進那一筆的照片，表單裡沒有，不能當成被移除）
-        if editingExpense != nil {
+        // [v25.713] 補充電中那一筆時拿掉的照片（插槍時拍的）也一樣：存好了才刪
+        if editingExpense != nil || activeCharging != nil {
             let keptNames = Set(expense.photoFileNames)
             for name in loadedPhotoNames where !keptNames.contains(name) {
                 Expense.deletePhoto(name)

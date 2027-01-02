@@ -73,6 +73,9 @@ struct OverviewView: View {
     @State private var previewIncome: Income?
     /// 點分類明信片：切到變動支出並只看那一類（VariableExpenseView 讀到就清掉）
     @AppStorage(VariableExpenseView.filterRequestKey) private var variableFilterRequest = ""
+    /// [v25.713] 最上面的「充電中」：點了補上結束的那一筆、要〔不記這次充電〕的那一筆（EVChargingSessions.swift）
+    @State private var finishingCharge: EVChargingSession?
+    @State private var discardingCharge: EVChargingSession?
 
     private static let badgeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -88,6 +91,9 @@ struct OverviewView: View {
                     // （OverviewBoard.swift）；v25.523 重做：還能花多少、本月支出走勢圖、四格，
                     // 「未來 7 天要扣」另外一塊放在看板下面。
                     VStack(spacing: 14) {
+                        // [v25.713] 充電中（插槍時先記的電費，還不算支出）：點一下補結束 %、度數、金額；沒有就不畫
+                        EVChargingCards(style: .card, onOpen: { finishingCharge = $0 },
+                                        onDiscard: { discardingCharge = $0 })
                         OverviewBoard(
                             data: board,
                             openIncome: { open(.income) },
@@ -139,6 +145,7 @@ struct OverviewView: View {
             .sheet(item: $previewVariable) { e in FinanceItemCard(target: .variableExpense(e.id)).appStores() }
             .sheet(item: $previewFixed) { e in FixedExpenseCard(expense: e).appStores() }
             .sheet(item: $previewIncome) { i in FinanceItemCard(target: .income(i.id)).appStores() }
+            .modifier(EVChargingSheets(finishing: $finishingCharge, discarding: $discardingCharge))
             .task(id: store.modifyID) {
                 cachedRecent = buildRecent()
                 categoryStats = Self.buildCategoryStats(store)
