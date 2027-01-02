@@ -1153,11 +1153,13 @@ struct AddExpenseView: View {
             // [v25.629] 進出房地產不沿用座標（carryPlaceStampOnCategoryChange）
             .onChange(of: selectedVariableCategory) { _, _ in
                 carryPlaceStampOnCategoryChange()
+                growForChargingRows()   // [v25.713]
             }
             .onChange(of: selectedVehicleExpenseCategory) { _, newValue in
                 if placeLatitude != nil { placeScopeStamp = placeScopeKey }
                 // [v25.616] 別處把類別改成不是「其他」：虛擬「稅費」「罰款」跟著放掉
                 if newValue != .other { vehicleVirtualPick = nil }
+                growForChargingRows()   // [v25.713]
             }
             .onChange(of: selectedAssetLink) { _, newValue in
                 if newValue == .vehicle {
@@ -1169,6 +1171,7 @@ struct AddExpenseView: View {
                 }
                 applyAutoTitleIfLinked()
                 restampRealEstatePlace()
+                growForChargingRows()   // [v25.713]
             }
             // 上述多個連結欄位若各自掛一條 .onChange 會讓 body 型別檢查逾時；
             // 改為合併成單一「連結欄位簽章」字串，任一欄位變動即觸發自動命名。
@@ -3648,8 +3651,8 @@ struct AddExpenseView: View {
                 Text("尚無車輛，請先在理財模式新增汽車")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
-                // [v25.713] 補那一次充電中：最上面說一聲
-                if activeCharging != nil { chargingFinishBanner }
+                // [v25.713] 補那一次充電中、這台車還有一筆充電中：最上面說一聲（放下面會被度數那幾欄擋住，填完才看到）
+                chargingTopRows
                 Picker("選擇車輛", selection: $selectedVehicleId) {
                     Text("請選擇").tag(nil as UUID?)
                     ForEach(financeStore.vehicles) { v in
@@ -3746,12 +3749,21 @@ struct AddExpenseView: View {
     /// 里程錶一列：沒填時欄位裡寫這台車上次的里程（參考用）
     private var odometerRow: some View {
         HStack {
-            Text("里程錶")
+            // 上次的里程寫在欄名下面（同公升數那一列）：打字時還看得到，字放大也不會被欄位截掉
+            VStack(alignment: .leading, spacing: 2) {
+                Text("里程錶")
+                if let km = lastOdometerKm {
+                    Text("上次 " + EVChargingText.km(km) + " 公里")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Spacer()
-            TextField(lastOdometerKm.map { "上次 " + EVChargingText.km($0) } ?? "選填", text: $evOdoText)
+            TextField("選填", text: $evOdoText)
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
                 .frame(width: 130)
+                .accessibilityLabel("里程錶")
             Text("公里").foregroundStyle(.secondary)
         }
     }
@@ -3781,7 +3793,7 @@ struct AddExpenseView: View {
     /// 基本模式選了「汽車・電費」：也給度數、電量、里程和〔開始充電〕（以前只有從車子頁打開、或進階模式才看得到）
     @ViewBuilder
     private var basicChargeRows: some View {
-        if activeCharging != nil { chargingFinishBanner }
+        chargingTopRows
         evChargeInputRows
         odometerRow
         evPerKwhRow
@@ -3832,17 +3844,19 @@ struct AddExpenseView: View {
         return "先存起始電量、里程，還不算支出；充完到記帳頁最上面的「充電中」補結束 %、度數、金額"
     }
 
-    /// 這台車還有一筆充電中（可以〔補那一次〕）＋〔開始充電，充完再補〕／〔還沒充完，先存著〕
+    /// 車輛區最上面：正在補的那一筆（說一聲）、這台車還有另一筆充電中（可以〔補那一次〕）
     @ViewBuilder
-    private var chargingStartRows: some View {
-        if let other = chargingConflict {
+    private var chargingTopRows: some View {
+        if activeCharging != nil { chargingFinishBanner }
+        if showsChargingStart, let other = chargingConflict {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("這台車還有一筆充電中")
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.semibold))
                     Text(EVChargingText.summary(other, now: Date()))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 6)
                 // 正在補別的那一筆時不給換（照片、欄位會混在一起）
@@ -3850,9 +3864,23 @@ struct AddExpenseView: View {
                     Button("補那一次") { applyCharging(other) }
                         .buttonStyle(.bordered)
                         .tint(EVChargingStyle.tint)
+                        .accessibilityHint("把那一次的起始電量、里程帶進這張表單")
                 }
             }
         }
+    }
+
+    /// 基本模式選了汽車・電費、有車：度數、電量、〔開始充電〕那幾列在半屏下面看不到，拉滿（同從車子頁打開）
+    private func growForChargingRows() {
+        guard expenseType == .variable, !advancedMode, selectedVariableCategory == .vehicle,
+              selectedVehicleExpenseCategory == .electricity, targetVehicleId != nil,
+              sheetDetent != .large else { return }
+        sheetDetent = .large
+    }
+
+    /// 〔開始充電，充完再補〕／〔還沒充完，先存著〕
+    @ViewBuilder
+    private var chargingStartRows: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { startCharging() } label: {
                 Label(activeCharging == nil ? "開始充電，充完再補" : "還沒充完，先存著", systemImage: "bolt.car.fill")
@@ -3950,21 +3978,25 @@ struct AddExpenseView: View {
             pickVehicle(s.vehicleId)
             selectedVehicleExpenseCategory = .electricity
         }
+        // 表單剛打開（卡片點進來）什麼都還沒填，那一筆有的全帶；表單開著按〔補那一次〕時，已經自己填的不蓋
+        let fresh = fromAppear
+        func isBlank(_ t: String) -> Bool { t.trimmingCharacters(in: .whitespaces).isEmpty }
         date = s.startedAt
-        evFromText = s.fromPct.map { Self.editableNumber($0) } ?? ""
-        evOdoText = s.odometer.map { Self.editableNumber($0) } ?? ""
-        if let k = s.kwh { evKwhText = Self.editableNumber(k) }
-        if let t = s.toPct { evToText = Self.editableNumber(t) }
-        if let t = s.title, !t.isEmpty { title = t }
-        if let n = s.note, !n.isEmpty { note = n }
-        if let a = s.amount, a > 0 {
+        // 起始 %、里程是那一次的（沒填的那一欄留著現在的）
+        if let f = s.fromPct { evFromText = Self.editableNumber(f) }
+        if let o = s.odometer { evOdoText = Self.editableNumber(o) }
+        if let k = s.kwh, fresh || isBlank(evKwhText) { evKwhText = Self.editableNumber(k) }
+        if let t = s.toPct, fresh || isBlank(evToText) { evToText = Self.editableNumber(t) }
+        if let t = s.title, !t.isEmpty, fresh || isBlank(title) || title == vehicleDefaultTitle { title = t }
+        if let n = s.note, !n.isEmpty, fresh || isBlank(note) { note = n }
+        if let a = s.amount, a > 0, fresh || isBlank(amountText) || amountIsLastVisit {
             lastVisitAmount = nil
             currencyBeforeVisit = nil
             selectedCurrencyCode = s.currencyCode ?? "NT$"
             amountText = ExpenseAmountEdit.fieldText(a)
         }
-        // 充電站：跟 applyNearby 一樣帶名稱、地址、座標（座標蓋上現在這個分類的章）
-        if s.placeName != nil || s.placeLatitude != nil {
+        // 充電站：跟 applyNearby 一樣帶名稱、地址、座標（座標蓋上現在這個分類的章）；表單開著、地點已經有字的不蓋
+        if s.placeName != nil || s.placeLatitude != nil, fresh || isBlank(placeName) {
             let before = placeName
             placeSelectionToken += 1
             placeName = s.placeName ?? ""
@@ -3976,7 +4008,8 @@ struct AddExpenseView: View {
             // 地點列本來就在、字真的換了才擋下一次的搜尋（不然會吃掉下一次真的打字）
             if !fromAppear && usesSeparatePlaceField && placeName != before { suppressNextCompleterUpdate = true }
         }
-        restoreChargingPayment(s)
+        // 付款：表單開著時只換還是自動帶的（上次用的）；自己換過的不動
+        if fresh || (autoPaymentKey != nil && autoPaymentKey == paymentKey) { restoreChargingPayment(s) }
         // 照片：那一筆的照片是「打開時就有」的（取消不刪、存好才刪拿掉的）；表單裡新拍的接在後面
         let mine = s.photoFileNames ?? []
         photoFileNames = mine + photoFileNames.filter { !mine.contains($0) }

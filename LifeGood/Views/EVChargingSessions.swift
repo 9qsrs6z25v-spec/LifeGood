@@ -37,7 +37,9 @@ struct EVChargingSession: Codable, Identifiable, Equatable {
     var toPct: Double?
     var updatedAt: Date
 
-    /// 點卡片打開的記帳表單：跟從車子頁記電費同一份（汽車・電費、直接顯示車輛區），日期是開始充電那時候
+    /// 點卡片打開的記帳表單：跟從車子頁記電費同一份（汽車・電費、直接顯示車輛區），日期是開始充電那時候。
+    /// @MainActor：AddVehicleView 是 View（主執行緒）；同 VehicleCardData.backfillPreset
+    @MainActor
     static func finishPreset(_ s: EVChargingSession) -> AddExpensePreset {
         var p = AddVehicleView.makeVariablePreset(for: .electricity, vehicleId: s.vehicleId)
         p.date = s.startedAt
@@ -213,24 +215,9 @@ struct EVChargingCards: View {
     var body: some View {
         ForEach(charging.sessions) { s in
             let name = financeStore.vehicles.first(where: { $0.id == s.vehicleId })?.name
-            styled(EVChargingRow(session: s, vehicleName: name,
-                                 onOpen: { name == nil ? onDiscard(s) : onOpen(s) },
-                                 onDiscard: { onDiscard(s) }))
-        }
-    }
-
-    @ViewBuilder
-    private func styled(_ row: EVChargingRow) -> some View {
-        switch style {
-        case .card:
-            row
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(.secondarySystemGroupedBackground)))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(EVChargingStyle.tint.opacity(0.35), lineWidth: 1))
-        case .row:
-            row
+            EVChargingRow(session: s, vehicleName: name, card: style == .card,
+                          onOpen: { name == nil ? onDiscard(s) : onOpen(s) },
+                          onDiscard: { onDiscard(s) })
         }
     }
 }
@@ -240,6 +227,8 @@ struct EVChargingRow: View {
     let session: EVChargingSession
     /// nil：那台車已經不在了（點了只問要不要拿掉）
     let vehicleName: String?
+    /// 總覽的圓角卡（整張卡都點得到、長按整張浮起來）；false＝清單裡的列
+    let card: Bool
     let onOpen: () -> Void
     let onDiscard: () -> Void
 
@@ -282,9 +271,19 @@ struct EVChargingRow: View {
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
-            .contentShape(Rectangle())
+            .padding(card ? 14 : 0)
+            .background {
+                if card {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(.secondarySystemGroupedBackground))
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(EVChargingStyle.tint.opacity(0.35), lineWidth: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: card ? 16 : 0, style: .continuous))
         }
         .buttonStyle(.plain)
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: card ? 16 : 8, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityHint(vehicleName == nil ? "點兩下拿掉這一筆" : "點兩下補上結束電量、度數和金額")
         .accessibilityAction(named: "不記這次充電") { onDiscard() }
@@ -294,8 +293,10 @@ struct EVChargingRow: View {
             }
             Button(role: .destructive) { onDiscard() } label: { Label("不記這次充電", systemImage: "trash") }
         }
+        // 不用 role: .destructive：那會讓清單一按就把這列滑掉，按〔取消〕也回不來（坑 #12）；改用紅色 tint，按了先問
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) { onDiscard() } label: { Label("不記", systemImage: "trash") }
+            Button { onDiscard() } label: { Label("不記這次充電", systemImage: "trash") }
+                .tint(.red)
         }
     }
 }
